@@ -98,3 +98,9 @@ func CleanRel(p string) (string, error) {
 	}
 	return c, nil
 }
+
+// Seeded reports whether the live home was seeded from the declared part (its manifest exists).
+func Seeded(stateDir, name string) bool {
+	_, err := os.Lstat(ManifestPath(stateDir, name))
+	return err == nil
+}

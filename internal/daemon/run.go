@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/H3mul/isolait/internal/config"
 	"github.com/H3mul/isolait/internal/ctl"
 	"github.com/H3mul/isolait/internal/mounts"
 	"github.com/H3mul/isolait/internal/netd"
@@ -83,6 +84,23 @@ func (s *sessionState) status() Status {
 	return st
 }
 
+// seedProfile creates the live home of a profile from the skeleton and the profile's declared part.
+func seedProfile(spec Spec) error {
+	chain, err := config.ProfileChain(spec.GlobalDir, spec.Profile)
+	if err != nil {
+		return err
+	}
+	srcs := make([]profile.Source, len(chain))
+	for i, pf := range chain {
+		srcs[i] = pf.Source
+	}
+	base, err := sandbox.SkelFiles(sandbox.SkelDir)
+	if err != nil {
+		return err
+	}
+	return profile.Seed(profile.LiveHome(spec.StateDir, spec.Profile), profile.ManifestPath(spec.StateDir, spec.Profile), base, srcs)
+}
+
 // Run builds the sandbox for spec, serves the control socket until the session ends, then cleans up.
 // It must run in the broker's mount namespace.
 func Run(spec Spec) error {
@@ -101,8 +119,10 @@ func Run(spec Spec) error {
 		return err
 	}
 	home := profile.LiveHome(spec.StateDir, spec.Profile)
-	if err := sandbox.SeedHome(home, sandbox.SkelDir); err != nil {
-		return fmt.Errorf("seeding the agent home: %w", err)
+	if !profile.Seeded(spec.StateDir, spec.Profile) { // the declared part is read once, when the live home is created
+		if err := seedProfile(spec); err != nil {
+			return fmt.Errorf("seeding profile %s: %w", spec.Profile, err)
+		}
 	}
 	if err := syscall.Mount("tmpfs", stage, "tmpfs", 0, "mode=0755"); err != nil {
 		return fmt.Errorf("mounting the stage: %w", err)

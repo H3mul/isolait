@@ -35,8 +35,6 @@ PS1='\[\033[01;32m\]\u@\h\[\033[00m\]:\[\033[01;34m\]\w\[\033[00m\]\$ '
 	".bash_logout": "# ~/.bash_logout: executed by bash when a login shell exits.\n",
 }
 
-// SeedHome creates the files of skel (the embedded set when skel has none) that are missing from home.
-// Existing files are never touched and nothing is read from the user's real home.
 // A skeleton is a few dotfiles. Some systems (CI images) put whole toolchains in /etc/skel, so files over
 // maxSeedFile are skipped and copying stops after maxSeedTotal bytes: starting a session must not read hundreds of MB.
 const (
@@ -44,7 +42,10 @@ const (
 	maxSeedTotal = 8 << 20
 )
 
-func SeedHome(home, skel string) error {
+// SkelFiles returns the skeleton's regular files (path relative to skel -> content), or the embedded set when skel
+// has none. Files over maxSeedFile are skipped and reading stops after maxSeedTotal bytes.
+func SkelFiles(skel string) (map[string][]byte, error) {
+	files := map[string][]byte{}
 	found := false
 	total := int64(0)
 	err := filepath.WalkDir(skel, func(p string, d fs.DirEntry, err error) error {
@@ -55,13 +56,9 @@ func SeedHome(home, skel string) error {
 			return err
 		}
 		rel, _ := filepath.Rel(skel, p)
-		dst := filepath.Join(home, rel)
 		switch {
 		case d.IsDir():
-			if rel == "." {
-				return nil
-			}
-			return os.MkdirAll(dst, 0o755)
+			return nil
 		case d.Type().IsRegular():
 			found = true
 			if fi, err := d.Info(); err != nil || fi.Size() > maxSeedFile {
@@ -73,15 +70,35 @@ func SeedHome(home, skel string) error {
 			if err != nil {
 				return err
 			}
-			return writeIfMissing(dst, b)
+			files[rel] = b
 		}
 		return nil // symlinks and special files are not copied
 	})
-	if err != nil || found {
-		return err
+	if err != nil {
+		return nil, err
+	}
+	if found {
+		return files, nil
 	}
 	for name, body := range embeddedSkel {
-		if err := writeIfMissing(filepath.Join(home, name), []byte(body)); err != nil {
+		files[name] = []byte(body)
+	}
+	return files, nil
+}
+
+// SeedHome creates the files of skel (the embedded set when skel has none) that are missing from home.
+// Existing files are never touched and nothing is read from the user's real home.
+func SeedHome(home, skel string) error {
+	files, err := SkelFiles(skel)
+	if err != nil {
+		return err
+	}
+	for rel, b := range files {
+		dst := filepath.Join(home, rel)
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
+		}
+		if err := writeIfMissing(dst, b); err != nil {
 			return err
 		}
 	}

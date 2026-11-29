@@ -62,3 +62,24 @@ func TestProfilesHaveSeparateHomesAndAreSharedByCommands(t *testing.T) {
 		t.Error("the personal home saw the work profile's commands")
 	}
 }
+
+// 2.3: the home of a session shows the declared files of its profile; a later edit of the declared part does not
+// reach the seeded live home.
+func TestSessionHomeShowsTheSeededDeclaredFiles(t *testing.T) {
+	e := newEnv(t)
+	decl := profile.DeclaredHome(e.cfg, profile.Default)
+	if err := os.MkdirAll(filepath.Join(decl, ".config", "app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(decl, ".config", "app", "settings"), []byte("declared\n"), 0o644)
+	runProfileAgent(t, e, profile.Default, "sh", "-c", `cat "$HOME/.config/app/settings" > "$HOME/seen"`)
+	live := profile.LiveHome(e.state, profile.Default)
+	if got := readOrEmpty(filepath.Join(live, "seen")); got != "declared\n" {
+		t.Fatalf("the session did not see the declared file: %q", got)
+	}
+	os.WriteFile(filepath.Join(decl, ".config", "app", "settings"), []byte("edited later\n"), 0o644)
+	runProfileAgent(t, e, profile.Default, "sh", "-c", `cat "$HOME/.config/app/settings" > "$HOME/seen2"`)
+	if got := readOrEmpty(filepath.Join(live, "seen2")); got != "declared\n" {
+		t.Errorf("a seeded home was re-read from the declared part: %q", got)
+	}
+}
