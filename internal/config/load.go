@@ -94,6 +94,9 @@ func Load(p Paths, workdir string, flags Layer, tr *trust.Store) (Result, error)
 		if err != nil {
 			return Result{}, err
 		}
+		if len(l.AllowSensitiveLink) > 0 {
+			return Result{}, fmt.Errorf("%s: key %q is accepted only in the global config", wpath, "allow_sensitive_link")
+		}
 		ws = &l
 	}
 

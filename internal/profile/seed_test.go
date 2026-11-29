@@ -45,7 +45,7 @@ func TestSeedOrderKeepsLiveFilesAndWritesTheManifest(t *testing.T) {
 	put(t, filepath.Join(decl, "home", ".config/app/x.toml"), "nested\n", 0o600)
 	put(t, filepath.Join(home, ".profile"), "customised\n", 0o644) // a live file that exists is never overwritten
 	base := map[string][]byte{".bashrc": []byte("skel\n"), ".profile": []byte("skel profile\n"), ".gitconfig": []byte("skel gitconfig\n")}
-	if err := Seed(home, manifest, base, srcs); err != nil {
+	if _, err := Seed(home, manifest, base, srcs, Policy{}); err != nil {
 		t.Fatal(err)
 	}
 	if read(t, filepath.Join(home, ".bashrc")) != "skel\n" {
@@ -85,12 +85,12 @@ func TestSeedOrderKeepsLiveFilesAndWritesTheManifest(t *testing.T) {
 func TestSeededHomeNeverReadsTheDeclaredPartAgain(t *testing.T) {
 	decl, srcs, home, manifest := layout(t)
 	put(t, filepath.Join(decl, "home", "a"), "one\n", 0o644)
-	if err := Seed(home, manifest, nil, srcs); err != nil {
+	if _, err := Seed(home, manifest, nil, srcs, Policy{}); err != nil {
 		t.Fatal(err)
 	}
 	put(t, filepath.Join(decl, "home", "a"), "two\n", 0o644)
 	put(t, filepath.Join(decl, "home", "b"), "new\n", 0o644)
-	if err := Seed(home, manifest, nil, srcs); err != nil {
+	if _, err := Seed(home, manifest, nil, srcs, Policy{}); err != nil {
 		t.Fatal(err)
 	}
 	if read(t, filepath.Join(home, "a")) != "one\n" {
@@ -104,32 +104,6 @@ func TestSeededHomeNeverReadsTheDeclaredPartAgain(t *testing.T) {
 	}
 }
 
-// A symlink in the declared tree is not followed here (links are resolved by push), and a symlinked directory
-// cannot lead the seed outside the declared home.
-func TestDeclaredSymlinksAreNeverFollowedBySeeding(t *testing.T) {
-	decl, srcs, home, manifest := layout(t)
-	outside := t.TempDir()
-	put(t, filepath.Join(outside, "secret"), "host secret\n", 0o600)
-	put(t, filepath.Join(decl, "home", "real"), "ok\n", 0o644)
-	if err := os.Symlink(outside, filepath.Join(decl, "home", "evil")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(outside, "secret"), filepath.Join(decl, "home", "linked")); err != nil {
-		t.Fatal(err)
-	}
-	if err := Seed(home, manifest, nil, srcs); err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range []string{"evil/secret", "linked"} {
-		if _, err := os.Lstat(filepath.Join(home, p)); !os.IsNotExist(err) {
-			t.Errorf("%s was followed into the seeded home", p)
-		}
-	}
-	if read(t, filepath.Join(home, "real")) != "ok\n" {
-		t.Error("regular file not seeded")
-	}
-}
-
 // The declared tree is read in layers: the parent first, the child overrides it.
 func TestSeedLayersParentThenChild(t *testing.T) {
 	root := t.TempDir()
@@ -139,7 +113,7 @@ func TestSeedLayersParentThenChild(t *testing.T) {
 	put(t, filepath.Join(child, "home", "x"), "child\n", 0o644)
 	home, manifest := filepath.Join(root, "live"), filepath.Join(root, "manifest.json")
 	os.MkdirAll(home, 0o700)
-	if err := Seed(home, manifest, nil, []Source{{Dir: parent}, {Dir: child}}); err != nil {
+	if _, err := Seed(home, manifest, nil, []Source{{Dir: parent}, {Dir: child}}, Policy{}); err != nil {
 		t.Fatal(err)
 	}
 	if read(t, filepath.Join(home, "x")) != "child\n" || read(t, filepath.Join(home, "y")) != "parent-y\n" {
@@ -151,7 +125,7 @@ func TestSeedLayersParentThenChild(t *testing.T) {
 func TestDeclaredCapsAreEnforced(t *testing.T) {
 	decl, srcs, _, _ := layout(t)
 	put(t, filepath.Join(decl, "home", "big"), strings.Repeat("x", maxFile+1), 0o644)
-	if _, err := Declared(srcs); err == nil || !strings.Contains(err.Error(), "big") {
+	if _, _, err := Declared(srcs, Policy{}); err == nil || !strings.Contains(err.Error(), "big") {
 		t.Fatalf("oversized file not refused by name: %v", err)
 	}
 }
@@ -162,7 +136,7 @@ func TestDeclaredModesAreSanitised(t *testing.T) {
 	put(t, filepath.Join(decl, "home", "f"), "x", 0o666)
 	put(t, filepath.Join(decl, "home", "s"), "x", 0o755)
 	os.Chmod(filepath.Join(decl, "home", "s"), 0o4755)
-	got, err := Declared(srcs)
+	got, _, err := Declared(srcs, Policy{})
 	if err != nil {
 		t.Fatal(err)
 	}

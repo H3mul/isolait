@@ -47,6 +47,8 @@ const (
 type sessionState struct {
 	mu       sync.Mutex
 	state    func() string // detached or attached
+	links    []string      // linked files in the profile's home
+	seedWarn []string      // warnings from seeding the profile's home
 	net      func() string // the network engine: up, or down with the reason
 	netPID   func() int
 	ports    func() []int // the open port grants
@@ -60,7 +62,7 @@ func (s *sessionState) status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := Status{ID: s.spec.ID, State: s.state(), Profile: s.spec.Profile, PID: os.Getpid(), Started: s.spec.Started, Workdir: s.spec.Workdir,
-		Roots: s.bins.Roots, Ports: []int{}, EnvNames: s.envNames, Warnings: s.bins.Warnings}
+		Roots: s.bins.Roots, Ports: []int{}, EnvNames: s.envNames, Warnings: append(append([]string{}, s.bins.Warnings...), s.seedWarn...), Links: s.links}
 	st.Network = s.net()
 	st.Ports = s.ports()
 	st.NetPID = s.netPID()
@@ -84,11 +86,12 @@ func (s *sessionState) status() Status {
 	return st
 }
 
-// seedProfile creates the live home of a profile from the skeleton and the profile's declared part.
-func seedProfile(spec Spec) error {
+// seedProfile creates the live home of a profile from the skeleton and the profile's declared part. Links are
+// resolved here, as a push does; the policy keeps credentials and isolait's own directories out of the home.
+func seedProfile(spec Spec) ([]string, error) {
 	chain, err := config.ProfileChain(spec.GlobalDir, spec.Profile)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	srcs := make([]profile.Source, len(chain))
 	for i, pf := range chain {
@@ -96,9 +99,10 @@ func seedProfile(spec Spec) error {
 	}
 	base, err := sandbox.SkelFiles(sandbox.SkelDir)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return profile.Seed(profile.LiveHome(spec.StateDir, spec.Profile), profile.ManifestPath(spec.StateDir, spec.Profile), base, srcs)
+	pol := profile.Policy{HostHome: spec.HostHome, Protect: []string{spec.GlobalDir, spec.StateDir, spec.RuntimeBase}, Allow: spec.AllowSensitiveLink}
+	return profile.Seed(profile.LiveHome(spec.StateDir, spec.Profile), profile.ManifestPath(spec.StateDir, spec.Profile), base, srcs, pol)
 }
 
 // Run builds the sandbox for spec, serves the control socket until the session ends, then cleans up.
@@ -119,10 +123,17 @@ func Run(spec Spec) error {
 		return err
 	}
 	home := profile.LiveHome(spec.StateDir, spec.Profile)
+	var seedWarn []string
 	if !profile.Seeded(spec.StateDir, spec.Profile) { // the declared part is read once, when the live home is created
-		if err := seedProfile(spec); err != nil {
+		w, err := seedProfile(spec)
+		if err != nil {
 			return fmt.Errorf("seeding profile %s: %w", spec.Profile, err)
 		}
+		seedWarn = w
+	}
+	manifest, err := profile.LoadManifest(profile.ManifestPath(spec.StateDir, spec.Profile))
+	if err != nil {
+		return err
 	}
 	if err := syscall.Mount("tmpfs", stage, "tmpfs", 0, "mode=0755"); err != nil {
 		return fmt.Errorf("mounting the stage: %w", err)
@@ -204,7 +215,7 @@ func Run(spec Spec) error {
 	}
 	defer attachSrv.Close()
 
-	st := &sessionState{state: tm.State, spec: spec, plan: p, bins: bins, net: func() string { return engine.status() }, netPID: func() int { return engine.pid() },
+	st := &sessionState{state: tm.State, spec: spec, plan: p, bins: bins, seedWarn: seedWarn, links: profile.Links(manifest), net: func() string { return engine.status() }, netPID: func() int { return engine.pid() },
 		ports: func() []int {
 			if p, err := openPorts(engine); err == nil {
 				return p

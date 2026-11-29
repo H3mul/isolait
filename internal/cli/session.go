@@ -127,6 +127,9 @@ func statusCmd(d deps) *cobra.Command {
 			if len(st.Masked) > 0 {
 				fmt.Fprintf(w, "masked      %s\n", strings.Join(st.Masked, ", "))
 			}
+			for _, l := range st.Links {
+				fmt.Fprintf(w, "links       %s\n", l)
+			}
 			for _, warn := range st.Warnings {
 				fmt.Fprintf(w, "warning  %s\n", warn)
 			}
@@ -250,7 +253,7 @@ func startCmd(d deps) *cobra.Command {
 			attached := !detached && isFile && pty.IsTerminal(int(in.Fd()))
 			spec := daemon.Spec{Detached: !attached, Term: os.Getenv("TERM"),
 				ID: id, RuntimeBase: base, GlobalDir: p.GlobalDir, StateDir: p.StateDir, Profile: res.Profile, Workdir: wd, Name: mounts.NameFor(wd), RO: ro,
-				Agent: args, HostEnv: os.Environ(), EnvNames: res.Config.Env, InheritEnv: res.Config.InheritEnv,
+				Agent: args, HostEnv: os.Environ(), EnvNames: res.Config.Env, InheritEnv: res.Config.InheritEnv, AllowSensitiveLink: res.Config.AllowSensitiveLink,
 				InheritPath: res.Config.InheritPath, Tools: res.Config.Tools, AllowUserns: res.Config.AllowUserns,
 				HostHome: home, HostPath: os.Getenv("PATH"), User: u.Username, UID: os.Getuid(), GID: os.Getgid(), InitExe: exe, Bwrap: bwrap,
 				Limits: daemon.Limits{Pids: res.Config.Limits.Pids, Memory: res.Config.Limits.Memory, CPU: res.Config.Limits.CPU, Required: res.Config.Limits.Required},

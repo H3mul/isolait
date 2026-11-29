@@ -83,3 +83,66 @@ func TestSessionHomeShowsTheSeededDeclaredFiles(t *testing.T) {
 		t.Errorf("a seeded home was re-read from the declared part: %q", got)
 	}
 }
+
+// 3.1: a linked host file reaches the sandbox as a regular copy the agent can edit; the host file is untouched.
+func TestLinkedFileIsACopyTheAgentCanEdit(t *testing.T) {
+	e := newEnv(t)
+	hostDir := filepath.Join(filepath.Dir(e.base), "dotfiles")
+	os.MkdirAll(hostDir, 0o755)
+	host := filepath.Join(hostDir, "gitconfig")
+	os.WriteFile(host, []byte("[user]\n"), 0o644)
+	decl := profile.DeclaredHome(e.cfg, profile.Default)
+	os.MkdirAll(decl, 0o755)
+	if err := os.Symlink(host, filepath.Join(decl, ".gitconfig")); err != nil {
+		t.Fatal(err)
+	}
+	runProfileAgent(t, e, profile.Default, "sh", "-c", `test -L "$HOME/.gitconfig" && echo symlink > "$HOME/kind" || echo regular > "$HOME/kind"; echo edited >> "$HOME/.gitconfig"`)
+	live := filepath.Join(profile.LiveHome(e.state, profile.Default), ".gitconfig")
+	if fi, err := os.Lstat(live); err != nil || !fi.Mode().IsRegular() {
+		t.Fatalf("the seeded file is not a regular file: %v %v", fi, err)
+	}
+	if got := readOrEmpty(filepath.Join(profile.LiveHome(e.state, profile.Default), "kind")); got != "regular\n" {
+		t.Errorf("agent sees %q", got)
+	}
+	if got := readOrEmpty(live); got != "[user]\nedited\n" {
+		t.Errorf("the copy did not take the agent's edit: %q", got)
+	}
+	if got := readOrEmpty(host); got != "[user]\n" {
+		t.Errorf("the host file changed: %q", got)
+	}
+}
+
+// 3.1: a credential link refuses the start, naming the link and the allow key.
+func TestCredentialLinkRefusesTheStart(t *testing.T) {
+	e := newEnv(t)
+	hh := filepath.Join(filepath.Dir(e.base), "home")
+	os.MkdirAll(filepath.Join(hh, ".ssh"), 0o700)
+	decl := profile.DeclaredHome(e.cfg, profile.Default)
+	os.MkdirAll(decl, 0o755)
+	os.Symlink(filepath.Join(hh, ".ssh"), filepath.Join(decl, ".ssh"))
+	spec := e.spec(t, "sh")
+	spec.HostHome = hh
+	spec.Agent = []string{"sh", "-c", "true"}
+	err := Launch(spec, os.Args[0])
+	if err == nil || !strings.Contains(err.Error(), "credential") || !strings.Contains(err.Error(), "allow_sensitive_link") {
+		t.Fatalf("credential link not refused by name: %v", err)
+	}
+}
+
+// 3.1: a declared tree made only of symlinks (chezmoi-style, relative and absolute) seeds real content.
+func TestSymlinkOnlyTreeSeedsRealContent(t *testing.T) {
+	e := newEnv(t)
+	dots := filepath.Join(filepath.Dir(e.base), "chezmoi-source")
+	os.MkdirAll(dots, 0o755)
+	os.WriteFile(filepath.Join(dots, "bashrc"), []byte("alias ll='ls -l'\n"), 0o644)
+	decl := profile.DeclaredHome(e.cfg, profile.Default)
+	os.MkdirAll(decl, 0o755)
+	os.Symlink(filepath.Join(dots, "bashrc"), filepath.Join(decl, ".bashrc"))
+	rel, _ := filepath.Rel(decl, filepath.Join(dots, "bashrc"))
+	os.Symlink(rel, filepath.Join(decl, ".bashrc2"))
+	runProfileAgent(t, e, profile.Default, "sh", "-c", `cat "$HOME/.bashrc" "$HOME/.bashrc2" > "$HOME/seen"`)
+	want := "alias ll='ls -l'\nalias ll='ls -l'\n"
+	if got := readOrEmpty(filepath.Join(profile.LiveHome(e.state, profile.Default), "seen")); got != want {
+		t.Errorf("symlink-only tree: %q", got)
+	}
+}

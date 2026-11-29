@@ -27,6 +27,8 @@ type Layer struct {
 	AllowUserns  *bool        `toml:"allow_userns"`
 	MaxPortRange *int         `toml:"max_port_range"`
 	Limits       *LimitsLayer `toml:"limits"`
+	// AllowSensitiveLink lists exact host paths a profile link may copy despite the credential rules (global only)
+	AllowSensitiveLink []string `toml:"allow_sensitive_link"`
 }
 
 // LimitsLayer is the [limits] table as written.
@@ -55,6 +57,8 @@ type Config struct {
 	AllowUserns  bool
 	MaxPortRange int
 	Limits       Limits
+	// AllowSensitiveLink are the exact paths profile links may copy despite the credential rules
+	AllowSensitiveLink []string
 }
 
 // Defaults returns the built-in configuration. Memory and CPU stay unset: a default cap would kill
@@ -99,6 +103,7 @@ func Resolve(layers ...Layer) Config {
 		}
 		c.Tools = extend(c.Tools, l.Tools)
 		c.Env = extend(c.Env, l.Env)
+		c.AllowSensitiveLink = extend(c.AllowSensitiveLink, l.AllowSensitiveLink)
 	}
 	return c
 }
@@ -173,6 +178,11 @@ func (l Layer) validate(src string) error {
 	for _, t := range l.Tools {
 		if !filepath.IsAbs(t) || filepath.Clean(t) != t {
 			return bad("tools", fmt.Sprintf("%q must be a clean absolute path", t))
+		}
+	}
+	for _, a := range l.AllowSensitiveLink {
+		if !filepath.IsAbs(a) || filepath.Clean(a) != a {
+			return bad("allow_sensitive_link", fmt.Sprintf("%q must be a clean absolute path", a))
 		}
 	}
 	for _, e := range l.Env {

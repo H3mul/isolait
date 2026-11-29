@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 )
 
 // Caps on what a declared home may contribute (the same as skeleton seeding): a declared file is a small config file.
@@ -17,10 +18,12 @@ const (
 	maxTotal = 8 << 20
 )
 
-// File is one file of a declared home: its content and its mode (sanitised: world-writable bits are dropped).
-type File struct {
-	Data []byte
-	Mode fs.FileMode
+// Entry is one file of a declared home: its content, its mode (sanitised: the world-writable bit is dropped) and,
+// for a link, the resolved host path the content was copied from.
+type Entry struct {
+	Data    []byte
+	Mode    fs.FileMode
+	LinkSrc string
 }
 
 // Applied is what the manifest records for one managed path: the sha256 of the declared content last applied.
@@ -36,11 +39,13 @@ type Manifest struct {
 	Files   map[string]Applied `json:"files"`
 }
 
-// Declared reads the declared files of a chain (lowest first; a later layer overrides an earlier one) into a map
-// from path relative to the home. Symlinks and special files are not followed: links are resolved by push.
-func Declared(chain []Source) (map[string]File, error) {
-	out := map[string]File{}
-	var total int64
+// Declared reads the declared part of a chain (lowest first; a later layer overrides an earlier one) into a map
+// from path relative to the home. Inside a layer: the files of home/, then its symlinks (resolved), then its
+// [[link]] entries (resolved). Symlinks are followed only through Policy: a link is resolved here, which is what
+// push does; a seeded home never reads it again.
+func Declared(chain []Source, pol Policy) (map[string]Entry, []string, error) {
+	out := map[string]Entry{}
+	r := &reader{pol: pol}
 	for _, src := range chain {
 		root := filepath.Join(src.Dir, "home")
 		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -50,65 +55,68 @@ func Declared(chain []Source) (map[string]File, error) {
 				}
 				return err
 			}
-			if d.IsDir() || !d.Type().IsRegular() {
-				return nil
-			}
-			fi, err := d.Info()
-			if err != nil {
-				return err
-			}
-			if fi.Size() > maxFile {
-				return fmt.Errorf("%s is larger than %d bytes; declared files are small config files", p, maxFile)
-			}
-			if total += fi.Size(); total > maxTotal {
-				return fmt.Errorf("the declared home of %s is larger than %d bytes", src.Dir, maxTotal)
-			}
-			b, err := os.ReadFile(p)
-			if err != nil {
-				return err
-			}
 			rel, _ := filepath.Rel(root, p)
-			out[rel] = File{Data: b, Mode: fi.Mode().Perm() &^ 0o002}
-			return nil
+			switch {
+			case d.IsDir():
+				return nil
+			case d.Type()&fs.ModeSymlink != 0:
+				return r.resolve(rel, p, out)
+			case d.Type().IsRegular():
+				fi, err := d.Info()
+				if err != nil {
+					return err
+				}
+				e, err := r.read(p, fi)
+				if err != nil {
+					return err
+				}
+				out[rel] = e
+			}
+			return nil // special files are not copied
 		})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
+		}
+		for _, l := range src.Links {
+			if err := r.resolve(l.Dst, l.Src, out); err != nil {
+				return nil, nil, err
+			}
 		}
 	}
-	return out, nil
+	return out, r.warn, nil
 }
 
 // Seed writes the live home of a profile that has no manifest yet: the base files (the skeleton) and the declared
 // files of the chain, creating only what is missing, so a file that exists is never overwritten. The manifest is
 // written last and records the declared files it created. A home with a manifest is never seeded again: the
-// declared part is read here and nowhere else.
-func Seed(home, manifestPath string, base map[string][]byte, chain []Source) error {
+// declared part is read here and nowhere else. It returns warnings (for example skipped nested symlinks).
+func Seed(home, manifestPath string, base map[string][]byte, chain []Source, pol Policy) ([]string, error) {
 	if _, err := os.Lstat(manifestPath); err == nil {
-		return nil
+		return nil, nil
 	}
-	declared, err := Declared(chain)
+	declared, warn, err := Declared(chain, pol)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for rel, b := range base {
 		if _, ok := declared[rel]; ok {
 			continue // the declared file wins over the skeleton
 		}
-		if _, err := writeMissing(home, rel, File{Data: b, Mode: 0o644}); err != nil {
-			return err
+		if _, err := writeMissing(home, rel, Entry{Data: b, Mode: 0o644}); err != nil {
+			return nil, err
 		}
 	}
 	m := Manifest{Version: 1, Files: map[string]Applied{}}
-	for rel, f := range declared {
-		created, err := writeMissing(home, rel, f)
+	for rel, e := range declared {
+		created, err := writeMissing(home, rel, e)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if created {
-			m.Files[rel] = Applied{SHA256: Sum(f.Data)}
+			m.Files[rel] = Applied{SHA256: Sum(e.Data), LinkSrc: e.LinkSrc}
 		}
 	}
-	return WriteManifest(manifestPath, m)
+	return warn, WriteManifest(manifestPath, m)
 }
 
 // Sum is the hex sha256 of data, as recorded in the manifest.
@@ -118,7 +126,7 @@ func Sum(data []byte) string {
 }
 
 // writeMissing creates home/rel with f unless something exists there; it reports whether it created the file.
-func writeMissing(home, rel string, f File) (bool, error) {
+func writeMissing(home, rel string, f Entry) (bool, error) {
 	dst := filepath.Join(home, rel)
 	if _, err := os.Lstat(dst); err == nil {
 		return false, nil
@@ -177,4 +185,16 @@ func WriteManifest(path string, m Manifest) error {
 		return err
 	}
 	return WriteAtomic(path, append(b, '\n'), 0o600)
+}
+
+// Links lists the linked files a manifest records, as "path <- host path", sorted.
+func Links(m Manifest) []string {
+	var out []string
+	for rel, a := range m.Files {
+		if a.LinkSrc != "" {
+			out = append(out, rel+" <- "+a.LinkSrc)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
