@@ -255,6 +255,17 @@ M = [
     ("M102", "internal/sandbox/baseline.go", ', "--unshare-net",', ',', "./internal/daemon", "TestIsolationRegressionSuite", True, 120),
     ("M103", "internal/sandbox/binaries.go", "for _, t := range launcherTargets(resolved) {", "for _, t := range launcherTargets(resolved)[:0] {",
      "./internal/sandbox", "TestLauncherInSystemDirRunsInSandbox", True, 120),
+    ("M116", "internal/config/profile.go", "for _, k := range globalOnly {", "for _, k := range globalOnly[:0] {",
+     "./internal/config", "TestProfileTomlRejectsKeysItMayNotSet", False, 60),
+    ("M117", "internal/config/config.go", 'for _, k := range []string{"link", "merge", "extends"} {', 'for _, k := range []string{} {',
+     "./internal/config", "TestWorkspaceMayNotDefineProfileContent", False, 60),
+    ("M118", "internal/config/load.go", "not trusted (review it, then run `isolait trust`)\", wpath))\n\t\t\tbreak",
+     "not trusted (review it, then run `isolait trust`)\", wpath))\n\t\t\tif wl, perr := Parse(wpath, data); perr == nil {\n\t\t\t\tws = &wl\n\t\t\t}\n\t\t\tbreak",
+     "./internal/config", "TestUntrustedWorkspaceConfigCannotSelectAProfile", False, 60),
+    ("M119", "internal/profile/seed.go", "if _, err := os.Lstat(dst); err == nil {", "if _, err := os.Lstat(dst); err == nil && false {",
+     "./internal/profile", "TestSeedOrderKeepsLiveFilesAndWritesTheManifest", False, 60),
+    ("M120", "internal/profile/seed.go", "if _, err := os.Lstat(manifestPath); err == nil {\n\t\treturn nil", "if _, err := os.Lstat(manifestPath); err == nil && false {\n\t\treturn nil",
+     "./internal/profile", "TestSeededHomeNeverReadsTheDeclaredPartAgain", False, 60),
 ]
 
 

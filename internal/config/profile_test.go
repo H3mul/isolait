@@ -130,18 +130,18 @@ func TestProfileSettingsPrecedence(t *testing.T) {
 
 // 2.2: a trusted workspace config may select a profile, never define one or add links or merges.
 func TestWorkspaceMayNotDefineProfileContent(t *testing.T) {
-	for _, body := range []string{
-		"[[link]]\nsrc = \"/etc/passwd\"\ndst = \"x\"\n",
-		"[[merge]]\npath = \"a.json\"\nkeys = [\"k\"]\n",
-		"extends = \"default\"\n",
-		"[profiles.work]\nenv = [\"X\"]\n",
-	} {
+	cases := map[string]string{ // body -> the error must say why
+		"[[link]]\nsrc = \"/etc/passwd\"\ndst = \"x\"\n": "defined by the user",
+		"[[merge]]\npath = \"a.json\"\nkeys = [\"k\"]\n": "defined by the user",
+		"extends = \"default\"\n":                        "defined by the user",
+		"[profiles.work]\nenv = [\"X\"]\n":               "unknown key",
+	}
+	for body, want := range cases {
 		f := newFixture(t, "", body)
 		trustWorkspace(t, f, body)
-		if _, err := f.load(t, Layer{}); err == nil {
-			t.Errorf("trusted workspace config accepted %q", body)
-		} else if !strings.Contains(err.Error(), ".isolait/config") {
-			t.Errorf("error does not name the file: %v", err)
+		_, err := f.load(t, Layer{})
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), ".isolait/config") {
+			t.Errorf("%q: want %q and the file named, got %v", body, want, err)
 		}
 	}
 }
