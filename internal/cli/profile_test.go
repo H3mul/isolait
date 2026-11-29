@@ -136,3 +136,16 @@ func TestProfilePullCommand(t *testing.T) {
 		t.Errorf("declared copy: %q", b)
 	}
 }
+
+// 4.4: reset needs --yes and is refused while a session uses the profile.
+func TestProfileResetGuards(t *testing.T) {
+	d, base := testDeps(t)
+	run(t, d, "profile", "create", "work")
+	if _, err := run(t, d, "profile", "reset", "work"); err == nil || !strings.Contains(err.Error(), "--yes") {
+		t.Errorf("reset without --yes: %v", err)
+	}
+	fakeSession(t, base, "/work/p")
+	if _, err := run(t, d, "profile", "reset", "work", "--yes"); err == nil || !strings.Contains(err.Error(), "in use") {
+		t.Errorf("reset while in use: %v", err)
+	}
+}

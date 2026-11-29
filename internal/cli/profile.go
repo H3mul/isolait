@@ -25,7 +25,7 @@ import (
 func profileCmd(d deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "profile", Short: "Manage home profiles (declared setups and their live homes)", Args: cobra.NoArgs}
 	cmd.AddCommand(profileListCmd(d), profileShowCmd(d), profilePathCmd(d), profileCreateCmd(d), profileEditCmd(d), profileDeleteCmd(d),
-		profileDiffCmd(d), profilePushCmd(d), profilePullCmd(d))
+		profileDiffCmd(d), profilePushCmd(d), profilePullCmd(d), profileResetCmd(d))
 	return cmd
 }
 
@@ -390,45 +390,64 @@ func profilePushCmd(d deps) *cobra.Command {
 	return cmd
 }
 
-// syncProfile prints the decision table for a profile and, when apply, applies it.
-func syncProfile(cmd *cobra.Command, d deps, name string, apply bool, prefer string) error {
+// profileContext is what the sync and reset commands need about a named, existing profile: its chain of declared
+// sources and the link policy of this host.
+type profileContext struct {
+	paths config.Paths
+	chain []config.ProfileFile
+	srcs  []profile.Source
+	pol   profile.Policy
+}
+
+func contextOf(d deps, name string) (profileContext, error) {
+	var c profileContext
 	p, err := d.paths()
 	if err != nil {
-		return err
+		return c, err
 	}
+	c.paths = p
 	if err := profile.ValidName(name); err != nil {
-		return err
+		return c, err
 	}
 	if !profile.Exists(p.GlobalDir, name) && name != profile.Default {
-		return fmt.Errorf("profile %q does not exist; create it with `isolait profile create %s`", name, name)
+		return c, fmt.Errorf("profile %q does not exist; create it with `isolait profile create %s`", name, name)
 	}
-	chain, err := config.ProfileChain(p.GlobalDir, name)
-	if err != nil {
-		return err
+	if c.chain, err = config.ProfileChain(p.GlobalDir, name); err != nil {
+		return c, err
 	}
-	srcs := make([]profile.Source, len(chain))
-	for i, pf := range chain {
-		srcs[i] = pf.Source
+	c.srcs = make([]profile.Source, len(c.chain))
+	for i, pf := range c.chain {
+		c.srcs[i] = pf.Source
 	}
 	base, err := d.runtime()
 	if err != nil {
-		return err
+		return c, err
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return err
+		return c, err
 	}
 	wd, _ := os.Getwd()
 	res, err := config.Load(p, wd, config.Layer{}, trust.Open(p.StateDir))
 	if err != nil {
+		return c, err
+	}
+	c.pol = profile.Policy{HostHome: home, Protect: []string{p.GlobalDir, p.StateDir, base}, Allow: res.Config.AllowSensitiveLink}
+	return c, nil
+}
+
+// syncProfile prints the decision table for a profile and, when apply, applies it.
+func syncProfile(cmd *cobra.Command, d deps, name string, apply bool, prefer string) error {
+	c, err := contextOf(d, name)
+	if err != nil {
 		return err
 	}
-	pol := profile.Policy{HostHome: home, Protect: []string{p.GlobalDir, p.StateDir, base}, Allow: res.Config.AllowSensitiveLink}
+	p := c.paths
 	skel, err := sandbox.SkelFiles(sandbox.SkelDir)
 	if err != nil {
 		return err
 	}
-	rows, warn, err := profile.Sync(srcs, pol, profile.LiveHome(p.StateDir, name), profile.ManifestPath(p.StateDir, name),
+	rows, warn, err := profile.Sync(c.srcs, c.pol, profile.LiveHome(p.StateDir, name), profile.ManifestPath(p.StateDir, name),
 		profile.Options{Apply: apply, Prefer: prefer, Base: skel})
 	if err != nil {
 		return err
@@ -459,6 +478,47 @@ func syncProfile(cmd *cobra.Command, d deps, name string, apply bool, prefer str
 		fmt.Fprintf(w, "profile %s pushed\n", name)
 	}
 	return nil
+}
+
+func profileResetCmd(d deps) *cobra.Command {
+	var keep []string
+	var yes bool
+	cmd := &cobra.Command{
+		Use: "reset NAME [--keep PATH...] [--yes]", Short: "Rebuild a profile's live home from its declared part (refused while in use)", Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := args[0]
+			c, err := contextOf(d, name)
+			if err != nil {
+				return err
+			}
+			ids, err := profilesInUse(d, name)
+			if err != nil {
+				return err
+			}
+			if len(ids) > 0 {
+				return fmt.Errorf("profile %q is in use by session(s) %s; stop them first", name, strings.Join(ids, ", "))
+			}
+			if !yes {
+				return fmt.Errorf("reset rebuilds %s from the declared part; keep logins with --keep and re-run with --yes", profile.LiveHome(c.paths.StateDir, name))
+			}
+			skel, err := sandbox.SkelFiles(sandbox.SkelDir)
+			if err != nil {
+				return err
+			}
+			warn, err := profile.Reset(profile.LiveHome(c.paths.StateDir, name), profile.ManifestPath(c.paths.StateDir, name), keep, skel, c.srcs, c.pol)
+			if err != nil {
+				return err
+			}
+			for _, w := range warn {
+				fmt.Fprintln(cmd.ErrOrStderr(), "warning:", w)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "reset profile %s (kept: %s)\n", name, orNone(keep))
+			return nil
+		},
+	}
+	cmd.Flags().StringArrayVar(&keep, "keep", nil, "keep this path of the live home across the reset (repeatable)")
+	cmd.Flags().BoolVar(&yes, "yes", false, "reset without asking")
+	return cmd
 }
 
 func profilePullCmd(d deps) *cobra.Command {
