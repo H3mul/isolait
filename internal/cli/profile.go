@@ -25,7 +25,7 @@ import (
 func profileCmd(d deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "profile", Short: "Manage home profiles (declared setups and their live homes)", Args: cobra.NoArgs}
 	cmd.AddCommand(profileListCmd(d), profileShowCmd(d), profilePathCmd(d), profileCreateCmd(d), profileEditCmd(d), profileDeleteCmd(d),
-		profileDiffCmd(d), profilePushCmd(d))
+		profileDiffCmd(d), profilePushCmd(d), profilePullCmd(d))
 	return cmd
 }
 
@@ -459,4 +459,40 @@ func syncProfile(cmd *cobra.Command, d deps, name string, apply bool, prefer str
 		fmt.Fprintf(w, "profile %s pushed\n", name)
 	}
 	return nil
+}
+
+func profilePullCmd(d deps) *cobra.Command {
+	var force bool
+	cmd := &cobra.Command{
+		Use: "pull NAME PATH... [--force]", Short: "Copy live files (or merge-json keys) into the declared part", Args: cobra.MinimumNArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := args[0]
+			if err := profile.ValidName(name); err != nil {
+				return err
+			}
+			p, err := d.paths()
+			if err != nil {
+				return err
+			}
+			if !profile.Exists(p.GlobalDir, name) {
+				return fmt.Errorf("profile %q does not exist; create it with `isolait profile create %s`", name, name)
+			}
+			chain, err := config.ProfileChain(p.GlobalDir, name)
+			if err != nil {
+				return err
+			}
+			var merges []profile.Merge
+			for _, pf := range chain {
+				merges = append(merges, pf.Source.Merges...)
+			}
+			done, err := profile.Pull(profile.DeclaredHome(p.GlobalDir, name), profile.LiveHome(p.StateDir, name),
+				profile.ManifestPath(p.StateDir, name), merges, args[1:], force)
+			for _, r := range done {
+				fmt.Fprintf(cmd.OutOrStdout(), "pulled %s into the declared part of %s\n", r, name)
+			}
+			return err
+		},
+	}
+	cmd.Flags().BoolVar(&force, "force", false, "pull a file that looks like a credential, or one over 1 MiB")
+	return cmd
 }

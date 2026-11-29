@@ -117,3 +117,22 @@ func TestProfilePushAndDiffCommands(t *testing.T) {
 		t.Errorf("live file after push: %q", b)
 	}
 }
+
+// 4.3 through the command tree: a credential-looking file is refused without --force; a plain one is promoted.
+func TestProfilePullCommand(t *testing.T) {
+	d, base := testDeps(t)
+	cfg, state := base+"/cfg", base+"/state"
+	run(t, d, "profile", "create", "work")
+	os.MkdirAll(profile.LiveHome(state, "work"), 0o700)
+	os.WriteFile(filepath.Join(profile.LiveHome(state, "work"), ".claude.json"), []byte("{}"), 0o600)
+	os.WriteFile(filepath.Join(profile.LiveHome(state, "work"), "notes"), []byte("n\n"), 0o644)
+	if _, err := run(t, d, "profile", "pull", "work", ".claude.json"); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Errorf("credential file pulled: %v", err)
+	}
+	if out, err := run(t, d, "profile", "pull", "work", "notes"); err != nil || !strings.Contains(out, "pulled notes") {
+		t.Fatalf("pull: %v %q", err, out)
+	}
+	if b, _ := os.ReadFile(filepath.Join(profile.DeclaredHome(cfg, "work"), "notes")); string(b) != "n\n" {
+		t.Errorf("declared copy: %q", b)
+	}
+}
