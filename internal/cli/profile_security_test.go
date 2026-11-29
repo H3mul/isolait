@@ -85,4 +85,8 @@ func TestEphemeralStartThroughTheBinary(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(state, "profiles", "work")); !os.IsNotExist(err) {
 		t.Errorf("stopping the ephemeral session created state: %v", err)
 	}
+	rt := filepath.Join(filepath.Dir(e.proj), "rt", "isolait", sid) // the ephemeral home lives in here
+	if _, err := os.Stat(rt); !os.IsNotExist(err) {
+		t.Errorf("the ephemeral session's runtime directory survived stop: %v", err)
+	}
 }
