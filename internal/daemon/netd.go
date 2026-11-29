@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/H3mul/isolait/internal/config"
+	"github.com/H3mul/isolait/internal/netd"
 )
 
 // NetTest routes guest traffic to local fixtures. It is set only by tests, never by the isolait command line or
@@ -135,6 +137,17 @@ func startNetEngine(exe string, pid int, test *NetTest, egress config.EgressConf
 		}
 	}()
 	return n, nil
+}
+
+// refusals asks the engine for its most recent refusals; a session whose engine is gone shows none.
+func (n *netEngine) refusals() []netd.Refusal {
+	out, err := n.command("refusals")
+	if err != nil {
+		return nil
+	}
+	var r []netd.Refusal
+	json.Unmarshal([]byte(out), &r)
+	return r
 }
 
 // egressArgs is the engine's command line for a session's policy. The engine validates every value again.

@@ -3,6 +3,7 @@ package netd
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -276,6 +277,13 @@ func ServeControl(r io.Reader, w io.Writer, f *PortForwarder, eng *Engine) {
 			} else {
 				reply("err port %d is not open", p)
 			}
+		case "refusals": // the most recent refusals, as one line of JSON
+			if eng == nil {
+				reply("err refusals are not available here")
+				continue
+			}
+			b, _ := json.Marshal(eng.refusals.Recent(refusalsShown))
+			reply("ok %s", b)
 		case "egress-set", "egress-allow", "egress-deny":
 			if eng == nil {
 				reply("err %s is not available here", verb)

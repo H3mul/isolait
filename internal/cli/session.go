@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/H3mul/isolait/internal/sandbox"
+	"io"
 	"os"
 	"os/exec"
 	"os/user"
@@ -154,6 +155,7 @@ func statusCmd(d deps) *cobra.Command {
 			for _, c := range st.Egress.Changes {
 				fmt.Fprintf(w, "  changed   %s\n", c)
 			}
+			refusalLines(w, st.Refusals)
 			fmt.Fprintf(w, "limits      %s\n", limitsLine(st.Limits))
 			_, denied, _ := sandbox.SeccompProgram() // the same build starts every session, so the count is the session's
 			fmt.Fprintf(w, "seccomp     on (%d syscalls denied)\n", denied)
@@ -369,6 +371,17 @@ func profileLine(r config.Result) string {
 		return "profile " + r.Profile
 	}
 	return fmt.Sprintf("profile %s (from %s)", r.Profile, r.ProfileSource)
+}
+
+// refusalLines prints the most recent refusals with the command that would allow each, when there is one.
+func refusalLines(w io.Writer, rs []netd.Refusal) {
+	for _, r := range rs {
+		fix := ""
+		if r.Suggest != "" {
+			fix = " -> " + r.Suggest
+		}
+		fmt.Fprintf(w, "egress denied  %s x%d (%s)%s\n", r.What, r.Count, r.Reason, fix)
+	}
 }
 
 // egressLine is the start line that states the effective egress policy. With a level that reaches nothing unless an

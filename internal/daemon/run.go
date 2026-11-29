@@ -57,6 +57,7 @@ type sessionState struct {
 	bins     sandbox.Binaries
 	envNames []string
 	egress   EgressStatus // the policy as the engine was last told, and the changes since start
+	refusals func() []netd.Refusal
 }
 
 func (s *sessionState) status() Status {
@@ -66,6 +67,9 @@ func (s *sessionState) status() Status {
 		Roots: s.bins.Roots, Ports: []int{}, EnvNames: s.envNames, Warnings: append(append([]string{}, s.bins.Warnings...), s.seedWarn...), Links: s.links}
 	st.Network = s.net()
 	st.Egress = s.egress
+	if s.refusals != nil {
+		st.Refusals = s.refusals()
+	}
 	st.Egress.Allow = append([]string{}, s.egress.Allow...)
 	st.Egress.Deny = append([]string{}, s.egress.Deny...)
 	st.Ports = s.ports()
@@ -236,7 +240,7 @@ func Run(spec Spec) error {
 	defer attachSrv.Close()
 
 	st := &sessionState{state: tm.State, spec: spec, plan: p, bins: bins, seedWarn: seedWarn, links: profile.Links(manifest), net: func() string { return engine.status() }, netPID: func() int { return engine.pid() },
-		egress: newEgressStatus(spec.Egress),
+		egress: newEgressStatus(spec.Egress), refusals: func() []netd.Refusal { return engine.refusals() },
 		ports: func() []int {
 			if p, err := openPorts(engine); err == nil {
 				return p

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"time"
 
@@ -49,6 +50,8 @@ type Engine struct {
 
 	flowMu sync.Mutex
 	flows  map[*flow]struct{} // established forwarded connections
+
+	refusals *refusalTable // what the policy refused, for status
 }
 
 // New starts the engine on a link endpoint (an Ethernet tap in production). It owns the gateway address,
@@ -64,7 +67,7 @@ func New(link stack.LinkEndpoint, cfg Config) (*Engine, error) {
 	if cfg.Logf == nil {
 		cfg.Logf = func(string, ...any) {}
 	}
-	e := &Engine{cfg: cfg, sem: make(chan struct{}, cfg.MaxConns), flows: map[*flow]struct{}{}}
+	e := &Engine{cfg: cfg, sem: make(chan struct{}, cfg.MaxConns), flows: map[*flow]struct{}{}, refusals: newRefusalTable()}
 	if e.cfg.Dial == nil {
 		e.cfg.Dial = newDialer(cfg.Policy).DialContext
 	}
@@ -149,6 +152,10 @@ func (e *Engine) onTCP(r *tcp.ForwarderRequest) {
 	}
 	if err := e.cfg.Policy.Check(dst); err != nil {
 		e.cfg.Logf("refused tcp: %v", err)
+		var be *BlockedError
+		if errors.As(err, &be) {
+			e.refusals.record("connect", dst.String(), be.Why, connectFix(dst, be.Why))
+		}
 		r.Complete(true)
 		return
 	}
@@ -240,4 +247,16 @@ func (e *Engine) onUDP(r *udp.ForwarderRequest) bool {
 	}
 	go e.dnsUDP(gonet.NewUDPConn(&wq, ep))
 	return true
+}
+
+// controlLine runs one control command against the engine in-process and returns its reply text; the tests use it to
+// read what the control channel would answer.
+func (e *Engine) controlLine(cmd string) (string, error) {
+	var out strings.Builder
+	ServeControl(strings.NewReader(cmd+"\n"), &out, nil, e)
+	line := strings.TrimSpace(out.String())
+	if msg, bad := strings.CutPrefix(line, "err "); bad {
+		return "", errors.New(msg)
+	}
+	return strings.TrimPrefix(line, "ok "), nil
 }

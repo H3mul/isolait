@@ -330,7 +330,12 @@ M = [
      "./internal/netd", "TestInvalidRuntimeArgumentsAreRefused", False, 60),
     ("M155", "internal/daemon/run.go", "\tsrv, err := ctl.Listen(session.SocketPath(spec.RuntimeBase, spec.ID))",
      "\tif _, err := ctl.Listen(filepath.Join(stage, \"ctl.sock\")); err != nil {\n\t\treturn err\n\t}\n\tsrv, err := ctl.Listen(session.SocketPath(spec.RuntimeBase, spec.ID))",
-     "./internal/daemon", "TestAttachAndExecInTheRealSandbox", True, 150),
+     "./internal/daemon", "TestAttachAndExecInTheRealSandbox", True, 150),    ("M156", "internal/netd/refusals.go", "if len(t.m) >= maxRefusals {", "if false && len(t.m) >= maxRefusals {",
+     "./internal/netd", "TestRefusalTableIsBoundedAndDropsTheLeastRecentlySeen", False, 60),
+    ("M157", "internal/netd/refusals.go", "if first || r.Last.Before(when) {", "if first || r.Last.After(when) {",
+     "./internal/netd", "TestRefusalTableIsBoundedAndDropsTheLeastRecentlySeen", False, 60),
+    ("M158", "internal/netd/engine.go", "e.refusals.record(\"connect\", dst.String(), be.Why, connectFix(dst, be.Why))", "_ = be",
+     "./internal/netd", "TestRefusalsFailFastAndAreRecorded", False, 60),
 ]
 
 
