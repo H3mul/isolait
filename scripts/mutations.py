@@ -288,6 +288,8 @@ M = [
     ("M130", "internal/daemon/run.go", 'home, manifestPath = filepath.Join(dir, "home"), filepath.Join(dir, "manifest.json")\n\t\tif err := os.Mkdir(home, 0o700); err != nil {',
      'home, manifestPath = profile.LiveHome(spec.StateDir, spec.Profile), profile.ManifestPath(spec.StateDir, spec.Profile)\n\t\tif err := os.MkdirAll(home, 0o700); err != nil {',
      "./internal/daemon", "TestEphemeralSessionLeavesNoTraceOnTheState", True, 120),
+    ("M131", "internal/profile/nolinks.go", "if fi.Mode()&fs.ModeSymlink != 0 {", "if false && fi.Mode()&fs.ModeSymlink != 0 {",
+     "./internal/profile", "TestAgentPlantedLinksAreNeverFollowed", False, 60),
 ]
 
 

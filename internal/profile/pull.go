@@ -3,7 +3,6 @@ package profile
 import (
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -37,8 +36,11 @@ func Pull(declaredHome, home, manifestPath string, merges []Merge, paths []strin
 func pullOne(declaredHome, home, rel string, merges []Merge, force bool, m *Manifest) error {
 	live := filepath.Join(home, rel)
 	dst := filepath.Join(declaredHome, rel)
-	if fi, err := os.Lstat(dst); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
-		return fmt.Errorf("%s is a link in the declared part; remove it first (pull would write through it)", rel)
+	if err := CheckNoLinks(declaredHome, rel); err != nil {
+		return fmt.Errorf("%s: %w; remove the link first (pull would write through it)", rel, err)
+	}
+	if err := CheckNoLinks(home, rel); err != nil {
+		return fmt.Errorf("%s: %w; the live home is the agent's, and a link there points at something else", rel, err)
 	}
 	fi, err := os.Stat(live)
 	if err != nil {
@@ -76,6 +78,9 @@ func pullOne(declaredHome, home, rel string, merges []Merge, force bool, m *Mani
 
 // pullKeys writes the managed keys of the live merge-json file into the declared one (creating it if needed).
 func pullKeys(declaredHome, home string, mg Merge, m *Manifest) error {
+	if err := CheckNoLinks(declaredHome, mg.Path); err != nil {
+		return err
+	}
 	liveObj, err := liveObject(home, mg.Path)
 	if err != nil {
 		return err

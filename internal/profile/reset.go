@@ -29,6 +29,9 @@ func Reset(home, manifestPath string, keep []string, base map[string][]byte, cha
 		if _, err := os.Lstat(src); err != nil {
 			continue
 		}
+		if err := CheckNoLinks(home, rel); err != nil {
+			return nil, fmt.Errorf("keeping %s: %w", rel, err)
+		}
 		dst := filepath.Join(aside, rel)
 		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 			return nil, err

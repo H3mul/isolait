@@ -169,6 +169,9 @@ func firstPush(chain []Source, declared map[string]Entry, home, manifestPath str
 }
 
 func copyRow(home, rel string, d Entry, present bool, m *Manifest, o Options) (Row, error) {
+	if err := CheckNoLinks(home, rel); err != nil {
+		return Row{}, err
+	}
 	live, _ := os.ReadFile(filepath.Join(home, rel))
 	dh := ""
 	if present {
@@ -298,6 +301,9 @@ func mergeRows(home string, merged map[string]Merge, declared map[string]Entry, 
 
 // liveObject parses a live merge-json file; a missing one is empty.
 func liveObject(home, rel string) (map[string]json.RawMessage, error) {
+	if err := CheckNoLinks(home, rel); err != nil {
+		return nil, err
+	}
 	obj := map[string]json.RawMessage{}
 	b, err := os.ReadFile(filepath.Join(home, rel))
 	if os.IsNotExist(err) {

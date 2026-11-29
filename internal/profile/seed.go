@@ -158,6 +158,9 @@ func Sum(data []byte) string {
 
 // writeMissing creates home/rel with f unless something exists there; it reports whether it created the file.
 func writeMissing(home, rel string, f Entry) (bool, error) {
+	if err := CheckNoLinks(home, rel); err != nil {
+		return false, err
+	}
 	dst := filepath.Join(home, rel)
 	if _, err := os.Lstat(dst); err == nil {
 		return false, nil
