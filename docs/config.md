@@ -4,8 +4,9 @@ isolait reads TOML from two tiers. Precedence, highest first:
 
 1. command-line flags
 2. `<workspace>/.isolait/config` (the directory you start the session in), **only if trusted**
-3. `$XDG_CONFIG_HOME/isolait/config` (default `~/.config/isolait/config`)
-4. built-in defaults
+3. the profile's `profile.toml` (see [Profiles](#profiles)), with its parent profiles first
+4. `$XDG_CONFIG_HOME/isolait/config` (default `~/.config/isolait/config`)
+5. built-in defaults
 
 Scalars override; lists extend without duplicates. Unknown keys and malformed values are errors that name the
 file and key, and a session does not start on a config error. Only the starting workspace's `.isolait/config`
@@ -50,6 +51,28 @@ memory = "8G"
 cpu = "200%"
 required = false
 ```
+
+## Profiles
+
+The profile a session runs in is chosen, highest first, by `--profile NAME`, by `profile = "NAME"` in the trusted
+workspace config, by `profile = "NAME"` in the global config, and otherwise `default`. The profile must already exist
+(`isolait profile create NAME`); the start line names it and where the choice came from.
+
+A profile's settings live in `$XDG_CONFIG_HOME/isolait/profiles/NAME/profile.toml` (optional). It is read from the
+global config directory only, so a repository can never define one:
+
+- `extends = "NAME"`: one parent profile, whose declared files and settings apply first (no cycles);
+- `env`, `tools`, `inherit_path` and `limits.*`: the same keys as in the global config, between the global config and
+  the trusted workspace config;
+- `[[link]]` with `src` (an absolute path, or `~/...`) and `dst` (relative to the home), and `[[merge]]` with `path`
+  and `keys`: see the README's Profiles section for what they do and what they refuse.
+
+These keys are global-only, and a `profile.toml` that sets one is an error naming it: `leader`, `allow_userns`,
+`inherit_env`, `max_port_range`, `allow_sensitive_link` and `hints`. A profile cannot select a profile either.
+
+A trusted workspace config may select a profile (`profile = "work"`) but may not define profiles, `[[link]]` or
+`[[merge]]` entries, or `extends`; any of them is an error naming the key. `allow_sensitive_link` and `hints` are
+accepted only in the global config.
 
 ## Resource limits
 

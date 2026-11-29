@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Behaviour change: sandbox homes belong to profiles (home-profiles)
+
+- The sandbox home is no longer derived from the command. Every session runs in a **profile** (`--profile NAME`,
+  default `default`, created on first use), and any command can run in any profile. The old per-command
+  `~/.local/state/isolait/homes/<command>` directories are no longer used (isolait is pre-release; move one by hand if you
+  need its contents). A login in `homes/claude` is therefore not seen by a `bash` session in the `default` profile: use
+  `--profile claude` for an agent that holds credentials.
+- A profile has a declared part you own (`~/.config/isolait/profiles/NAME/`: `profile.toml` and `home/`) and a live home
+  the sandbox owns. Declared files are seeded into a new live home once; a later start never reads them again. Edit the
+  declared part and run `isolait profile push NAME --yes`; `profile diff`, `pull`, `reset`, `delete`, `list`, `show`,
+  `path`, `create` and `edit` manage the rest (see the README's Profiles section).
+- `start --ephemeral` runs in a throwaway home made from the declared part; nothing is written under the state directory.
+- A missing file in a live home is no longer re-copied from `/etc/skel` at each start: it is seeded when the home is created.
+- `isolait status` shows the session's profile, its source and how its home differs from the declared part; `isolait list`
+  shows a state per profile (`in sync`, `behind`, `live-only`, `conflict`).
+- New configuration keys: `profile` (global and trusted workspace config), `allow_sensitive_link` and `hints` (global
+  config only). Profile settings in `profile.toml` take precedence over the global config and yield to the trusted
+  workspace config (see docs/config.md).
+
 ### Hardening: syscall filter and keyring mask (audit-findings-hardening 1 and 2)
 
 - Every session now runs under a seccomp deny list (see `internal/sandbox/seccomp.go`, one comment per group);

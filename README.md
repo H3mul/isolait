@@ -274,6 +274,68 @@ shows `limits: unavailable (<reason>)`. See [docs/config.md](docs/config.md#reso
 Global and per-workspace TOML config, and the trust model for a repository's own `.isolait/config`:
 [docs/config.md](docs/config.md).
 
+### Profiles
+
+A **profile** is a named home directory for the sandbox. It does not depend on the command: any command runs in any
+profile, and a session without `--profile` uses `default`, which exists from the first start. A profile has two parts:
+
+- the **declared part**, which you own and can keep in git: `$XDG_CONFIG_HOME/isolait/profiles/NAME/` (default
+  `~/.config/isolait/profiles/NAME/`), with a `profile.toml` and a `home/` tree that every session starts from;
+- the **live part**, which the sandbox owns: `$XDG_STATE_HOME/isolait/profiles/NAME/home` (default
+  `~/.local/state/isolait/profiles/NAME/home`), mounted as the agent's home. Logins, history and caches live only
+  there, and they are never copied back unless you `pull` them.
+
+```
+isolait profile create NAME [--from OTHER]    # an empty declared part, or a copy of another one's
+isolait profile list | show [NAME] | path [NAME] [--declared] | edit [NAME] | delete NAME --yes
+isolait start --profile work claude           # run an agent in the work profile
+isolait start --ephemeral --profile work sh   # a throwaway home made from the declared part, removed at the end
+```
+
+In a directory, `profile = "work"` in its `.isolait/config` selects the profile for every start there, once you have
+trusted that file (`isolait trust`). `--profile` wins over it, and the start line says where the choice came from
+(`profile work (from .isolait/config)`). `profile = "..."` in the global config changes the fallback from `default`.
+
+**Keeping the two parts in step.** `isolait profile diff [NAME]` shows what `push` would change, and
+`isolait profile push [NAME] --yes` applies it; without `--yes` a push is a dry run.
+
+- A file the agent edited in the sandbox, while the declared file did not change, is kept and shown as *live-only*.
+  `isolait profile pull NAME PATH` copies it into the declared part.
+- A file changed on both sides is a *conflict*: push shows the difference and keeps the live copy, unless you pass
+  `--prefer declared` or `--prefer live`.
+- `isolait profile reset NAME --yes` rebuilds the live home from the declared part; `--keep PATH` keeps a login across
+  the reset. It is refused while a session uses the profile.
+- When the declared part changed since the last push, `start` prints one line saying so. Set `hints = false` in the
+  global config to silence it. `isolait status` shows how a session's home differs from its profile, and
+  `isolait list` shows the state of each session's profile.
+
+**Three ways to put a file in a home**, each per file in the declared part:
+
+- **copy**: a file in `home/` is seeded once; from then on the agent may edit it, and push manages drift.
+- **link**: a symlink in `home/`, or a `[[link]]` entry in `profile.toml`, names a file or directory of your main home
+  (a dotfile manager's source, for example). `push` copies its content into the live home: the sandbox never sees your
+  host file, and a host change reaches the sandbox only on the next push. Credential locations (`~/.ssh`, `~/.aws`,
+  `~/.gnupg`, `~/.config/gcloud`, `~/.kube`, `~/.docker/config.json`, `~/.netrc`, `~/.git-credentials`) and
+  credential-looking names (`.credentials.json`, `.claude.json`, `auth.json`, `id_*`, `*.pem`, `*.key`) are refused; list
+  an exact path in `allow_sensitive_link` in the global config to link it anyway.
+- **merge**: `[[merge]]` with `path` and `keys` in `profile.toml` manages only those top-level keys of a JSON file, such
+  as an agent's settings. The rest of that file belongs to the live home.
+
+```
+ln -s ~/dotfiles/bashrc "$(isolait profile path work --declared)/home/.bashrc"   # a link, resolved on push
+```
+
+With chezmoi, the file you want is the one `chezmoi apply` deployed, so link that and push after each apply:
+
+```
+ln -s ~/.bashrc "$(isolait profile path work --declared)/home/.bashrc"
+```
+
+**Credentials and profiles.** The default profile is one home shared by every command, as on a normal machine, so one
+agent can read another's login. For an agent that holds a token, give it its own profile (`--profile claude`), and do
+not link credential files into a profile. A repository's `.isolait/config` may select a profile; it can never define
+one, add links or merges, or change the global-only keys.
+
 ## Install
 
 Requirements:

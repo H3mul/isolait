@@ -19,15 +19,25 @@ type step struct {
 	expect []string
 }
 
-func readmeSteps(t *testing.T) []step {
+// readmeSteps returns the commands of the console blocks under the heading (the text up to the next heading).
+func readmeSteps(t *testing.T, heading string) []step {
 	t.Helper()
 	b, err := os.ReadFile("../../README.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	block := regexp.MustCompile("(?s)```console\n(.*?)```").FindAllStringSubmatch(string(b), -1)
+	text := string(b)
+	i := strings.Index(text, "\n"+heading+"\n")
+	if i < 0 {
+		t.Fatalf("no %q heading in README.md", heading)
+	}
+	section := text[i+len(heading)+2:]
+	if j := regexp.MustCompile(`\n#+ `).FindStringIndex(section); j != nil {
+		section = section[:j[0]]
+	}
+	block := regexp.MustCompile("(?s)```console\n(.*?)```").FindAllStringSubmatch(section, -1)
 	if len(block) == 0 {
-		t.Fatal("no console block in README.md")
+		t.Fatalf("no console block under %q", heading)
 	}
 	var steps []step
 	for _, m := range block {
@@ -67,18 +77,18 @@ func normalize(lines []string, dir, state string) []string {
 	return out
 }
 
-func TestReadmeQuickStartRunsAsWritten(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds the binary")
-	}
-	root := t.TempDir()
-	bin := filepath.Join(root, "bin")
+// readmeHarness builds the binary and sets up a private project, state, config and runtime directory and a home
+// directory (HOME), so the README's commands run as a user would run them without touching the real home.
+func readmeHarness(t *testing.T) (run func(string) (string, error), proj, short string) {
+	t.Helper()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
+	root := t.TempDir()
+	bin := filepath.Join(root, "bin")
 	must(os.Mkdir(bin, 0o755))
 	build := exec.Command("go", "build", "-o", filepath.Join(bin, "isolait"), "../..")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -87,19 +97,19 @@ func TestReadmeQuickStartRunsAsWritten(t *testing.T) {
 	short, err := os.MkdirTemp("", "iso") // short, private paths: the control socket path has a length limit
 	must(err)
 	t.Cleanup(func() { os.RemoveAll(short) })
-	for _, d := range []string{"rt", "state", "cfg"} {
+	for _, d := range []string{"rt", "state", "cfg", "home"} {
 		must(os.Mkdir(filepath.Join(short, d), 0o700))
 	}
-	proj := filepath.Join(short, "api")
+	proj = filepath.Join(short, "api")
 	must(os.Mkdir(proj, 0o755))
 	proj, _ = filepath.EvalSymlinks(proj)
-
 	env := append(os.Environ(),
 		"PATH="+bin+":"+os.Getenv("PATH"),
+		"HOME="+filepath.Join(short, "home"),
 		"XDG_RUNTIME_DIR="+filepath.Join(short, "rt"),
 		"XDG_STATE_HOME="+filepath.Join(short, "state"),
 		"XDG_CONFIG_HOME="+filepath.Join(short, "cfg"))
-	run := func(command string) (string, error) {
+	run = func(command string) (string, error) {
 		c := exec.Command("bash", "-c", command)
 		c.Dir, c.Env = proj, env
 		out, err := c.CombinedOutput()
@@ -111,9 +121,14 @@ func TestReadmeQuickStartRunsAsWritten(t *testing.T) {
 			run("isolait stop " + id)
 		}
 	})
+	return run, proj, short
+}
 
+// runSteps executes the commands of a README section against the binary and compares each output with the README.
+func runSteps(t *testing.T, heading string, run func(string) (string, error), proj, short string) {
+	t.Helper()
 	var sid string
-	for _, s := range readmeSteps(t) {
+	for _, s := range readmeSteps(t, heading) {
 		command := strings.ReplaceAll(s.cmd, "<sid>", sid)
 		out, err := run(command)
 		if err != nil {
@@ -134,4 +149,12 @@ func TestReadmeQuickStartRunsAsWritten(t *testing.T) {
 			t.Errorf("`%s` output differs from the README.\n--- documented\n%s\n--- actual\n%s", s.cmd, strings.Join(want, "\n"), strings.Join(got, "\n"))
 		}
 	}
+}
+
+func TestReadmeQuickStartRunsAsWritten(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the binary")
+	}
+	run, proj, short := readmeHarness(t)
+	runSteps(t, "## Quick start", run, proj, short)
 }
