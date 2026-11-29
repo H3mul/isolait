@@ -10,7 +10,7 @@ row and its test in the same change.
 | Command | What it runs | When |
 |---|---|---|
 | `make check` | `gofmt` and `go vet` (both tiers) | every change |
-| `make test` | **fast tier** under `-race`: units, parsers, protocol, plan; no kernel features | every change |
+| `make test` | **fast tier** under `-race`: units, parsers, protocol, plan; no kernel features; then a 10-second fuzz run of each DNS parser (`netd.FuzzParseQuestion`, `netd.FuzzParseAnswer`) | every change |
 | `make security` | fast tier plus the **security tier** (`-tags security`): the real sandbox on the real kernel; tests `t.Skip` with a reason when a host feature is missing, never pass vacuously | every change where user namespaces work; CI |
 | `make canary` | only the **host-assumption canaries** (`internal/canary`) | after a kernel, bwrap or systemd upgrade, and in CI |
 | `make isolation` | the **isolation gate**: the curated tests for no capabilities, mounts, host paths, unapproved network, control-socket access and nested user namespaces; fails if any is skipped | CI gate; after any change to the sandbox, broker or network |

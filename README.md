@@ -14,8 +14,9 @@ widened by default and nothing needs a restart. Grants are made by you from outs
 inside the terminal, never by the agent.
 
 > **Status:** Phase 1 is in progress. Sessions, the sandbox baseline, resource limits, attaching a terminal to the
-> agent, hot mounts, port grants and outbound network access work. Egress policy levels and home profiles are
-> proposed, not built.
+> agent, hot mounts, port grants, home profiles and the egress policy (levels, lists, runtime changes and visible
+> refusals) work. The named provider sets that fill the `tool` level for each tool (`egress-providers`) are the next
+> change and are not built yet.
 
 - [Security audit and tech stack](#security-audit-and-tech-stack)
 - [What it can do](#what-it-can-do)
@@ -47,8 +48,9 @@ gVisor netstack in a separate per-session process; systemd user scopes for resou
   (home, isolait's own directories) are refused and the live mount table is verified after every change.
 - **Port grants.** Let the sandbox reach one host TCP port on `127.0.0.1` (a dev server, a database), then close
   it again, without a restart.
-- **Network egress.** Outbound TCP and DNS through a userspace network stack; private, loopback, metadata and
-  host addresses are blocked.
+- **Network egress.** Outbound TCP and DNS through a userspace network stack under a per-session policy. By default
+  the sandbox reaches only what its tool needs; you widen it with a level or a host, and every refusal is shown with
+  the command that would allow it. See [Network egress](#network-egress).
 - **Resource limits.** Every session runs in a systemd user scope with a process cap (default 4096) and optional
   memory and CPU caps.
 - **Attach, detach and exec.** Sessions belong to a background daemon, so they survive the terminal. Detach with
@@ -251,22 +253,89 @@ isolait deny port 3000-3010      # closes the open ones and ends their connectio
 
 ### Network egress
 
-The sandbox has its own network namespace with one interface (`tap0`, `10.0.2.15`) and nothing else: no route to
-the host's interfaces, no host loopback. A userspace network stack (gVisor netstack) in a separate, hardened
-per-session process (`isolait netd`, no mount authority, seccomp-filtered) connects outbound on the sandbox's behalf.
+The sandbox has its own network namespace with one interface (`tap0`, `10.0.2.15`) and no route to the host's
+interfaces or host loopback. A userspace network stack (gVisor netstack) in a separate, hardened per-session process
+(`isolait netd`, no mount authority, seccomp-filtered) connects outbound on the sandbox's behalf, and enforces the
+session's egress policy.
 
-- **TCP only.** UDP other than DNS is dropped. **ICMP is dropped**, so `ping` does not work.
-- **IPv4 only.** IPv6 is disabled in the sandbox; hosts are reached over their IPv4 addresses.
-- **DNS** goes to the gateway `10.0.2.2`, which asks the host's resolvers (`/etc/resolv.conf` is re-read for
-  every query, so a VPN or network change is followed). The sandbox never learns the real resolver addresses.
-- **Blocked destinations**, checked on the resolved address at connect time (so a name that resolves to a
-  private address is refused too): loopback, RFC 1918 private ranges, CGNAT, link-local, cloud metadata
-  endpoints, multicast, reserved ranges and the host's own addresses. Only public addresses are reachable;
-  a blocked connect fails like a refused connection (`curl` exit 7).
-- There is no inbound access; the sandbox cannot be reached from the network.
+**The default is `tool`.** A prompt-injected or confused agent can send your files and tokens to any host it can name:
+a `curl` to a beacon URL, a package's `postinstall` script, or a DNS query for `<data>.attacker.example`, which leaks
+through the resolver even with TCP closed. So the sandbox starts with the smallest set of destinations, and anything
+else is refused and shown.
 
-Verified against the real internet: HTTPS to the model API, `git` over HTTPS and `npm install` work; see the
-manual record in the OpenSpec store (`spikes/e2e.md`).
+| Level | Reaches | Names it resolves |
+|---|---|---|
+| `tool` (default) | the addresses handed out for names in the tool set, and the addresses you allow | only the names in the tool set; any other name gets NXDOMAIN |
+| `safe` | `tool` plus a curated set of development hosts (package registries, GitHub, documentation), which the provider data supplies; until then the same as `tool` | the same |
+| `internet` | any public IPv4 address (the behaviour before this policy) | any name |
+| `lan` | `internet` plus the private ranges (RFC 1918, CGNAT, link-local) | any name |
+
+At every level, whatever the settings: the gateway, the host's own addresses, loopback, cloud metadata endpoints,
+multicast, reserved ranges and IPv6 are refused. `lan` lifts only the private ranges and does not reach the host.
+The `safe` set and the per-tool provider sets come with the provider data (the next change); until then `safe`
+allows what `tool` does.
+
+The start line states the effective policy:
+
+```
+egress: tool + 1 allowed, 0 denied
+egress: tool with no endpoints: the sandbox has no network (allow a host with --egress-allow NAME, or use --egress internet)
+```
+
+The second line is the case with nothing to reach: a level that reaches nothing unless an entry names something.
+
+**Choosing a policy.** Set it per session with `--egress LEVEL`, `--egress-allow ENTRY` and `--egress-deny ENTRY`, or
+persistently in a profile or the workspace config (see [docs/config.md](docs/config.md#egress)). A trusted workspace
+config may widen to any level except `lan`; `lan` comes only from flags, the global config or a profile.
+
+**Allow and deny lists.** An entry is a host name (`example.com`, or `*.example.com` for its subdomains), an IPv4
+address or an IPv4 CIDR range. Schemes, ports and paths are refused, because the policy works on names and addresses,
+not on ports. **Deny wins** over every allow entry and every level. Wildcards under platforms where anyone can publish
+(`*.github.io`, `*.pages.dev`, `*.netlify.app` and similar) and wildcards over a whole top-level domain are refused,
+unless the global config names that entry in `egress_allow_wildcards_ok`.
+
+**Changing a running session.** No restart is needed:
+
+```console
+$ isolait allow egress host:registry.npmjs.org     # open a name now
+$ isolait deny egress host:example.com             # close it; a connection open through it ends
+$ isolait allow egress cidr:203.0.113.0/24         # an address range
+$ isolait allow egress safe                        # raise the level
+$ isolait deny egress lan                          # lower it to the level below lan (internet)
+```
+
+A change applies to the next connection and the next DNS answer. A narrowing also closes the open connections the new
+policy no longer permits. Each change is logged with the session, and `isolait status` lists the current policy and the
+changes since the session started. The agent inside the sandbox cannot run these commands: the control channel is
+outside it.
+
+**Denials are visible.** When the policy refuses a name or an address, `isolait status` shows the most recent with
+the command that would allow it:
+
+```console
+$ isolait status
+...
+egress      tool + 0 allowed, 0 denied
+egress denied  registry.npmjs.org x3 (not in the tool set) -> isolait allow egress host:registry.npmjs.org
+```
+
+A refused name fails at once with NXDOMAIN, and a refused connect fails as a refused connection, so a tool reports an
+error rather than hanging.
+
+**What the policy does not stop.** It narrows what the sandbox can reach. It does not make exfiltration impossible:
+
+- Names are enforced, not paths or methods: HTTPS is not inspected. An allowed host receives whatever the agent sends
+  to it. An allowed model API receives your prompts and the code in them.
+- Hosts that accept anonymous writes (public forms, paste services, shared file storage) are not in any shipped set,
+  but an allowed shared platform can still be used to publish data. Allow only what the tool needs.
+- Two names that share one address (a CDN) cannot be told apart by address: a process can reach the other name's
+  content through an allowed name's address.
+- Covert channels remain: timing, the sizes of allowed requests, and anything carried inside an allowed service's normal
+  traffic. Allowed destinations are not rate-limited.
+- UDP other than DNS, ICMP and IPv6 are not forwarded at any level (ICMP is dropped, so `ping` does not work).
+
+Verified against the real internet before this policy existed (the `internet` level): HTTPS to the model API, `git`
+over HTTPS and `npm install` worked; the manual record is in the OpenSpec store (`spikes/e2e.md`).
 
 ### Resource limits
 

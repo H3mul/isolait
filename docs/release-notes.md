@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+### Behaviour change: the sandbox's network starts at level `tool` (egress-policy)
+
+- **The default egress level is `tool`.** Before, the sandbox could open a connection to any public address and resolve any
+  name. Now it reaches only the destinations its tool needs, and a session with nothing selected has **no network**: the
+  start line says so (`egress: tool with no endpoints: the sandbox has no network ...`) and names the fix. Until the
+  provider sets arrive (the next change), allow what a session needs with `--egress-allow NAME` (a host name, an address
+  or a CIDR range), or use `--egress internet` to get the old behaviour.
+- **Levels:** `tool`, `safe`, `internet` (any public address, the previous behaviour) and `lan` (adds the private ranges).
+  Host loopback, the host's own addresses, cloud metadata, multicast, reserved ranges and IPv6 stay unreachable at every
+  level.
+- **Lists:** `egress_allow` and `egress_deny` (any config tier, and `--egress-allow` and `--egress-deny`). Deny wins over
+  every allow. A wildcard under a platform where anyone can publish (`*.github.io`, `*.pages.dev`, ...) is refused unless
+  the global config names it in `egress_allow_wildcards_ok`.
+- **DNS is filtered at `tool` and `safe`:** a name outside the tool set is answered NXDOMAIN and never reaches the host's
+  resolver. A DNS name on a deny list is refused at every level. Direct-address connects are refused at `tool` and `safe`.
+- **Runtime changes:** `isolait allow egress` and `isolait deny egress` change a running session without a restart.
+  A narrowing closes the open connections it no longer permits.
+- **Visible refusals:** `isolait status` lists the most recent refused names and addresses with the command that would
+  allow each.
+- **Trust:** `isolait trust` prints the workspace config's security-relevant keys (`egress*`, `profile`, `tools`, `env`) in
+  a marked block before it records trust. A workspace config may not set `egress = "lan"`.
+- The policy limits destinations; it does not stop exfiltration. What it does not stop is listed in the README's Network
+  egress section.
+
 ### Behaviour change: sandbox homes belong to profiles (home-profiles)
 
 - The sandbox home is no longer derived from the command. Every session runs in a **profile** (`--profile NAME`,

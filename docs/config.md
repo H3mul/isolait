@@ -30,8 +30,8 @@ is read: never sub-directories, never directories added later with `isolait moun
 | `allow_sensitive_link` | list of paths | none | Exact host paths a profile link may copy despite the credential rules (global config only; see the profile docs) |
 | `hints` | bool | `true` | Print a one-line reminder at `start` (and after `profile edit` or `pull`) when a profile's declared part changed since its last push (global config only) |
 | `limits.required` | bool | `false` | Fail `start` instead of warning when limits cannot be applied |
-| `egress` | string | `tool` | Network level: `tool` (only the endpoints the tool needs), `safe`, `internet` or `lan`; `lan` only from flags, the global config or a profile |
-| `egress_allow` | list of entries | none | Extra destinations: host names (`example.com`, `*.example.com`), addresses and CIDR ranges; no schemes, ports or paths |
+| `egress` | string | `tool` | Network level: `tool`, `safe`, `internet` or `lan` (see [Egress](#egress)); `lan` only from flags, the global config or a profile |
+| `egress_allow` | list of entries | none | Destinations allowed on top of the level: host names (`example.com`, `*.example.com`), IPv4 addresses and CIDR ranges; no schemes, ports or paths |
 | `egress_deny` | list of entries | none | Destinations never reached, at any level; deny wins over every allow |
 | `egress_allow_wildcards_ok` | list of entries | none | Wildcard entries under user-content platforms that the global config accepts (global config only) |
 
@@ -76,11 +76,52 @@ global config directory only, so a repository can never define one:
   and `keys`: see the README's Profiles section for what they do and what they refuse.
 
 These keys are global-only, and a `profile.toml` that sets one is an error naming it: `leader`, `allow_userns`,
-`inherit_env`, `max_port_range`, `allow_sensitive_link` and `hints`. A profile cannot select a profile either.
+`inherit_env`, `max_port_range`, `allow_sensitive_link`, `hints` and `egress_allow_wildcards_ok`. A profile cannot select
+a profile either. A profile may set `egress`, `egress_allow` and `egress_deny` (any level, `lan` included).
 
 A trusted workspace config may select a profile (`profile = "work"`) but may not define profiles, `[[link]]` or
-`[[merge]]` entries, or `extends`; any of them is an error naming the key. `allow_sensitive_link` and `hints` are
-accepted only in the global config.
+`[[merge]]` entries, or `extends`; any of them is an error naming the key. `allow_sensitive_link`, `hints` and
+`egress_allow_wildcards_ok` are accepted only in the global config. A trusted workspace config may set `egress` to any
+level but `lan`, and may add `egress_allow` and `egress_deny` entries.
+
+## Egress
+
+The network level and its lists decide what the sandbox can reach. The level is a scalar and the lists extend across
+the tiers. The precedence is the same as for every key: flags, then the trusted workspace config, then the profile, then
+the global config, then the default.
+
+- `tool` (default): the addresses handed out for names in the tool set, and the addresses you allow. Only names in the
+  tool set resolve; any other name gets NXDOMAIN.
+- `safe`: `tool` plus the curated development hosts (supplied by the provider data; until then the same as `tool`).
+- `internet`: any public IPv4 address, and any name resolves (the behaviour before this policy).
+- `lan`: `internet` plus RFC 1918, CGNAT and link-local ranges.
+
+Always refused, at every level and whatever the lists say: the gateway, the host's own addresses (a host service is
+reached with `allow port`), loopback, cloud metadata endpoints, multicast, reserved ranges and IPv6. `lan` lifts only the
+private ranges, never the host, the metadata endpoints or loopback. An allow entry that names a private address is an
+explicit statement and reaches it at any level (except the always-refused addresses).
+
+**Entries.** `egress_allow` and `egress_deny` take host names (`example.com`), wildcards for subdomains
+(`*.example.com`, which does not match `example.com` itself), IPv4 addresses (`203.0.113.7`) and IPv4 CIDR ranges
+(`203.0.113.0/24`). Names are lowercase. A scheme (`https://`), a port (`example.com:443`), a path or IPv6 is an error
+naming the entry: rules are not port-level. Deny wins over every allow and every level, and a deny from any tier applies.
+
+**Wildcards under user-content platforms** are refused in an allow list: `*.github.io`, `*.pages.dev`,
+`*.netlify.app`, `*.herokuapp.com`, `*.vercel.app`, `*.s3.amazonaws.com`, `*.blob.core.windows.net`, `*.appspot.com`,
+`*.workers.dev`, `*.ngrok.io`, `*.ngrok-free.app` and `*.trycloudflare.com`, and any wildcard over a whole top-level domain
+(`*.com`). Anyone can publish under those suffixes. The refusal names the entry; to accept one entry, list it
+exactly in `egress_allow_wildcards_ok` in the global config. Exact host names are never refused for this reason.
+
+**On the command line** the same keys are `--egress LEVEL`, `--egress-allow ENTRY` and `--egress-deny ENTRY`
+(repeatable). They are checked like a file's values.
+
+**Changing a running session** uses `isolait allow egress` and `isolait deny egress` (see the README's Network egress
+section). `allow egress` raises the level or adds an entry; `deny egress LEVEL` lowers the level to the one below
+LEVEL; `deny egress host:NAME` and `cidr:RANGE` add a deny entry. These change the session only; they are not written to
+any file.
+
+**The start line** prints the effective policy, for example `egress: tool + 1 allowed, 0 denied`. When the level reaches
+nothing, it says so: `egress: tool with no endpoints: the sandbox has no network`.
 
 ## Resource limits
 
