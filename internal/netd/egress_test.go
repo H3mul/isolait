@@ -1,6 +1,7 @@
 package netd
 
 import (
+	"errors"
 	"io"
 	"net"
 	"net/netip"
@@ -44,6 +45,18 @@ func TestWideningAppliesWithoutARestart(t *testing.T) {
 	}
 }
 
+// closedByPeer reports whether c ends (end of stream, or a reset) within d. A read that only times out means the
+// connection is still open, so a timeout does not count.
+func closedByPeer(c net.Conn, d time.Duration) bool {
+	c.SetReadDeadline(time.Now().Add(d))
+	_, err := c.Read(make([]byte, 1))
+	if err == nil {
+		return false
+	}
+	var ne net.Error
+	return !(errors.As(err, &ne) && ne.Timeout())
+}
+
 // A narrowing closes the established connection the new policy no longer permits; a connection it still permits
 // survives, and a new connect is refused at once.
 func TestNarrowingClosesAnEstablishedConnection(t *testing.T) {
@@ -65,8 +78,7 @@ func TestNarrowingClosesAnEstablishedConnection(t *testing.T) {
 	if err := b.eng.EgressCommand("egress-set", "tool"); err != nil {
 		t.Fatal(err)
 	}
-	c.SetReadDeadline(time.Now().Add(3 * time.Second))
-	if _, err := c.Read(make([]byte, 1)); err == nil {
+	if !closedByPeer(c, 3*time.Second) {
 		t.Error("the connection the narrowed policy no longer permits is still open")
 	}
 	if c2, err := b.dial(pubIP, 80); err == nil {
@@ -92,8 +104,7 @@ func TestDenyClosesTheConnectionThroughTheName(t *testing.T) {
 	if err := b.eng.EgressCommand("egress-deny", "api.example.test"); err != nil {
 		t.Fatal(err)
 	}
-	via.SetReadDeadline(time.Now().Add(3 * time.Second))
-	if _, err := via.Read(make([]byte, 1)); err == nil {
+	if !closedByPeer(via, 3*time.Second) {
 		t.Error("the connection through a denied name is still open")
 	}
 	if c, err := b.dial(pubIP, 80); err == nil {

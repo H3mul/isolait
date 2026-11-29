@@ -324,7 +324,13 @@ M = [
      "./internal/cli", "TestEgressStartLine", False, 60),
     ("M151", "internal/daemon/netd.go", "args = append(args, egressArgs(egress)...)", "_ = egressArgs",
      "./internal/daemon", "TestSandboxNetworkEndToEnd|TestSandboxCannotReachPrivateLocalOrMetadataAddresses", True, 150),    ("M152", "internal/netd/dns.go", "case p.filtersNames() && !p.nameAllowed(name):", "case false && !p.nameAllowed(name):",
-     "./internal/daemon", "TestDNSExfiltrationInASession", True, 150),
+     "./internal/daemon", "TestDNSExfiltrationInASession", True, 150),    ("M153", "internal/netd/egress.go", "\t\t\tf.stop()\n\t\t}\n\t}\n}", "\t\t\t_ = f\n\t\t}\n\t}\n}",
+     "./internal/netd", "TestNarrowingClosesAnEstablishedConnection|TestDenyClosesTheConnectionThroughTheName|TestConcurrentChangesAndConnects", False, 90),
+    ("M154", "internal/netd/egress.go", 'case "egress-allow":\n\t\tr, err := ParseRule(arg)', 'case "egress-allow":\n\t\tr, err := Rule{Text: arg, Name: arg}, error(nil)',
+     "./internal/netd", "TestInvalidRuntimeArgumentsAreRefused", False, 60),
+    ("M155", "internal/daemon/run.go", "\tsrv, err := ctl.Listen(session.SocketPath(spec.RuntimeBase, spec.ID))",
+     "\tif _, err := ctl.Listen(filepath.Join(stage, \"ctl.sock\")); err != nil {\n\t\treturn err\n\t}\n\tsrv, err := ctl.Listen(session.SocketPath(spec.RuntimeBase, spec.ID))",
+     "./internal/daemon", "TestAttachAndExecInTheRealSandbox", True, 150),
 ]
 
 
