@@ -144,6 +144,16 @@ func statusCmd(d deps) *cobra.Command {
 				fmt.Fprintf(w, "  %-28s %s  (%s)\n", m.Path, m.Mode, m.Src)
 			}
 			fmt.Fprintf(w, "tool roots  %s\nports       %s\nenv         %s\n", orNone(st.Roots), orNone(intsToStrings(st.Ports)), orNone(st.EnvNames))
+			fmt.Fprintf(w, "egress      %s + %d allowed, %d denied\n", st.Egress.Level, len(st.Egress.Allow), len(st.Egress.Deny))
+			for _, a := range st.Egress.Allow {
+				fmt.Fprintf(w, "  allow     %s\n", a)
+			}
+			for _, x := range st.Egress.Deny {
+				fmt.Fprintf(w, "  deny      %s\n", x)
+			}
+			for _, c := range st.Egress.Changes {
+				fmt.Fprintf(w, "  changed   %s\n", c)
+			}
 			fmt.Fprintf(w, "limits      %s\n", limitsLine(st.Limits))
 			_, denied, _ := sandbox.SeccompProgram() // the same build starts every session, so the count is the session's
 			fmt.Fprintf(w, "seccomp     on (%d syscalls denied)\n", denied)
@@ -501,6 +511,7 @@ func unmountCmd(d deps) *cobra.Command {
 
 func allowCmd(d deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "allow", Short: "Grant the running session access to something on the host"}
+	cmd.AddCommand(egressChangeCmd(d, "allow"))
 	cmd.AddCommand(&cobra.Command{
 		Use: "port <port|range>", Short: "Forward sandbox 127.0.0.1:<port> to the host's 127.0.0.1:<port> (TCP)", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -527,6 +538,7 @@ func allowCmd(d deps) *cobra.Command {
 
 func denyCmd(d deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "deny", Short: "Withdraw access granted with allow"}
+	cmd.AddCommand(egressChangeCmd(d, "deny"))
 	cmd.AddCommand(&cobra.Command{
 		Use: "port <port|range>", Short: "Close open port grants and end their connections", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -543,6 +555,41 @@ func denyCmd(d deps) *cobra.Command {
 		},
 	})
 	return cmd
+}
+
+// egressChangeCmd is `allow egress` or `deny egress`: a level, host:NAME or cidr:RANGE, applied to the running session.
+// With no argument it prints its help.
+func egressChangeCmd(d deps, verb string) *cobra.Command {
+	short := map[string]string{
+		"allow": "Widen the running session's network: a level, a host name or an address range",
+		"deny":  "Narrow the running session's network: a level (one step down), a host name or an address range; deny wins over every allow",
+	}[verb]
+	c := &cobra.Command{
+		Use: "egress [level|host:NAME|cidr:RANGE]...", Short: short, Args: cobra.ArbitraryArgs,
+		Long: "Changes the network policy of a running session, without a restart. A level is tool, safe, internet or lan:\n" +
+			"`allow egress LEVEL` raises the level; `deny egress LEVEL` lowers it to the level below LEVEL (`deny egress lan`\n" +
+			"returns to internet). `host:NAME` and `cidr:RANGE` add an allow entry (or a deny entry with deny). Changes are\n" +
+			"logged with the session and shown by `isolait status`.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return cmd.Help()
+			}
+			base, id, err := target(cmd, d, nil)
+			if err != nil {
+				return err
+			}
+			w := cmd.OutOrStdout()
+			for _, a := range args {
+				st, err := daemon.EgressChange(base, id, verb, a)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(w, "%s egress %s in session %s: egress %s, %d allowed, %d denied\n", verb, a, id, st.Level, len(st.Allow), len(st.Deny))
+			}
+			return nil
+		},
+	}
+	return c
 }
 
 // portList renders ports compactly: a run of consecutive ports as a range.

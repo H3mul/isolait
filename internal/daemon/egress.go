@@ -1,0 +1,120 @@
+package daemon
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/H3mul/isolait/internal/config"
+	"github.com/H3mul/isolait/internal/ctl"
+	"github.com/H3mul/isolait/internal/netd"
+	"github.com/H3mul/isolait/internal/session"
+)
+
+// maxChanges bounds the changes kept for status.
+const maxChanges = 20
+
+// EgressStatus is a session's egress policy as the daemon knows it, and the changes made since it started.
+type EgressStatus struct {
+	Level   string   `json:"level"`
+	Allow   []string `json:"allow"`
+	Deny    []string `json:"deny"`
+	Changes []string `json:"changes,omitempty"`
+}
+
+// newEgressStatus is the policy a session starts with.
+func newEgressStatus(e config.EgressConfig) EgressStatus {
+	level := e.Level
+	if level == "" {
+		level = string(netd.DefaultLevel)
+	}
+	return EgressStatus{Level: level, Allow: append([]string{}, e.Allow...), Deny: append([]string{}, e.Deny...)}
+}
+
+// changeEgress applies one `allow egress` or `deny egress` argument to the running engine. A level raises the policy with
+// allow and lowers it with deny (one level below the one named); host:NAME and cidr:RANGE add an allow or deny entry. The
+// engine validates every value. The new status is recorded only once the engine has accepted the change. The caller
+// holds the session's lock.
+func (s *sessionState) changeEgress(send func(line string) (string, error), id, verb, arg string) (EgressStatus, error) {
+	cur, err := netd.ParseLevel(s.egress.Level)
+	if err != nil {
+		return s.egress, err
+	}
+	next := s.egress
+	next.Allow = append([]string(nil), s.egress.Allow...)
+	next.Deny = append([]string(nil), s.egress.Deny...)
+	var cmd, what string
+	switch {
+	case verb != "allow" && verb != "deny":
+		return s.egress, fmt.Errorf("unknown egress change %q", verb)
+	case isLevelName(arg):
+		want, _ := netd.ParseLevel(arg)
+		if verb == "allow" {
+			if want.Rank() < cur.Rank() {
+				return s.egress, fmt.Errorf("allow egress raises the level, and the level is %s already wider than %s; use deny egress to narrow it", cur, want)
+			}
+			if want == cur {
+				return s.egress, nil
+			}
+			cmd, next.Level = "egress-set "+arg, arg
+		} else {
+			below, ok := want.Below()
+			if !ok {
+				return s.egress, fmt.Errorf("%s is the lowest level and cannot be denied", want)
+			}
+			if cur.Rank() < want.Rank() {
+				return s.egress, nil // already narrower than want
+			}
+			cmd, next.Level = "egress-set "+string(below), string(below)
+		}
+		what = "level " + next.Level
+	case strings.HasPrefix(arg, "host:") || strings.HasPrefix(arg, "cidr:"):
+		entry := arg[strings.IndexByte(arg, ':')+1:]
+		if verb == "allow" {
+			cmd = "egress-allow " + entry
+			next.Allow = appendUnique(next.Allow, entry)
+		} else {
+			cmd = "egress-deny " + entry
+			next.Deny = appendUnique(next.Deny, entry)
+		}
+		what = verb + " " + arg
+	default:
+		return s.egress, fmt.Errorf("%q is not an egress level (tool, safe, internet or lan), host:NAME or cidr:RANGE", arg)
+	}
+	if _, err := send(cmd); err != nil {
+		return s.egress, err
+	}
+	next.Changes = append(next.Changes, time.Now().Format("15:04:05")+" "+verb+" egress "+arg)
+	if len(next.Changes) > maxChanges {
+		next.Changes = next.Changes[len(next.Changes)-maxChanges:]
+	}
+	s.egress = next
+	fmt.Fprintf(os.Stderr, "egress: session %s: %s: now %s, %d allowed, %d denied\n", id, what, s.egress.Level, len(s.egress.Allow), len(s.egress.Deny))
+	return s.egress, nil
+}
+
+func isLevelName(s string) bool {
+	_, err := netd.ParseLevel(s)
+	return err == nil
+}
+
+func appendUnique(list []string, v string) []string {
+	for _, x := range list {
+		if x == v {
+			return list
+		}
+	}
+	return append(list, v)
+}
+
+// EgressChange asks the running session's daemon to apply an `allow egress` or `deny egress` argument.
+func EgressChange(base, id, verb, arg string) (EgressStatus, error) {
+	resp, err := ctl.Call(session.SocketPath(base, id), ctl.Request{Op: "egress", Args: []string{verb, arg}})
+	if err != nil {
+		return EgressStatus{}, err
+	}
+	var st EgressStatus
+	return st, json.Unmarshal(resp.Data, &st)
+}

@@ -28,6 +28,22 @@ func ParseLevel(s string) (Level, error) {
 	return "", fmt.Errorf("%q is not an egress level; use tool, safe, internet or lan", s)
 }
 
+// Rank orders the levels from narrowest (tool, 0) to widest (lan, 3); an unknown level has rank -1.
+func (l Level) Rank() int { return l.rank() }
+
+// Below returns the level one step narrower than l, and false for tool, which has none.
+func (l Level) Below() (Level, bool) {
+	switch l {
+	case LevelLan:
+		return LevelInternet, true
+	case LevelInternet:
+		return LevelSafe, true
+	case LevelSafe:
+		return LevelTool, true
+	}
+	return "", false
+}
+
 // rank orders the levels: a higher rank is a wider policy.
 func (l Level) rank() int {
 	switch l {

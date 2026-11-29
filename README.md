@@ -82,6 +82,7 @@ mounts
 tool roots  none
 ports       none
 env         HOME, LANG, LOGNAME, PATH, USER
+egress      tool + 0 allowed, 0 denied
 $ isolait stop <sid>
 stopped <sid>
 $ isolait list

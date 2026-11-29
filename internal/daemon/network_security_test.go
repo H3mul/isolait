@@ -5,6 +5,7 @@ package daemon
 import (
 	"bufio"
 	"encoding/binary"
+	"io"
 	"net"
 	"os"
 	"strconv"
@@ -26,8 +27,8 @@ import (
 const fixtureIP = "93.184.216.34"
 
 type fixtures struct {
-	echoPort, closedPort, dnsPort int
-	asked                         *nameLog // every name the fixture resolver was asked for
+	echoPort, closedPort, dnsPort, holdPort int
+	asked                                   *nameLog // every name the fixture resolver was asked for
 }
 
 // nameLog records the names a fixture resolver was asked for, so a test can tell what reached the upstream.
@@ -89,6 +90,25 @@ func startFixtures(t *testing.T) fixtures {
 	}
 	t.Cleanup(func() { pc.Close() })
 	f.dnsPort = pc.LocalAddr().(*net.UDPAddr).Port
+	hl, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { hl.Close() })
+	f.holdPort = hl.Addr().(*net.TCPAddr).Port
+	go func() { // a server that keeps a connection open: it says ready, then echoes every line
+		for {
+			c, err := hl.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				c.Write([]byte("ready\n"))
+				io.Copy(c, c)
+			}()
+		}
+	}()
 	f.asked = &nameLog{}
 	go func() {
 		buf := make([]byte, 512)
@@ -128,6 +148,7 @@ func (f fixtures) netTest() *NetTest {
 		Routes: []string{
 			fixtureIP + ":80=127.0.0.1:" + strconv.Itoa(f.echoPort),
 			fixtureIP + ":81=127.0.0.1:" + strconv.Itoa(f.closedPort),
+			fixtureIP + ":82=127.0.0.1:" + strconv.Itoa(f.holdPort),
 		},
 		DNSUpstream:    "127.0.0.1:" + strconv.Itoa(f.dnsPort),
 		PermitLoopback: true,

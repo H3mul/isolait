@@ -72,6 +72,7 @@ type Status struct {
 	Links         []string     `json:"links,omitempty"` // linked files in the home: "path <- host path"
 	Limits        LimitsStatus `json:"limits"`
 	Masked        []string     `json:"masked,omitempty"`  // host submounts under system directories hidden by an empty read-only directory
+	Egress        EgressStatus `json:"egress"`            // the egress policy now, and the changes since start
 	Network       string       `json:"network"`           // up, or down with the reason
 	NetPID        int          `json:"net_pid,omitempty"` // the network engine process, for debugging
 }

@@ -56,6 +56,7 @@ type sessionState struct {
 	plan     *plan.Plan
 	bins     sandbox.Binaries
 	envNames []string
+	egress   EgressStatus // the policy as the engine was last told, and the changes since start
 }
 
 func (s *sessionState) status() Status {
@@ -64,6 +65,9 @@ func (s *sessionState) status() Status {
 	st := Status{ID: s.spec.ID, State: s.state(), Profile: s.spec.Profile, ProfileSource: s.spec.ProfileSource, Ephemeral: s.spec.Ephemeral, PID: os.Getpid(), Started: s.spec.Started, Workdir: s.spec.Workdir,
 		Roots: s.bins.Roots, Ports: []int{}, EnvNames: s.envNames, Warnings: append(append([]string{}, s.bins.Warnings...), s.seedWarn...), Links: s.links}
 	st.Network = s.net()
+	st.Egress = s.egress
+	st.Egress.Allow = append([]string{}, s.egress.Allow...)
+	st.Egress.Deny = append([]string{}, s.egress.Deny...)
 	st.Ports = s.ports()
 	st.NetPID = s.netPID()
 	if s.spec.LimitsNote != "" {
@@ -232,6 +236,7 @@ func Run(spec Spec) error {
 	defer attachSrv.Close()
 
 	st := &sessionState{state: tm.State, spec: spec, plan: p, bins: bins, seedWarn: seedWarn, links: profile.Links(manifest), net: func() string { return engine.status() }, netPID: func() int { return engine.pid() },
+		egress: newEgressStatus(spec.Egress),
 		ports: func() []int {
 			if p, err := openPorts(engine); err == nil {
 				return p
@@ -288,6 +293,13 @@ func Run(spec Spec) error {
 			st.mu.Lock()
 			defer st.mu.Unlock()
 			return "unmounted", hm.Remove(r.Args[0], r.Args[1] == "force")
+		case "egress": // args: "allow" or "deny", then a level, host:NAME or cidr:RANGE
+			if len(r.Args) != 2 {
+				return nil, fmt.Errorf("egress needs allow or deny and an argument")
+			}
+			st.mu.Lock()
+			defer st.mu.Unlock()
+			return st.changeEgress(engine.command, spec.ID, r.Args[0], r.Args[1])
 		case "allow-ports", "deny-ports": // args: the port or range
 			if len(r.Args) != 1 {
 				return nil, fmt.Errorf("%s needs a port or range", r.Op)
