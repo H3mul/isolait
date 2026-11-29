@@ -123,6 +123,9 @@ func Sync(chain []Source, pol Policy, home, manifestPath string, o Options) ([]R
 	}
 	rows = append(rows, mrows...)
 	if o.Apply {
+		if m.Fingerprint, err = Fingerprint(chain); err != nil {
+			return nil, nil, err
+		}
 		if err := WriteManifest(manifestPath, m); err != nil {
 			return nil, nil, err
 		}

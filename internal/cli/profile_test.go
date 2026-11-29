@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/H3mul/isolait/internal/config"
 	"github.com/H3mul/isolait/internal/profile"
 )
 
@@ -147,5 +148,34 @@ func TestProfileResetGuards(t *testing.T) {
 	fakeSession(t, base, "/work/p")
 	if _, err := run(t, d, "profile", "reset", "work", "--yes"); err == nil || !strings.Contains(err.Error(), "in use") {
 		t.Errorf("reset while in use: %v", err)
+	}
+}
+
+// 4.7 through the command tree: the reminder appears after a declared edit, not after a push, and hints = false
+// silences it.
+func TestPushReminderAndHintsSwitch(t *testing.T) {
+	d, base := testDeps(t)
+	cfg, state := base+"/cfg", base+"/state"
+	run(t, d, "profile", "create", "work")
+	os.WriteFile(filepath.Join(profile.DeclaredHome(cfg, "work"), ".bashrc"), []byte("one\n"), 0o644)
+	if _, err := run(t, d, "profile", "push", "work", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	p := config.Paths{GlobalDir: cfg, StateDir: state}
+	if h, _ := profileHint(p, "work"); h != "" {
+		t.Fatalf("reminder right after a push: %q", h)
+	}
+	os.WriteFile(filepath.Join(profile.DeclaredHome(cfg, "work"), ".bashrc"), []byte("two\n"), 0o644)
+	h, err := profileHint(p, "work")
+	if err != nil || !strings.Contains(h, "isolait profile push work") {
+		t.Fatalf("no reminder after an edit: %q %v", h, err)
+	}
+	out, err := run(t, d, "profile", "edit", "work")
+	if err != nil || !strings.Contains(out, "isolait profile push work") {
+		t.Errorf("edit does not print the reminder: %v %q", err, out)
+	}
+	os.WriteFile(filepath.Join(cfg, "config"), []byte("hints = false\n"), 0o644)
+	if out, _ = run(t, d, "profile", "edit", "work"); strings.Contains(out, "push") {
+		t.Errorf("hints = false still reminds: %q", out)
 	}
 }

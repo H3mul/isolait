@@ -27,6 +27,7 @@ is read: never sub-directories, never directories added later with `isolait moun
 | `limits.memory` | string | unset | Memory cap for the whole session: a size such as `"8G"` or a percentage such as `"50%"` |
 | `limits.cpu` | string | unset | CPU quota for the whole session, e.g. `"200%"` (two cores) |
 | `allow_sensitive_link` | list of paths | none | Exact host paths a profile link may copy despite the credential rules (global config only; see the profile docs) |
+| `hints` | bool | `true` | Print a one-line reminder at `start` (and after `profile edit` or `pull`) when a profile's declared part changed since its last push (global config only) |
 | `limits.required` | bool | `false` | Fail `start` instead of warning when limits cannot be applied |
 
 Example with every key:
@@ -41,6 +42,7 @@ inherit_path = false
 allow_userns = false
 max_port_range = 1024
 allow_sensitive_link = []
+hints = true
 
 [limits]
 pids = 4096

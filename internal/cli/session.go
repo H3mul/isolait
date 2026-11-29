@@ -223,6 +223,11 @@ func startCmd(d deps) *cobra.Command {
 				fmt.Fprintln(cmd.ErrOrStderr(), "warning:", w)
 			}
 			fmt.Fprintln(cmd.ErrOrStderr(), profileLine(res))
+			if res.Config.Hints {
+				if h, err := profileHint(p, res.Profile); err == nil && h != "" {
+					fmt.Fprintln(cmd.ErrOrStderr(), h) // before the agent starts: never inside its terminal
+				}
+			}
 			if err := checkWorkdir(wd, p, base); err != nil {
 				return err
 			}

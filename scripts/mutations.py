@@ -283,6 +283,8 @@ M = [
      "./internal/profile", "TestPullRefusesCredentialLookingFiles", False, 60),
     ("M128", "internal/cli/prompt.go", '"preflight": true, "profile": true}', '"preflight": true}',
      "./internal/cli", "TestPromptRunnerTargetsTheCurrentSessionAndRefusesAttaching", False, 60),
+    ("M129", "internal/profile/fingerprint.go", "return m.Fingerprint != fp, nil", "_, _ = m, fp\n\treturn true, nil",
+     "./internal/profile", "TestReminderIsQuietWhenNothingChanged", False, 60),
 ]
 
 

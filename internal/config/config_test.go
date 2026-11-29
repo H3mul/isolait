@@ -24,6 +24,7 @@ func TestResolvePrecedenceAndLists(t *testing.T) {
 		InheritPath:  true,
 		MaxPortRange: 300,
 		Limits:       Limits{Pids: 4096},
+		Hints:        true,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v want %+v", got, want)

@@ -36,8 +36,9 @@ type Applied struct {
 // Manifest is the record of what was last applied from the declared part, per path relative to the home.
 // Its presence means the live home has been seeded; a start never seeds it again.
 type Manifest struct {
-	Version int                `json:"version"`
-	Files   map[string]Applied `json:"files"`
+	Version     int                `json:"version"`
+	Files       map[string]Applied `json:"files"`
+	Fingerprint string             `json:"fingerprint,omitempty"` // of the declared side when it was last applied (see Fingerprint)
 }
 
 // Declared reads the declared part of a chain (lowest first; a later layer overrides an earlier one) into a map
@@ -142,6 +143,9 @@ func Seed(home, manifestPath string, base map[string][]byte, chain []Source, pol
 			}
 			m.Files[mg.Path] = a
 		}
+	}
+	if m.Fingerprint, err = Fingerprint(chain); err != nil {
+		return nil, err
 	}
 	return warn, WriteManifest(manifestPath, m)
 }

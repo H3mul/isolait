@@ -284,11 +284,15 @@ func profileEditCmd(d deps) *cobra.Command {
 			editor := os.Getenv("EDITOR")
 			if editor == "" {
 				fmt.Fprintln(cmd.OutOrStdout(), dir)
-				return nil
+			} else {
+				c := exec.Command("sh", "-c", editor+` "$0"`, dir)
+				c.Stdin, c.Stdout, c.Stderr = cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()
+				if err := c.Run(); err != nil {
+					return err
+				}
 			}
-			c := exec.Command("sh", "-c", editor+` "$0"`, dir)
-			c.Stdin, c.Stdout, c.Stderr = cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()
-			return c.Run()
+			printHint(cmd, d, name)
+			return nil
 		},
 	}
 }
@@ -550,9 +554,45 @@ func profilePullCmd(d deps) *cobra.Command {
 			for _, r := range done {
 				fmt.Fprintf(cmd.OutOrStdout(), "pulled %s into the declared part of %s\n", r, name)
 			}
+			if err == nil && len(done) > 0 {
+				printHint(cmd, d, name)
+			}
 			return err
 		},
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "pull a file that looks like a credential, or one over 1 MiB")
 	return cmd
+}
+
+// profileHint is the reminder to push, or "" when the declared part did not change since the last push.
+func profileHint(p config.Paths, name string) (string, error) {
+	chain, err := config.ProfileChain(p.GlobalDir, name)
+	if err != nil {
+		return "", err
+	}
+	srcs := make([]profile.Source, len(chain))
+	for i, pf := range chain {
+		srcs[i] = pf.Source
+	}
+	stale, err := profile.OutOfDate(profile.ManifestPath(p.StateDir, name), srcs)
+	if err != nil || !stale {
+		return "", err
+	}
+	return fmt.Sprintf("profile %s: the declared part changed since the last push; run isolait profile push %s", name, name), nil
+}
+
+// printHint prints the reminder unless the global config says hints = false. It never fails the command.
+func printHint(cmd *cobra.Command, d deps, name string) {
+	p, err := d.paths()
+	if err != nil {
+		return
+	}
+	wd, _ := os.Getwd()
+	res, err := config.Load(p, wd, config.Layer{}, trust.Open(p.StateDir))
+	if err != nil || !res.Config.Hints {
+		return
+	}
+	if h, err := profileHint(p, name); err == nil && h != "" {
+		fmt.Fprintln(cmd.ErrOrStderr(), h)
+	}
 }

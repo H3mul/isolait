@@ -29,6 +29,7 @@ type Layer struct {
 	Limits       *LimitsLayer `toml:"limits"`
 	// AllowSensitiveLink lists exact host paths a profile link may copy despite the credential rules (global only)
 	AllowSensitiveLink []string `toml:"allow_sensitive_link"`
+	Hints              *bool    `toml:"hints"` // global only: false silences the reminder to push
 }
 
 // LimitsLayer is the [limits] table as written.
@@ -59,12 +60,13 @@ type Config struct {
 	Limits       Limits
 	// AllowSensitiveLink are the exact paths profile links may copy despite the credential rules
 	AllowSensitiveLink []string
+	Hints              bool // print the reminder to push when the declared part changed
 }
 
 // Defaults returns the built-in configuration. Memory and CPU stay unset: a default cap would kill
 // legitimate builds, so it is the user's decision.
 func Defaults() Config {
-	return Config{Leader: `ctrl-\`, MaxPortRange: 1024, Limits: Limits{Pids: 4096}}
+	return Config{Leader: `ctrl-\`, MaxPortRange: 1024, Limits: Limits{Pids: 4096}, Hints: true}
 }
 
 // Resolve applies layers in order (lowest precedence first) on top of the defaults: a set scalar replaces
@@ -86,6 +88,9 @@ func Resolve(layers ...Layer) Config {
 		}
 		if l.MaxPortRange != nil {
 			c.MaxPortRange = *l.MaxPortRange
+		}
+		if l.Hints != nil {
+			c.Hints = *l.Hints
 		}
 		if lim := l.Limits; lim != nil {
 			if lim.Pids != nil {
