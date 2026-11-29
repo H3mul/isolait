@@ -141,9 +141,25 @@ func seededAt(manifestPath string) bool {
 // firstPush seeds an unseeded home (when applying) and reports what it creates.
 func firstPush(chain []Source, declared map[string]Entry, home, manifestPath string, pol Policy, o Options) ([]Row, error) {
 	var rows []Row
-	for _, rel := range sortedPaths(entryKeys(declared)) {
-		rows = append(rows, Row{Path: rel, State: StateNew, Action: ActCreate})
+	merged := map[string]bool{}
+	for _, src := range chain {
+		for _, mg := range src.Merges {
+			merged[mg.Path] = true
+			want, err := mergedKeys(mg, declared[mg.Path].Data)
+			if err != nil {
+				return nil, err
+			}
+			for _, k := range sortedSet(keyset(want)) {
+				rows = append(rows, Row{Path: mg.Path + "#" + k, State: StateNew, Action: ActCreate})
+			}
+		}
 	}
+	for _, rel := range sortedPaths(entryKeys(declared)) {
+		if !merged[rel] {
+			rows = append(rows, Row{Path: rel, State: StateNew, Action: ActCreate})
+		}
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Path < rows[j].Path })
 	if o.Apply {
 		if _, err := Seed(home, manifestPath, o.Base, chain, pol); err != nil {
 			return nil, err
@@ -360,6 +376,14 @@ func lineDiff(a, b []byte) string {
 		out = append(out[:200], fmt.Sprintf("... %d more lines", len(out)-200))
 	}
 	return strings.Join(out, "\n")
+}
+
+func keyset(m map[string]json.RawMessage) map[string]bool {
+	out := map[string]bool{}
+	for k := range m {
+		out[k] = true
+	}
+	return out
 }
 
 func entryKeys(m map[string]Entry) map[string]bool {

@@ -224,7 +224,7 @@ func profileCreateCmd(d deps) *cobra.Command {
 					return err
 				}
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "created profile %s in %s\n", name, dst)
+			fmt.Fprintf(cmd.OutOrStdout(), "created profile %s\n", name)
 			return nil
 		},
 	}

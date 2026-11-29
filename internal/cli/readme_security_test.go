@@ -158,3 +158,12 @@ func TestReadmeQuickStartRunsAsWritten(t *testing.T) {
 	run, proj, short := readmeHarness(t)
 	runSteps(t, "## Quick start", run, proj, short)
 }
+
+// The profile worked examples in the README run as written too, against the same kind of host.
+func TestReadmeProfileExamplesRunAsWritten(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the binary")
+	}
+	run, proj, short := readmeHarness(t)
+	runSteps(t, "#### Worked examples", run, proj, short)
+}

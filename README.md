@@ -336,6 +336,37 @@ agent can read another's login. For an agent that holds a token, give it its own
 not link credential files into a profile. A repository's `.isolait/config` may select a profile; it can never define
 one, add links or merges, or change the global-only keys.
 
+#### Worked examples
+
+These commands are run by the test suite as written, with a temporary home directory (`~` below is that home): a `work`
+profile with a git identity and a plugin list, a `personal` profile copied from it, and a throwaway run.
+
+```console
+$ isolait profile create work
+created profile work
+$ printf '[user]\n\temail = me@work.example\n' > ~/.gitconfig-work
+$ ln -s ~/.gitconfig-work "$(isolait profile path work --declared)/home/.gitconfig"
+$ mkdir -p "$(isolait profile path work --declared)/home/.claude"
+$ echo '{"enabledPlugins": {"review@tools": true}, "model": "opus", "theme": "dark"}' > "$(isolait profile path work --declared)/home/.claude/settings.json"
+$ printf '\n[[merge]]\npath = ".claude/settings.json"\nkeys = ["enabledPlugins", "model"]\n' >> "$(isolait profile path work --declared)/profile.toml"
+$ isolait profile push work --yes
+PATH STATE ACTION
+.claude/settings.json#enabledPlugins new create
+.claude/settings.json#model new create
+.gitconfig new create
+profile work pushed
+$ isolait profile create personal --from work
+created profile personal
+$ isolait start --profile work sh
+profile work
+started <sid> (detached)
+$ isolait start --ephemeral --profile personal -d sh
+profile personal (ephemeral)
+started <sid> (detached)
+$ isolait stop <sid>
+stopped <sid>
+```
+
 ## Install
 
 Requirements:
