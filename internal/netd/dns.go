@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -254,6 +255,189 @@ func (e *Engine) gatewayReply(q []byte) (reply []byte, forward bool) {
 	return nxdomain(q, end), false
 }
 
+// Bounds on a reply the filter reads: its records, the CNAME chain it follows, and its name decompression.
+const (
+	maxRecords  = 512 // question, answer, authority and additional records together
+	maxChain    = 8   // CNAME records followed from the question name
+	maxPointers = 16  // compression pointers in one name
+	typeA       = 1
+	typeCNAME   = 5
+)
+
+// readName decodes the domain name at off in msg, following compression pointers, which must point backwards.
+// It returns the name in lowercase and the offset just after the name where it was written.
+func readName(msg []byte, off int) (name string, next int, err error) {
+	var b []byte
+	pos, pointers, total := off, 0, 1
+	jumped := false
+	for {
+		if pos >= len(msg) {
+			return "", 0, errors.New("a name runs past the message")
+		}
+		n := int(msg[pos])
+		switch {
+		case n == 0:
+			if !jumped {
+				next = pos + 1
+			}
+			return string(b), next, nil
+		case n&0xc0 == 0xc0:
+			if pos+2 > len(msg) {
+				return "", 0, errors.New("a compression pointer runs past the message")
+			}
+			target := int(binary.BigEndian.Uint16(msg[pos:]) & 0x3fff)
+			if !jumped {
+				next, jumped = pos+2, true
+			}
+			if target >= pos {
+				return "", 0, errors.New("a compression pointer does not point backwards")
+			}
+			if pointers++; pointers > maxPointers {
+				return "", 0, errors.New("too many compression pointers in a name")
+			}
+			pos = target
+		case n&0xc0 != 0:
+			return "", 0, errors.New("a reserved label type")
+		default:
+			if pos+1+n > len(msg) {
+				return "", 0, errors.New("a label runs past the message")
+			}
+			if total += n + 1; total > 255 {
+				return "", 0, errors.New("a name is longer than 255 bytes")
+			}
+			if len(b) > 0 {
+				b = append(b, '.')
+			}
+			for _, c := range msg[pos+1 : pos+1+n] {
+				if c <= 0x20 || c >= 0x7f || c == '.' {
+					return "", 0, errors.New("a name has a character a host name cannot carry")
+				}
+				if 'A' <= c && c <= 'Z' {
+					c += 'a' - 'A'
+				}
+				b = append(b, c)
+			}
+			pos += 1 + n
+		}
+	}
+}
+
+// answer is what an upstream reply grants: the addresses it hands out for the question name through its CNAME
+// chain, the names along that chain, and the smallest TTL of those addresses' records.
+type answer struct {
+	addrs []netip.Addr
+	names []string
+	ttl   uint32
+}
+
+// parseAnswer decodes the upstream reply to the query with the given id and question name. Only the records on
+// the question name's CNAME chain are used; records for other owners are ignored, as an injected record for
+// another name cannot grant anything.
+func parseAnswer(resp []byte, id uint16, qname string) (answer, error) {
+	var a answer
+	if len(resp) < 12 || len(resp) > maxDNSMessage {
+		return a, errors.New("the reply's size is out of bounds")
+	}
+	if binary.BigEndian.Uint16(resp) != id {
+		return a, errors.New("the reply's id does not match the query")
+	}
+	flags := binary.BigEndian.Uint16(resp[2:])
+	if flags&0x8000 == 0 {
+		return a, errors.New("the reply is not a response")
+	}
+	qd, an := int(binary.BigEndian.Uint16(resp[4:])), int(binary.BigEndian.Uint16(resp[6:]))
+	ns, ar := int(binary.BigEndian.Uint16(resp[8:])), int(binary.BigEndian.Uint16(resp[10:]))
+	if qd+an+ns+ar > maxRecords {
+		return a, errors.New("the reply has too many records")
+	}
+	off := 12
+	for i := 0; i < qd; i++ {
+		name, next, err := readName(resp, off)
+		if err != nil || next+4 > len(resp) {
+			return a, errors.New("the reply's question is malformed")
+		}
+		if name != qname {
+			return a, errors.New("the reply answers another name")
+		}
+		off = next + 4
+	}
+	type record struct {
+		owner    string
+		typ      uint16
+		ttl      uint32
+		rdata    int // offset of the record data
+		rdlength int
+	}
+	var recs []record
+	for i := 0; i < an+ns+ar; i++ {
+		owner, next, err := readName(resp, off)
+		if err != nil || next+10 > len(resp) {
+			return a, errors.New("a record is malformed")
+		}
+		r := record{owner: owner, typ: binary.BigEndian.Uint16(resp[next:]), ttl: binary.BigEndian.Uint32(resp[next+4:]), rdata: next + 10, rdlength: int(binary.BigEndian.Uint16(resp[next+8:]))}
+		if r.rdata+r.rdlength > len(resp) {
+			return a, errors.New("a record's data runs past the message")
+		}
+		off = r.rdata + r.rdlength
+		if i < an {
+			recs = append(recs, r)
+		}
+	}
+	// follow the CNAME chain from the question name, in any record order
+	chain := []string{qname}
+	for changed := true; changed; {
+		changed = false
+		for _, r := range recs {
+			if r.typ != typeCNAME || !contains(chain, r.owner) {
+				continue
+			}
+			target, next, err := readName(resp, r.rdata)
+			if err != nil || next > r.rdata+r.rdlength {
+				return a, errors.New("a CNAME record is malformed")
+			}
+			if !contains(chain, target) {
+				if len(chain) > maxChain {
+					return a, errors.New("the CNAME chain is too long")
+				}
+				chain = append(chain, target)
+				changed = true
+			}
+		}
+	}
+	a.names = chain
+	for _, r := range recs {
+		if r.typ != typeA || r.rdlength != 4 || !contains(chain, r.owner) {
+			continue
+		}
+		addr, _ := netip.AddrFromSlice(resp[r.rdata : r.rdata+4])
+		a.addrs = append(a.addrs, addr)
+		if len(a.addrs) == 1 || r.ttl < a.ttl {
+			a.ttl = r.ttl
+		}
+	}
+	return a, nil
+}
+
+// relayAnswer checks an upstream reply to the guest's query q and records the addresses it hands out. It reports
+// whether the reply may be forwarded: at the levels that filter names a reply that does not parse is dropped; at
+// internet and lan it is forwarded as before, and only the recording is lost.
+func (e *Engine) relayAnswer(q, resp []byte) bool {
+	p := e.cfg.Policy
+	name, _, err := ParseQuestion(q)
+	if err == nil {
+		var a answer
+		if a, err = parseAnswer(resp, binary.BigEndian.Uint16(q), name); err == nil {
+			p.grants.add(a.addrs, a.names, a.ttl)
+			return true
+		}
+	}
+	if p.filtersNames() {
+		e.cfg.Logf("dropped an upstream reply the filter cannot read: %v", err)
+		return false
+	}
+	return true
+}
+
 // dnsUDP serves one guest flow: queries in, host-resolved answers out. Anything that is not a valid query is
 // dropped; the number of queries in flight is bounded.
 func (e *Engine) dnsUDP(c *gonet.UDPConn) {
@@ -295,7 +479,9 @@ func (e *Engine) dnsUDP(c *gonet.UDPConn) {
 				e.cfg.Logf("dns upstream: %v", err)
 				return
 			}
-			c.Write(resp)
+			if e.relayAnswer(q, resp) {
+				c.Write(resp)
+			}
 		}()
 	}
 }
@@ -327,7 +513,7 @@ func (e *Engine) dnsTCP(c *gonet.TCPConn) {
 			e.cfg.Logf("dns upstream: %v", err)
 			return
 		}
-		if writeFramed(c, resp) != nil {
+		if !e.relayAnswer(q, resp) || writeFramed(c, resp) != nil {
 			return
 		}
 	}

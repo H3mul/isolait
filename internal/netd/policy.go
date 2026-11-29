@@ -79,10 +79,11 @@ type Policy struct {
 	host    map[netip.Addr]bool // the host's own addresses
 	gateway netip.Addr          // the address the sandbox sees as its gateway (where DNS is answered)
 
-	level Level
-	allow []Rule
-	deny  []Rule
-	names []Rule
+	level  Level
+	allow  []Rule
+	deny   []Rule
+	names  []Rule
+	grants *grantTable // the addresses handed out for names, by the DNS answers
 
 	// permit overrides a block; it exists so tests can let the engine reach local fixture servers. It is
 	// unexported and never set by product code.
@@ -97,7 +98,7 @@ func NewPolicy(hostAddrs []netip.Addr, gateway netip.Addr, s Settings) (*Policy,
 	if s.Level.rank() < 0 {
 		return nil, fmt.Errorf("netd: %q is not an egress level", s.Level)
 	}
-	p := &Policy{host: map[netip.Addr]bool{}, gateway: gateway.Unmap(), level: s.Level, allow: s.Allow, deny: s.Deny, names: s.Names}
+	p := &Policy{host: map[netip.Addr]bool{}, gateway: gateway.Unmap(), level: s.Level, allow: s.Allow, deny: s.Deny, names: s.Names, grants: newGrantTable()}
 	for _, a := range hostAddrs {
 		p.host[a.Unmap()] = true
 	}
@@ -147,7 +148,8 @@ func (p *Policy) Check(addr netip.Addr) error {
 	if class == classAlways {
 		return &BlockedError{a, why}
 	}
-	return p.evaluate(a, "", class, why)
+	names, live := p.grants.lookup(a)
+	return p.evaluate(a, names, live, class, why)
 }
 
 // classify returns how the first blocked range containing a blocks it, and why.
@@ -160,16 +162,16 @@ func classify(a netip.Addr) (rangeClass, string) {
 	return classNone, ""
 }
 
-// evaluate applies steps 2 to 4 of the policy to an address that is not always blocked. name is the host name the
-// DNS filter granted the address for, or empty.
-func (p *Policy) evaluate(a netip.Addr, name string, class rangeClass, why string) error {
+// evaluate applies steps 2 to 4 of the policy to an address that is not always blocked. names are the host names
+// the address was handed out for; live says whether that grant has not lapsed.
+func (p *Policy) evaluate(a netip.Addr, names []string, live bool, class rangeClass, why string) error {
 	for _, r := range p.deny {
-		if r.MatchAddr(a) || (name != "" && r.MatchName(name)) {
+		if r.MatchAddr(a) || anyName(names, r.MatchName) {
 			return &BlockedError{a, "denied by egress_deny"}
 		}
 	}
 	for _, r := range p.allow {
-		if r.MatchAddr(a) || (name != "" && r.MatchName(name)) {
+		if r.MatchAddr(a) || anyName(names, r.MatchName) {
 			return nil
 		}
 	}
@@ -182,11 +184,24 @@ func (p *Policy) evaluate(a netip.Addr, name string, class rangeClass, why strin
 	case LevelLan:
 		return nil
 	}
-	// tool and safe: only an address handed out for an allowed name, and never a private one
+	// tool and safe: only an address handed out, by a live grant, for a name that is still allowed, and never a
+	// private one
 	if class == classPrivate {
 		return &BlockedError{a, why}
 	}
+	if live && anyName(names, p.nameAllowed) {
+		return nil
+	}
 	return &BlockedError{a, "direct address at level " + string(p.level)}
+}
+
+func anyName(names []string, match func(string) bool) bool {
+	for _, n := range names {
+		if match(n) {
+			return true
+		}
+	}
+	return false
 }
 
 // filtersNames reports whether the DNS filter answers only allowed names: levels tool and safe.
