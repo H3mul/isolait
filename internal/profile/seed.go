@@ -28,8 +28,9 @@ type Entry struct {
 
 // Applied is what the manifest records for one managed path: the sha256 of the declared content last applied.
 type Applied struct {
-	SHA256  string `json:"sha256"`
-	LinkSrc string `json:"link_src,omitempty"` // a link: the host path its content was copied from
+	SHA256  string            `json:"sha256,omitempty"`
+	LinkSrc string            `json:"link_src,omitempty"` // a link: the host path its content was copied from
+	Keys    map[string]string `json:"keys,omitempty"`     // a merge-json file: the sha256 of each managed key's value
 }
 
 // Manifest is the record of what was last applied from the declared part, per path relative to the home.
@@ -106,14 +107,40 @@ func Seed(home, manifestPath string, base map[string][]byte, chain []Source, pol
 			return nil, err
 		}
 	}
+	merged := map[string]bool{}
+	for _, src := range chain {
+		for _, mg := range src.Merges {
+			merged[mg.Path] = true
+		}
+	}
 	m := Manifest{Version: 1, Files: map[string]Applied{}}
 	for rel, e := range declared {
+		if merged[rel] { // a merge-json file is created with only its managed keys, below
+			continue
+		}
 		created, err := writeMissing(home, rel, e)
 		if err != nil {
 			return nil, err
 		}
 		if created {
 			m.Files[rel] = Applied{SHA256: Sum(e.Data), LinkSrc: e.LinkSrc}
+		}
+	}
+	for _, src := range chain {
+		for _, mg := range src.Merges {
+			e, ok := declared[mg.Path]
+			if !ok {
+				return nil, fmt.Errorf("merge %s: no such file in the declared part", mg.Path)
+			}
+			managed, err := mergedKeys(mg, e.Data)
+			if err != nil {
+				return nil, err
+			}
+			a, err := applyMerge(home, mg, managed)
+			if err != nil {
+				return nil, err
+			}
+			m.Files[mg.Path] = a
 		}
 	}
 	return warn, WriteManifest(manifestPath, m)
