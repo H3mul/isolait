@@ -272,6 +272,17 @@ M = [
      "./internal/profile", "TestChezmoiStyleTreeResolves|TestDirectoryLinkCapsAndNestedSymlinks", False, 60),
     ("M123", "internal/profile/merge.go", 'out, err := json.MarshalIndent(obj, "", "  ")', 'out, err := json.MarshalIndent(managed, "", "  ")',
      "./internal/profile", "TestMergeKeepsLiveKeys", False, 60),
+    ("M124", "internal/profile/drift.go", "return StateLiveOnly, ActKeep", "return StateLiveOnly, ActUpdate",
+     "./internal/profile", "TestSyncCopyFileScenarios|TestSyncMergeKeyScenarios", False, 60),
+    ("M125", "internal/profile/drift.go", "\t}\n\treturn StateConflict, ActConflict\n}", "\t}\n\treturn StateConflict, ActUpdate\n}",
+     "./internal/profile", "TestSyncCopyFileScenarios|TestSyncMergeKeyScenarios", False, 60),
+    ("M126", "internal/cli/profile.go", 'if len(ids) > 0 {\n\t\t\t\treturn fmt.Errorf("profile %q is in use by session(s) %s; stop them first", name, strings.Join(ids, ", "))\n\t\t\t}\n\t\t\tif !yes {\n\t\t\t\treturn fmt.Errorf("reset rebuilds',
+     'if false {\n\t\t\t\treturn fmt.Errorf("profile %q is in use by session(s) %s; stop them first", name, strings.Join(ids, ", "))\n\t\t\t}\n\t\t\tif !yes {\n\t\t\t\treturn fmt.Errorf("reset rebuilds',
+     "./internal/cli", "TestProfileResetGuards", False, 60),
+    ("M127", "internal/profile/pull.go", "if LooksLikeCredential(filepath.Base(rel)) {", "if false {",
+     "./internal/profile", "TestPullRefusesCredentialLookingFiles", False, 60),
+    ("M128", "internal/cli/prompt.go", '"preflight": true, "profile": true}', '"preflight": true}',
+     "./internal/cli", "TestPromptRunnerTargetsTheCurrentSessionAndRefusesAttaching", False, 60),
 ]
 
 
