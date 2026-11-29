@@ -266,6 +266,12 @@ M = [
      "./internal/profile", "TestSeedOrderKeepsLiveFilesAndWritesTheManifest", False, 60),
     ("M120", "internal/profile/seed.go", "if _, err := os.Lstat(manifestPath); err == nil {\n\t\treturn nil", "if _, err := os.Lstat(manifestPath); err == nil && false {\n\t\treturn nil",
      "./internal/profile", "TestSeededHomeNeverReadsTheDeclaredPartAgain", False, 60),
+    ("M121", "internal/profile/link.go", "for _, d := range credentialDirs {", "for _, d := range credentialDirs[:0] {",
+     "./internal/profile", "TestLinkRefusalsNameTheLink", False, 60),
+    ("M122", "internal/profile/seed.go", "return r.resolve(rel, p, out)", "return nil",
+     "./internal/profile", "TestChezmoiStyleTreeResolves|TestDirectoryLinkCapsAndNestedSymlinks", False, 60),
+    ("M123", "internal/profile/merge.go", 'out, err := json.MarshalIndent(obj, "", "  ")', 'out, err := json.MarshalIndent(managed, "", "  ")',
+     "./internal/profile", "TestMergeKeepsLiveKeys", False, 60),
 ]
 
 

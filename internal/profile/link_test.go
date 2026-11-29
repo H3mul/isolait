@@ -39,14 +39,15 @@ func (e linkEnv) declare(t *testing.T, dst, src string) {
 // 3.1: each refusal names the link (or the rule), and the allow key is the only way past the credential rules.
 func TestLinkRefusalsNameTheLink(t *testing.T) {
 	e := newLinkEnv(t)
-	os.MkdirAll(filepath.Join(e.host, ".ssh"), 0o700)
-	os.WriteFile(filepath.Join(e.host, ".ssh", "id_ed25519"), []byte("key"), 0o600)
+	// the location rule alone must refuse these: their file names are not credential-looking
+	os.MkdirAll(filepath.Join(e.host, ".gnupg"), 0o700)
+	os.WriteFile(filepath.Join(e.host, ".gnupg", "pubring.kbx"), []byte("x"), 0o600)
 	os.WriteFile(filepath.Join(e.host, ".gitconfig"), []byte("[user]\n"), 0o644)
 	os.WriteFile(filepath.Join(e.protect, "trust.json"), []byte("{}"), 0o600)
 	os.WriteFile(filepath.Join(e.host, ".claude.json"), []byte("{}"), 0o600)
 	cases := map[string]string{
-		"ssh dir":           filepath.Join(e.host, ".ssh"),
-		"ssh file":          filepath.Join(e.host, ".ssh", "id_ed25519"),
+		"gnupg dir":         filepath.Join(e.host, ".gnupg"),
+		"gnupg file":        filepath.Join(e.host, ".gnupg", "pubring.kbx"),
 		"credential name":   filepath.Join(e.host, ".claude.json"),
 		"isolait dir":       filepath.Join(e.protect, "trust.json"),
 		"contains the home": e.root,
