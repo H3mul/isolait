@@ -294,6 +294,12 @@ M = [
      "./internal/netd", "TestUserContentWildcardsAreRefused", False, 60),
     ("M133", "internal/netd/rules.go", 'case strings.Contains(s, "://"):', "case false:",
      "./internal/netd", "TestParseRuleRejects", False, 60),
+    ("M134", "internal/netd/policy.go", "for _, r := range p.deny {", "for _, r := range p.deny[:0] {",
+     "./internal/netd", "TestDenyWinsAtEveryLevel|TestPolicyTable", False, 60),
+    ("M135", "internal/netd/policy.go", "if class == classAlways {", "if class == classAlways && p.level != LevelLan {",
+     "./internal/netd", "TestLanLiftsOnlyThePrivateRanges|TestLevelMatrix", False, 60),
+    ("M136", "internal/netd/policy.go", 'return &BlockedError{a, "direct address at level " + string(p.level)}', "return nil",
+     "./internal/netd", "TestLevelMatrix|TestAddressAllowAtToolAndSafe", False, 60),
 ]
 
 
