@@ -99,7 +99,8 @@ application) until you run:
 isolait trust [workspace]
 ```
 
-It prints the file, then records the SHA-256 of its content in `$XDG_STATE_HOME/isolait/trust.json`
+It prints the file, then a block marked `>` listing the keys that decide what the sandbox can reach or run with
+(`egress`, `egress_allow`, `egress_deny`, `profile`, `tools`, `env`), then records the SHA-256 of its content in `$XDG_STATE_HOME/isolait/trust.json`
 (default `~/.local/state/isolait/`, mode 0600). Trust is bound to content, not path: editing the file, or
 replacing it with different content at the same path, makes it untrusted again until you re-run `trust`.
 Identical content in another workspace is trusted too. `isolait start` prints a warning when it ignores an

@@ -317,7 +317,8 @@ M = [
     ("M146", "internal/config/load.go", "if err := netd.CheckAllowEntry(r, ok); err != nil {", "if err := netd.CheckAllowEntry(r, append(ok, r.Text)); err != nil {",
      "./internal/config", "TestUserContentWildcardsAreCheckedPerTier", False, 60),
     ("M147", "internal/config/config.go", "c.Egress.Deny = extend(c.Egress.Deny, l.EgressDeny)", "c.Egress.Deny = l.EgressDeny",
-     "./internal/config", "TestEgressListsExtendAcrossEveryTier|TestEgressThroughLoad", False, 60),
+     "./internal/config", "TestEgressListsExtendAcrossEveryTier|TestEgressThroughLoad", False, 60),    ("M148", "internal/cli/trust.go", "fmt.Fprint(out, securityBlock(l))", "_ = securityBlock(l)",
+     "./internal/cli", "TestTrustPrintsTheSecurityKeysBeforeTrusting", False, 60),
 ]
 
 
