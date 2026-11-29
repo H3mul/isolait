@@ -238,6 +238,7 @@ type Entry struct {
 	Status *Status
 	Err    error
 	Used   time.Time // when the user last attached or detached; the start time if never
+	Home   string    // the state of the session's profile home, set by the CLI (in sync, behind, live-only, conflict)
 }
 
 // List returns the sessions with a runtime directory, most recently used first. Leftovers of dead daemons
@@ -388,7 +389,11 @@ func FormatList(es []Entry) string {
 			ws = append(ws, strings.TrimPrefix(m.Path, "/workspaces/")+":"+m.Mode)
 		}
 		sort.Strings(ws)
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", e.ID, e.Status.State, e.Status.Profile, strings.Join(ws, ","), age(time.Since(e.Status.Started)))
+		prof := e.Status.Profile
+		if e.Home != "" {
+			prof += " (" + e.Home + ")"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", e.ID, e.Status.State, prof, strings.Join(ws, ","), age(time.Since(e.Status.Started)))
 	}
 	tw.Flush()
 	return strings.TrimRight(b.String(), "\n")

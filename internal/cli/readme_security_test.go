@@ -44,11 +44,13 @@ func readmeSteps(t *testing.T) []step {
 
 var sidRe = regexp.MustCompile(`[A-Za-z0-9._-]+-[0-9a-f]{4}\b`)
 
-// normalize replaces the values that vary between runs with the placeholders the README uses.
-func normalize(lines []string, dir string) []string {
+// normalize replaces the values that vary between runs (the project and state directories, session ids, ages) with
+// the placeholders the README uses.
+func normalize(lines []string, dir, state string) []string {
 	var out []string
 	for _, l := range lines {
 		l = strings.ReplaceAll(l, dir, "<dir>")
+		l = strings.ReplaceAll(l, state, "<state>")
 		l = sidRe.ReplaceAllString(l, "<sid>")
 		f := strings.Fields(l)
 		for i, x := range f {
@@ -126,8 +128,8 @@ func TestReadmeQuickStartRunsAsWritten(t *testing.T) {
 				t.Fatalf("no session id in the output of `%s`:\n%s", command, out)
 			}
 		}
-		got := normalize(strings.Split(out, "\n"), proj)
-		want := normalize(s.expect, "<never>")
+		got := normalize(strings.Split(out, "\n"), proj, filepath.Join(short, "state"))
+		want := normalize(s.expect, "<never>", "<never>")
 		if strings.Join(got, "\n") != strings.Join(want, "\n") {
 			t.Errorf("`%s` output differs from the README.\n--- documented\n%s\n--- actual\n%s", s.cmd, strings.Join(want, "\n"), strings.Join(got, "\n"))
 		}

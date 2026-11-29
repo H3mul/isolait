@@ -12,6 +12,7 @@ type Spec struct {
 	GlobalDir          string   // isolait's global config directory (never mountable)
 	StateDir           string   // isolait's global state directory; the profiles' live homes live below it
 	Profile            string   // the profile whose live home the sandbox mounts as its home
+	ProfileSource      string   // where the profile was selected from (for status)
 	AllowSensitiveLink []string // exact host paths a profile link may copy despite the credential rules
 	Workdir            string   // the starting workspace on the host
 	Name               string   // its name under /workspaces
@@ -49,20 +50,21 @@ type MountInfo struct {
 
 // Status is what `isolait status` and `isolait list` show.
 type Status struct {
-	ID       string       `json:"id"`
-	State    string       `json:"state"` // attached or detached: a session lives only while its agent runs
-	Profile  string       `json:"profile"`
-	PID      int          `json:"pid"` // the daemon
-	Started  time.Time    `json:"started"`
-	Workdir  string       `json:"workdir"`
-	Mounts   []MountInfo  `json:"mounts"`
-	Roots    []string     `json:"roots"`           // tool roots exposed read-only
-	Ports    []int        `json:"ports"`           // open port grants
-	EnvNames []string     `json:"env"`             // variable names passed in (never values)
-	Warnings []string     `json:"warnings"`        // start-time warnings, e.g. dangling links
-	Links    []string     `json:"links,omitempty"` // linked files in the home: "path <- host path"
-	Limits   LimitsStatus `json:"limits"`
-	Masked   []string     `json:"masked,omitempty"`  // host submounts under system directories hidden by an empty read-only directory
-	Network  string       `json:"network"`           // up, or down with the reason
-	NetPID   int          `json:"net_pid,omitempty"` // the network engine process, for debugging
+	ID            string       `json:"id"`
+	State         string       `json:"state"` // attached or detached: a session lives only while its agent runs
+	Profile       string       `json:"profile"`
+	ProfileSource string       `json:"profile_source,omitempty"`
+	PID           int          `json:"pid"` // the daemon
+	Started       time.Time    `json:"started"`
+	Workdir       string       `json:"workdir"`
+	Mounts        []MountInfo  `json:"mounts"`
+	Roots         []string     `json:"roots"`           // tool roots exposed read-only
+	Ports         []int        `json:"ports"`           // open port grants
+	EnvNames      []string     `json:"env"`             // variable names passed in (never values)
+	Warnings      []string     `json:"warnings"`        // start-time warnings, e.g. dangling links
+	Links         []string     `json:"links,omitempty"` // linked files in the home: "path <- host path"
+	Limits        LimitsStatus `json:"limits"`
+	Masked        []string     `json:"masked,omitempty"`  // host submounts under system directories hidden by an empty read-only directory
+	Network       string       `json:"network"`           // up, or down with the reason
+	NetPID        int          `json:"net_pid,omitempty"` // the network engine process, for debugging
 }

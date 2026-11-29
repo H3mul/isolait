@@ -61,7 +61,7 @@ type sessionState struct {
 func (s *sessionState) status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := Status{ID: s.spec.ID, State: s.state(), Profile: s.spec.Profile, PID: os.Getpid(), Started: s.spec.Started, Workdir: s.spec.Workdir,
+	st := Status{ID: s.spec.ID, State: s.state(), Profile: s.spec.Profile, ProfileSource: s.spec.ProfileSource, PID: os.Getpid(), Started: s.spec.Started, Workdir: s.spec.Workdir,
 		Roots: s.bins.Roots, Ports: []int{}, EnvNames: s.envNames, Warnings: append(append([]string{}, s.bins.Warnings...), s.seedWarn...), Links: s.links}
 	st.Network = s.net()
 	st.Ports = s.ports()

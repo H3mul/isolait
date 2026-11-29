@@ -92,6 +92,15 @@ func listCmd(d deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			for i := range es {
+				if es[i].Status != nil && es[i].Status.Profile != "" {
+					if rows, err := homeRows(d, es[i].Status.Profile); err == nil {
+						es[i].Home = homeWord(rows)
+					} else {
+						es[i].Home = "unknown"
+					}
+				}
+			}
 			if len(es) == 0 {
 				fmt.Fprintln(cmd.OutOrStdout(), "no sessions running")
 				return nil
@@ -115,7 +124,16 @@ func statusCmd(d deps) *cobra.Command {
 				return fmt.Errorf("session %s: %w", id, err)
 			}
 			w := cmd.OutOrStdout()
-			fmt.Fprintf(w, "session  %s\nstate    %s\nprofile  %s\nworkdir  %s\n", st.ID, st.State, st.Profile, st.Workdir)
+			fmt.Fprintf(w, "session  %s\nstate    %s\nworkdir  %s\n", st.ID, st.State, st.Workdir)
+			if st.Profile != "" {
+				src := ""
+				if st.ProfileSource != "" && st.ProfileSource != config.SourceFlag {
+					src = " (from " + st.ProfileSource + ")"
+				}
+				p, _ := d.paths()
+				fmt.Fprintf(w, "profile  %s%s\nlive     %s\n", st.Profile, src, profile.LiveHome(p.StateDir, st.Profile))
+				fmt.Fprintf(w, "home vs profile  %s   (isolait profile diff %s)\n", homeStatusLine(d, st.Profile), st.Profile)
+			}
 			fmt.Fprintln(w, "mounts")
 			for _, m := range st.Mounts {
 				fmt.Fprintf(w, "  %-28s %s  (%s)\n", m.Path, m.Mode, m.Src)
@@ -257,7 +275,7 @@ func startCmd(d deps) *cobra.Command {
 			in, isFile := cmd.InOrStdin().(*os.File)
 			attached := !detached && isFile && pty.IsTerminal(int(in.Fd()))
 			spec := daemon.Spec{Detached: !attached, Term: os.Getenv("TERM"),
-				ID: id, RuntimeBase: base, GlobalDir: p.GlobalDir, StateDir: p.StateDir, Profile: res.Profile, Workdir: wd, Name: mounts.NameFor(wd), RO: ro,
+				ID: id, RuntimeBase: base, GlobalDir: p.GlobalDir, StateDir: p.StateDir, Profile: res.Profile, ProfileSource: res.ProfileSource, Workdir: wd, Name: mounts.NameFor(wd), RO: ro,
 				Agent: args, HostEnv: os.Environ(), EnvNames: res.Config.Env, InheritEnv: res.Config.InheritEnv, AllowSensitiveLink: res.Config.AllowSensitiveLink,
 				InheritPath: res.Config.InheritPath, Tools: res.Config.Tools, AllowUserns: res.Config.AllowUserns,
 				HostHome: home, HostPath: os.Getenv("PATH"), User: u.Username, UID: os.Getuid(), GID: os.Getgid(), InitExe: exe, Bwrap: bwrap,

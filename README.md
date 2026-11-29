@@ -67,13 +67,15 @@ $ isolait start sh
 profile default (from default)
 started <sid> (detached)
 $ isolait list
-ID     STATE     PROFILE  WORKSPACES  AGE
-<sid>  detached  default  api:rw      <age>
+ID     STATE     PROFILE          WORKSPACES  AGE
+<sid>  detached  default (in sync)  api:rw    <age>
 $ isolait status <sid>
 session  <sid>
 state    detached
-profile  default
 workdir  <dir>
+profile  default (from default)
+live     <state>/isolait/profiles/default/home
+home vs profile  in sync (isolait profile diff default)
 mounts
   /workspaces/api  rw  (<dir>)
 tool roots  none

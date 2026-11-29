@@ -42,7 +42,7 @@ func fakeSession(t *testing.T, base, workdir string) string {
 	}
 	t.Cleanup(func() { srv.Close() })
 	os.WriteFile(filepath.Join(session.Dir(base, id), "pid"), []byte("1\n"), 0o600)
-	st := daemon.Status{ID: id, State: "idle", Profile: "work", Started: time.Now(), Workdir: workdir,
+	st := daemon.Status{ID: id, State: "idle", Profile: "work", ProfileSource: ".isolait/config", Started: time.Now(), Workdir: workdir,
 		Mounts: []daemon.MountInfo{{Path: "/workspaces/p", Src: workdir, Mode: "ro"}}, Roots: []string{"/opt/tc"}, Ports: []int{8080}, EnvNames: []string{"HOME", "PATH"}, Warnings: []string{"a -> b will be a dangling link"}, Links: []string{".gitconfig <- /home/me/.gitconfig"}}
 	go srv.Serve(func(r ctl.Request) (any, error) {
 		if r.Op == "status" {
@@ -84,7 +84,7 @@ func TestListStatusStop(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v: %v", via, err)
 		}
-		for _, want := range []string{id, "idle", "profile  work", "/workspaces/p", "ro", "/opt/tc", "8080", "HOME, PATH", "links       .gitconfig <- /home/me/.gitconfig", "warning  a -> b"} {
+		for _, want := range []string{id, "idle", "profile  work (from .isolait/config)", "/workspaces/p", "ro", "/opt/tc", "8080", "HOME, PATH", "links       .gitconfig <- /home/me/.gitconfig", "warning  a -> b"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("%v: status lacks %q:\n%s", via, want, out)
 			}
