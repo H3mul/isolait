@@ -285,6 +285,9 @@ M = [
      "./internal/cli", "TestPromptRunnerTargetsTheCurrentSessionAndRefusesAttaching", False, 60),
     ("M129", "internal/profile/fingerprint.go", "return m.Fingerprint != fp, nil", "_, _ = m, fp\n\treturn true, nil",
      "./internal/profile", "TestReminderIsQuietWhenNothingChanged", False, 60),
+    ("M130", "internal/daemon/run.go", 'home, manifestPath = filepath.Join(dir, "home"), filepath.Join(dir, "manifest.json")\n\t\tif err := os.Mkdir(home, 0o700); err != nil {',
+     'home, manifestPath = profile.LiveHome(spec.StateDir, spec.Profile), profile.ManifestPath(spec.StateDir, spec.Profile)\n\t\tif err := os.MkdirAll(home, 0o700); err != nil {',
+     "./internal/daemon", "TestEphemeralSessionLeavesNoTraceOnTheState", True, 120),
 ]
 
 
