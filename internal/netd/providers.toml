@@ -1,0 +1,69 @@
+# Shipped provider endpoint sets, embedded in the binary (internal/netd/providers.go). Each host below is a design
+# target: none has been verified by a learn-mode capture yet (egress-providers task 1.2). Every such host is marked
+# UNVERIFIED so a reader can tell it apart from a captured one. Hosts that accept anonymous writes or serve
+# user-generated content are not on any list (see docs/security-tests.md, "Provider data").
+#
+# safe = true puts the provider in the curated safe set, which the level `safe` adds to the tool set.
+
+[provider.anthropic]
+description = "Claude API, login and (if enabled) telemetry"
+hosts = ["api.anthropic.com", "console.anthropic.com", "claude.ai"] # UNVERIFIED
+safe = false
+
+[provider.openai]
+description = "OpenAI API"
+hosts = ["api.openai.com"] # UNVERIFIED
+safe = false
+
+[provider.openrouter]
+description = "OpenRouter API"
+hosts = ["openrouter.ai"] # UNVERIFIED
+safe = false
+
+[provider.google-ai]
+description = "Google Generative Language API"
+hosts = ["generativelanguage.googleapis.com"] # UNVERIFIED
+safe = false
+
+[provider.github]
+description = "GitHub read access: repositories, archives and release downloads (no push)"
+hosts = ["github.com", "api.github.com", "raw.githubusercontent.com", "codeload.github.com", "objects.githubusercontent.com"] # UNVERIFIED
+safe = true
+
+[provider.npm]
+description = "npm registry"
+hosts = ["registry.npmjs.org"] # UNVERIFIED
+safe = true
+
+[provider.pypi]
+description = "Python package index"
+hosts = ["pypi.org", "files.pythonhosted.org"] # UNVERIFIED
+safe = true
+
+[provider.crates]
+description = "Rust crates registry"
+hosts = ["crates.io", "index.crates.io", "static.crates.io"] # UNVERIFIED
+safe = true
+
+[provider.go-proxy]
+description = "Go module proxy and checksum database"
+hosts = ["proxy.golang.org", "sum.golang.org"] # UNVERIFIED
+safe = true
+
+[provider.docs]
+description = "Language and library documentation sites"
+hosts = ["docs.python.org", "go.dev", "pkg.go.dev", "doc.rust-lang.org", "docs.rs", "developer.mozilla.org", "nodejs.org"] # UNVERIFIED
+safe = true
+
+[provider.search]
+description = "Web search results"
+hosts = ["duckduckgo.com"] # UNVERIFIED
+safe = true
+
+# The command basename -> providers table (a command with no entry contributes nothing). Users override it per name
+# with egress_tool_providers in a profile.toml or the global config.
+[tool_providers]
+claude = ["anthropic"]
+codex = ["openai"]
+gemini = ["google-ai"]
+opencode = ["openrouter"]
