@@ -14,6 +14,7 @@ import (
 	"github.com/H3mul/isolait/internal/config"
 	"github.com/H3mul/isolait/internal/daemon"
 	"github.com/H3mul/isolait/internal/profile"
+	"github.com/H3mul/isolait/internal/sandbox"
 	"github.com/H3mul/isolait/internal/trust"
 	"github.com/spf13/cobra"
 )
@@ -23,7 +24,8 @@ import (
 // would use, and say which one that is.
 func profileCmd(d deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "profile", Short: "Manage home profiles (declared setups and their live homes)", Args: cobra.NoArgs}
-	cmd.AddCommand(profileListCmd(d), profileShowCmd(d), profilePathCmd(d), profileCreateCmd(d), profileEditCmd(d), profileDeleteCmd(d))
+	cmd.AddCommand(profileListCmd(d), profileShowCmd(d), profilePathCmd(d), profileCreateCmd(d), profileEditCmd(d), profileDeleteCmd(d),
+		profileDiffCmd(d), profilePushCmd(d))
 	return cmd
 }
 
@@ -351,4 +353,110 @@ func sortedKeys(m map[string]bool) []string {
 	}
 	sort.Strings(ks)
 	return ks
+}
+
+func profileDiffCmd(d deps) *cobra.Command {
+	return &cobra.Command{
+		Use: "diff [NAME]", Short: "Show what a push would change: declared changes, live-only edits and conflicts (changes nothing)", Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name, err := profileNameOf(cmd, d, args)
+			if err != nil {
+				return err
+			}
+			return syncProfile(cmd, d, name, false, "")
+		},
+	}
+}
+
+func profilePushCmd(d deps) *cobra.Command {
+	var dryRun, yes bool
+	var prefer string
+	cmd := &cobra.Command{
+		Use: "push [NAME] [--yes] [--prefer declared|live]", Short: "Apply declared changes to the live home (a dry run unless --yes)", Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if dryRun && yes {
+				return fmt.Errorf("--dry-run and --yes contradict each other")
+			}
+			name, err := profileNameOf(cmd, d, args)
+			if err != nil {
+				return err
+			}
+			return syncProfile(cmd, d, name, yes, prefer)
+		},
+	}
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show the plan and change nothing (the default)")
+	cmd.Flags().BoolVar(&yes, "yes", false, "apply the plan")
+	cmd.Flags().StringVar(&prefer, "prefer", "", "how to resolve a conflict: declared or live (keeps the live content)")
+	return cmd
+}
+
+// syncProfile prints the decision table for a profile and, when apply, applies it.
+func syncProfile(cmd *cobra.Command, d deps, name string, apply bool, prefer string) error {
+	p, err := d.paths()
+	if err != nil {
+		return err
+	}
+	if err := profile.ValidName(name); err != nil {
+		return err
+	}
+	if !profile.Exists(p.GlobalDir, name) && name != profile.Default {
+		return fmt.Errorf("profile %q does not exist; create it with `isolait profile create %s`", name, name)
+	}
+	chain, err := config.ProfileChain(p.GlobalDir, name)
+	if err != nil {
+		return err
+	}
+	srcs := make([]profile.Source, len(chain))
+	for i, pf := range chain {
+		srcs[i] = pf.Source
+	}
+	base, err := d.runtime()
+	if err != nil {
+		return err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	wd, _ := os.Getwd()
+	res, err := config.Load(p, wd, config.Layer{}, trust.Open(p.StateDir))
+	if err != nil {
+		return err
+	}
+	pol := profile.Policy{HostHome: home, Protect: []string{p.GlobalDir, p.StateDir, base}, Allow: res.Config.AllowSensitiveLink}
+	skel, err := sandbox.SkelFiles(sandbox.SkelDir)
+	if err != nil {
+		return err
+	}
+	rows, warn, err := profile.Sync(srcs, pol, profile.LiveHome(p.StateDir, name), profile.ManifestPath(p.StateDir, name),
+		profile.Options{Apply: apply, Prefer: prefer, Base: skel})
+	if err != nil {
+		return err
+	}
+	for _, w := range warn {
+		fmt.Fprintln(cmd.ErrOrStderr(), "warning:", w)
+	}
+	w := cmd.OutOrStdout()
+	if len(rows) == 0 {
+		fmt.Fprintf(w, "profile %s: nothing declared, nothing live\n", name)
+		return nil
+	}
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "PATH\tSTATE\tACTION")
+	for _, r := range rows {
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", r.Path, r.State, r.Action)
+	}
+	tw.Flush()
+	for _, r := range rows {
+		if r.Diff != "" {
+			fmt.Fprintf(w, "\nconflict in %s (live -, declared +):\n%s\n", r.Path, r.Diff)
+		}
+	}
+	switch {
+	case !apply:
+		fmt.Fprintf(w, "dry run: nothing written; `isolait profile push %s --yes` applies it\n", name)
+	default:
+		fmt.Fprintf(w, "profile %s pushed\n", name)
+	}
+	return nil
 }

@@ -83,3 +83,37 @@ func TestProfileCommands(t *testing.T) {
 		t.Errorf("delete while in use: %v", err)
 	}
 }
+
+// 4.2 through the command tree: push is a dry run unless --yes; the table names each path and its state.
+func TestProfilePushAndDiffCommands(t *testing.T) {
+	d, base := testDeps(t)
+	cfg, state := base+"/cfg", base+"/state"
+	if _, err := run(t, d, "profile", "create", "work"); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(profile.DeclaredHome(cfg, "work"), ".bashrc"), []byte("one\n"), 0o644)
+
+	out, err := run(t, d, "profile", "push", "work")
+	if err != nil || !strings.Contains(out, ".bashrc") || !strings.Contains(out, "new") || !strings.Contains(out, "dry run") {
+		t.Fatalf("dry run: %v %q", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(profile.LiveHome(state, "work"), ".bashrc")); err == nil {
+		t.Fatal("a dry run wrote the live home")
+	}
+	if _, err := run(t, d, "profile", "push", "work", "--yes", "--dry-run"); err == nil {
+		t.Error("--yes and --dry-run were both accepted")
+	}
+	if out, err = run(t, d, "profile", "push", "work", "--yes"); err != nil || !strings.Contains(out, "pushed") {
+		t.Fatalf("push --yes: %v %q", err, out)
+	}
+	os.WriteFile(filepath.Join(profile.DeclaredHome(cfg, "work"), ".bashrc"), []byte("two\n"), 0o644)
+	if out, err = run(t, d, "profile", "diff", "work"); err != nil || !strings.Contains(out, "behind") {
+		t.Fatalf("diff: %v %q", err, out)
+	}
+	if out, _ = run(t, d, "profile", "push", "work", "--yes"); !strings.Contains(out, "pushed") {
+		t.Fatalf("push: %q", out)
+	}
+	if b, _ := os.ReadFile(filepath.Join(profile.LiveHome(state, "work"), ".bashrc")); string(b) != "two\n" {
+		t.Errorf("live file after push: %q", b)
+	}
+}
