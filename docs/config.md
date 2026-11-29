@@ -30,6 +30,10 @@ is read: never sub-directories, never directories added later with `isolait moun
 | `allow_sensitive_link` | list of paths | none | Exact host paths a profile link may copy despite the credential rules (global config only; see the profile docs) |
 | `hints` | bool | `true` | Print a one-line reminder at `start` (and after `profile edit` or `pull`) when a profile's declared part changed since its last push (global config only) |
 | `limits.required` | bool | `false` | Fail `start` instead of warning when limits cannot be applied |
+| `egress` | string | `tool` | Network level: `tool` (only the endpoints the tool needs), `safe`, `internet` or `lan`; `lan` only from flags, the global config or a profile |
+| `egress_allow` | list of entries | none | Extra destinations: host names (`example.com`, `*.example.com`), addresses and CIDR ranges; no schemes, ports or paths |
+| `egress_deny` | list of entries | none | Destinations never reached, at any level; deny wins over every allow |
+| `egress_allow_wildcards_ok` | list of entries | none | Wildcard entries under user-content platforms that the global config accepts (global config only) |
 
 Example with every key:
 
@@ -44,6 +48,10 @@ allow_userns = false
 max_port_range = 1024
 allow_sensitive_link = []
 hints = true
+egress = "tool"
+egress_allow = ["api.example.com", "*.example.org", "203.0.113.0/24"]
+egress_deny = ["tracker.example.net"]
+egress_allow_wildcards_ok = []
 
 [limits]
 pids = 4096

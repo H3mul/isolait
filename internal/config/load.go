@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/H3mul/isolait/internal/netd"
 	"github.com/H3mul/isolait/internal/profile"
 	"github.com/H3mul/isolait/internal/trust"
 )
@@ -90,14 +91,9 @@ func Load(p Paths, workdir string, flags Layer, tr *trust.Store) (Result, error)
 			res.Warnings = append(res.Warnings, fmt.Sprintf("workspace config %s ignored: not trusted (review it, then run `isolait trust`)", wpath))
 			break
 		}
-		l, err := Parse(wpath, data) // parsed from the same bytes that were hashed
+		l, err := ParseWorkspace(wpath, data) // parsed from the same bytes that were hashed
 		if err != nil {
 			return Result{}, err
-		}
-		for _, k := range []string{"allow_sensitive_link", "hints"} {
-			if (k == "hints" && l.Hints != nil) || (k == "allow_sensitive_link" && len(l.AllowSensitiveLink) > 0) {
-				return Result{}, fmt.Errorf("%s: key %q is accepted only in the global config", wpath, k)
-			}
 		}
 		ws = &l
 	}
@@ -107,6 +103,9 @@ func Load(p Paths, workdir string, flags Layer, tr *trust.Store) (Result, error)
 	}
 	chain, err = ProfileChain(p.GlobalDir, res.Profile)
 	if err != nil {
+		return Result{}, err
+	}
+	if err := flags.validateEgress("command-line flags"); err != nil {
 		return Result{}, err
 	}
 	// precedence, lowest first: global config, profile chain (parent first), trusted workspace config, flags
@@ -120,8 +119,69 @@ func Load(p Paths, workdir string, flags Layer, tr *trust.Store) (Result, error)
 	if ws != nil {
 		all = append(all, *ws)
 	}
-	res.Config = Resolve(append(all, flags)...)
+	all = append(all, flags)
+	if err := checkWildcards(all, global, chain, wpath, ws != nil, gpath, p.GlobalDir); err != nil {
+		return Result{}, err
+	}
+	res.Config = Resolve(all...)
 	return res, nil
+}
+
+// checkWildcards refuses user-content wildcard allow entries that egress_allow_wildcards_ok (global config only) does
+// not name. Each refusal names the file that holds the entry: the global config, a profile.toml, the workspace config
+// or the command line.
+func checkWildcards(all []Layer, global *Layer, chain []ProfileFile, wpath string, hasWS bool, gpath, globalDir string) error {
+	var ok []string
+	if global != nil {
+		ok = global.EgressAllowWildcardsOK
+	}
+	srcs := []string{}
+	if global != nil {
+		srcs = append(srcs, gpath)
+	}
+	for _, pf := range chain {
+		srcs = append(srcs, profile.ProfileToml(globalDir, pf.Name))
+	}
+	if hasWS {
+		srcs = append(srcs, wpath)
+	}
+	srcs = append(srcs, "command-line flags")
+	if len(srcs) != len(all) {
+		return fmt.Errorf("internal: %d config layers for %d sources", len(all), len(srcs))
+	}
+	for i, l := range all {
+		for _, e := range l.EgressAllow {
+			r, err := netd.ParseRule(e)
+			if err != nil {
+				return fmt.Errorf("%s: %w", srcs[i], err)
+			}
+			if err := netd.CheckAllowEntry(r, ok); err != nil {
+				return fmt.Errorf("%s: %w", srcs[i], err)
+			}
+		}
+	}
+	return nil
+}
+
+// ParseWorkspace decodes a workspace config, which is held to more than a global one: it may not set a global-only
+// key, and it may not widen to the level lan, which only the user's own choices (flags, the global config or a
+// profile) can do.
+func ParseWorkspace(src string, data []byte) (Layer, error) {
+	l, err := Parse(src, data)
+	if err != nil {
+		return Layer{}, err
+	}
+	switch {
+	case l.Hints != nil:
+		return Layer{}, fmt.Errorf("%s: key %q is accepted only in the global config", src, "hints")
+	case len(l.AllowSensitiveLink) > 0:
+		return Layer{}, fmt.Errorf("%s: key %q is accepted only in the global config", src, "allow_sensitive_link")
+	case len(l.EgressAllowWildcardsOK) > 0:
+		return Layer{}, fmt.Errorf("%s: key %q is accepted only in the global config", src, "egress_allow_wildcards_ok")
+	case l.Egress != nil && *l.Egress == string(netd.LevelLan):
+		return Layer{}, fmt.Errorf("%s: key %q: the level lan is accepted only from flags, the global config or a profile, never from a workspace config", src, "egress")
+	}
+	return l, nil
 }
 
 // selectProfile sets res.Profile: --profile, else the trusted workspace config, else the global config, else

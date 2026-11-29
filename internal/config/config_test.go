@@ -25,6 +25,7 @@ func TestResolvePrecedenceAndLists(t *testing.T) {
 		MaxPortRange: 300,
 		Limits:       Limits{Pids: 4096},
 		Hints:        true,
+		Egress:       EgressConfig{Level: "tool"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v want %+v", got, want)

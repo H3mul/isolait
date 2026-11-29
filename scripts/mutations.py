@@ -312,7 +312,12 @@ M = [
      "./internal/netd", "TestGrantedAddressIsReachableOnlyWhileLiveAndAllowed", False, 60),
     ("M143", "internal/netd/dns.go", "if r.typ != typeA || r.rdlength != 4 || !contains(chain, r.owner) {", "if r.typ != typeA || r.rdlength != 4 {",
      "./internal/netd", "TestParseAnswerIgnoresRecordsOffTheChain", False, 60),    ("M144", "internal/netd/policy.go", "if live && anyName(names, p.nameAllowed) {", "if live {",
-     "./internal/netd", "TestGrantedAddressIsReachableOnlyWhileLiveAndAllowed|TestToolConnectsOnlyToAddressesGrantedForAllowedNames", False, 60),
+     "./internal/netd", "TestGrantedAddressIsReachableOnlyWhileLiveAndAllowed|TestToolConnectsOnlyToAddressesGrantedForAllowedNames", False, 60),    ("M145", "internal/config/load.go", 'case l.Egress != nil && *l.Egress == string(netd.LevelLan):', "case false:",
+     "./internal/config", "TestWorkspaceLanIsRefusedThroughLoadAndNamedInTrust|TestEgressKeysInAProfileAndWorkspaceAreHeldToTheirTier", False, 60),
+    ("M146", "internal/config/load.go", "if err := netd.CheckAllowEntry(r, ok); err != nil {", "if err := netd.CheckAllowEntry(r, append(ok, r.Text)); err != nil {",
+     "./internal/config", "TestUserContentWildcardsAreCheckedPerTier", False, 60),
+    ("M147", "internal/config/config.go", "c.Egress.Deny = extend(c.Egress.Deny, l.EgressDeny)", "c.Egress.Deny = l.EgressDeny",
+     "./internal/config", "TestEgressListsExtendAcrossEveryTier|TestEgressThroughLoad", False, 60),
 ]
 
 

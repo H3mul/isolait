@@ -101,6 +101,9 @@ before the agent command:
 | `--allow-userns` | Allow nested user namespaces in the sandbox (weakens isolation) |
 | `--profile NAME` | Run in the home profile `NAME` (default `default`); the profile's live home is the sandbox home. Manage profiles with `isolait profile list`, `show`, `path`, `create`, `edit` and `delete` |
 | `--ephemeral` | Run in a throwaway home seeded from the profile's declared part; it is removed when the session ends and the profile's live home is never touched |
+| `--egress LEVEL` | Network level for this session: `tool` (the default: only what the tool needs), `safe`, `internet` or `lan` (see docs/config.md) |
+| `--egress-allow ENTRY` | Allow a host name (`example.com`, `*.example.com`), an address or a CIDR range for this session (repeatable) |
+| `--egress-deny ENTRY` | Deny a host name, address or CIDR range for this session; deny wins over every allow (repeatable) |
 
 `start` refuses `/`, your home directory and any directory that contains or sits inside isolait's own config,
 state or runtime directory.

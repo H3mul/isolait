@@ -14,7 +14,7 @@ import (
 
 // globalOnly are the keys a profile.toml may not set: they weaken isolation or describe the host, so only the
 // user's global config may carry them.
-var globalOnly = []string{"leader", "allow_userns", "inherit_env", "max_port_range", "allow_sensitive_link", "hints"}
+var globalOnly = []string{"leader", "allow_userns", "inherit_env", "max_port_range", "allow_sensitive_link", "hints", "egress_allow_wildcards_ok"}
 
 type profileToml struct {
 	Extends     *string      `toml:"extends"`
@@ -24,6 +24,9 @@ type profileToml struct {
 	Limits      *LimitsLayer `toml:"limits"`
 	Link        []linkToml   `toml:"link"`
 	Merge       []mergeToml  `toml:"merge"`
+	Egress      *string      `toml:"egress"`
+	EgressAllow []string     `toml:"egress_allow"`
+	EgressDeny  []string     `toml:"egress_deny"`
 }
 
 type linkToml struct {
@@ -69,7 +72,8 @@ func ParseProfile(src string, data []byte) (ProfileFile, error) {
 		return ProfileFile{}, fmt.Errorf("%s: %w", src, err)
 	}
 	bad := func(key, why string) error { return fmt.Errorf("%s: key %q: %s", src, key, why) }
-	pf := ProfileFile{Settings: Layer{Env: t.Env, Tools: t.Tools, InheritPath: t.InheritPath, Limits: t.Limits}}
+	pf := ProfileFile{Settings: Layer{Env: t.Env, Tools: t.Tools, InheritPath: t.InheritPath, Limits: t.Limits,
+		Egress: t.Egress, EgressAllow: t.EgressAllow, EgressDeny: t.EgressDeny}}
 	if err := pf.Settings.validate(src); err != nil {
 		return ProfileFile{}, err
 	}

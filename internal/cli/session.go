@@ -201,8 +201,8 @@ func killServerCmd(d deps) *cobra.Command {
 
 func startCmd(d deps) *cobra.Command {
 	var ro, inheritEnv, inheritPath, allowUserns, detached, ephemeral bool
-	var envNames []string
-	var profileName string
+	var envNames, egressAllow, egressDeny []string
+	var egressLevel, profileName string
 	cmd := &cobra.Command{
 		Use:   "start [flags] [agent [args...]]",
 		Short: "Start a sandboxed session in the current directory",
@@ -234,6 +234,10 @@ func startCmd(d deps) *cobra.Command {
 			if cmd.Flags().Changed("allow-userns") {
 				flags.AllowUserns = &allowUserns
 			}
+			if cmd.Flags().Changed("egress") {
+				flags.Egress = &egressLevel
+			}
+			flags.EgressAllow, flags.EgressDeny = egressAllow, egressDeny
 			res, err := config.Load(p, wd, flags, trust.Open(p.StateDir))
 			if err != nil {
 				return err
@@ -340,6 +344,9 @@ func startCmd(d deps) *cobra.Command {
 	cmd.Flags().BoolVar(&allowUserns, "allow-userns", false, "allow nested user namespaces in the sandbox (weakens isolation)")
 	cmd.Flags().BoolVar(&ephemeral, "ephemeral", false, "run in a throwaway home seeded from the profile's declared part, removed when the session ends")
 	cmd.Flags().StringVar(&profileName, "profile", profile.Default, "home profile to run in (created with `isolait profile create`; default: default)")
+	cmd.Flags().StringVar(&egressLevel, "egress", "", "network level: tool, safe, internet or lan (default: tool; see docs/config.md)")
+	cmd.Flags().StringArrayVar(&egressAllow, "egress-allow", nil, "allow a host name, address or CIDR range for this session (repeatable)")
+	cmd.Flags().StringArrayVar(&egressDeny, "egress-deny", nil, "deny a host name, address or CIDR range for this session (repeatable; wins over every allow)")
 	return cmd
 }
 

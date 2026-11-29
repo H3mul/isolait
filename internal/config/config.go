@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/H3mul/isolait/internal/netd"
 	"github.com/H3mul/isolait/internal/profile"
 	"github.com/H3mul/isolait/internal/term"
 	toml "github.com/pelletier/go-toml/v2"
@@ -30,6 +31,12 @@ type Layer struct {
 	// AllowSensitiveLink lists exact host paths a profile link may copy despite the credential rules (global only)
 	AllowSensitiveLink []string `toml:"allow_sensitive_link"`
 	Hints              *bool    `toml:"hints"` // global only: false silences the reminder to push
+
+	// egress policy: the level is a scalar (lan only from flags, the global config and a profile); the lists extend
+	Egress                 *string  `toml:"egress"`
+	EgressAllow            []string `toml:"egress_allow"`
+	EgressDeny             []string `toml:"egress_deny"`
+	EgressAllowWildcardsOK []string `toml:"egress_allow_wildcards_ok"` // global only
 }
 
 // LimitsLayer is the [limits] table as written.
@@ -61,12 +68,22 @@ type Config struct {
 	// AllowSensitiveLink are the exact paths profile links may copy despite the credential rules
 	AllowSensitiveLink []string
 	Hints              bool // print the reminder to push when the declared part changed
+	Egress             EgressConfig
+}
+
+// EgressConfig is the effective egress policy as written: the level's name and the entries, validated by netd when
+// the session starts.
+type EgressConfig struct {
+	Level       string
+	Allow       []string
+	Deny        []string
+	WildcardsOK []string // egress_allow_wildcards_ok (global config only)
 }
 
 // Defaults returns the built-in configuration. Memory and CPU stay unset: a default cap would kill
 // legitimate builds, so it is the user's decision.
 func Defaults() Config {
-	return Config{Leader: `ctrl-\`, MaxPortRange: 1024, Limits: Limits{Pids: 4096}, Hints: true}
+	return Config{Leader: `ctrl-\`, MaxPortRange: 1024, Limits: Limits{Pids: 4096}, Hints: true, Egress: EgressConfig{Level: string(netd.DefaultLevel)}}
 }
 
 // Resolve applies layers in order (lowest precedence first) on top of the defaults: a set scalar replaces
@@ -92,6 +109,9 @@ func Resolve(layers ...Layer) Config {
 		if l.Hints != nil {
 			c.Hints = *l.Hints
 		}
+		if l.Egress != nil {
+			c.Egress.Level = *l.Egress
+		}
 		if lim := l.Limits; lim != nil {
 			if lim.Pids != nil {
 				c.Limits.Pids = *lim.Pids
@@ -109,6 +129,9 @@ func Resolve(layers ...Layer) Config {
 		c.Tools = extend(c.Tools, l.Tools)
 		c.Env = extend(c.Env, l.Env)
 		c.AllowSensitiveLink = extend(c.AllowSensitiveLink, l.AllowSensitiveLink)
+		c.Egress.Allow = extend(c.Egress.Allow, l.EgressAllow)
+		c.Egress.Deny = extend(c.Egress.Deny, l.EgressDeny)
+		c.Egress.WildcardsOK = extend(c.Egress.WildcardsOK, l.EgressAllowWildcardsOK)
 	}
 	return c
 }
@@ -198,6 +221,9 @@ func (l Layer) validate(src string) error {
 	if l.MaxPortRange != nil && (*l.MaxPortRange < 1 || *l.MaxPortRange > 65535) {
 		return bad("max_port_range", "must be between 1 and 65535")
 	}
+	if err := l.validateEgress(src); err != nil {
+		return err
+	}
 	if lim := l.Limits; lim != nil {
 		if lim.Pids != nil && (*lim.Pids < 16 || *lim.Pids > 4194304) {
 			return bad("limits.pids", "must be between 16 and 4194304")
@@ -207,6 +233,28 @@ func (l Layer) validate(src string) error {
 		}
 		if lim.CPU != nil && !cpuRe.MatchString(*lim.CPU) {
 			return bad("limits.cpu", `must be a quota such as "200%"`)
+		}
+	}
+	return nil
+}
+
+// validateEgress checks the egress keys of one layer: the level's name and every list entry's form. Whether a
+// layer may use a level or a wildcard is decided by ParseWorkspace and by Load, which know the tier.
+func (l Layer) validateEgress(src string) error {
+	bad := func(key, why string) error { return fmt.Errorf("%s: key %q: %s", src, key, why) }
+	if l.Egress != nil {
+		if _, err := netd.ParseLevel(*l.Egress); err != nil {
+			return bad("egress", err.Error())
+		}
+	}
+	for _, list := range []struct {
+		key     string
+		entries []string
+	}{{"egress_allow", l.EgressAllow}, {"egress_deny", l.EgressDeny}, {"egress_allow_wildcards_ok", l.EgressAllowWildcardsOK}} {
+		for _, e := range list.entries {
+			if _, err := netd.ParseRule(e); err != nil {
+				return bad(list.key, err.Error())
+			}
 		}
 	}
 	return nil
