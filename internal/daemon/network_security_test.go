@@ -425,12 +425,20 @@ func TestSessionAtToolWithNothingSelectedHasNoNetwork(t *testing.T) {
 	out := run(`
 getent hosts api.test >/dev/null 2>&1 && echo host=found || echo host=missing
 exec 3<>/dev/tcp/` + fixtureIP + `/80 2>/dev/null && echo tcp=connected || echo tcp=refused
+command -v curl >/dev/null || echo curl=absent
+curl -s -m 5 http://` + fixtureIP + `/ >/dev/null 2>&1; echo curl_rc=$?
 `)
 	if got := line(out, "host"); got != "missing" {
 		t.Errorf("a name outside the tool set resolved at the default level: %q", out)
 	}
 	if got := line(out, "tcp"); got != "refused" {
 		t.Errorf("a direct connect at the default level was not refused: %q", out)
+	}
+	if line(out, "curl") == "absent" {
+		t.Log("curl is not in the sandbox here; the raw-connect check above stands alone")
+	} else if got := line(out, "curl_rc"); got != "7" {
+		// curl exit 7 is "failed to connect": the engine refused the address, as it must
+		t.Errorf("curl to a raw public address at the default level: exit %q, want 7 (could not connect): %q", got, out)
 	}
 }
 
