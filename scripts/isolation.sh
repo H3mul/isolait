@@ -6,8 +6,8 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-PATTERN='TestIsolationRegressionSuite|TestBaselineIsolation|TestNestedUsernsOptIn|TestSandboxCannotReach|TestSandboxCannotChangeItsNetwork|TestHotMountRefusals|TestPortGrantDoesNotReachNonLoopbackHostServices|TestStartVerificationAbortsOnMisconfiguration|TestCanaryNestedUsernsBlocked'
-EXPECTED=9
+PATTERN='TestIsolationRegressionSuite|TestBaselineIsolation|TestNestedUsernsOptIn|TestSandboxCannotReach|TestSandboxCannotChangeItsNetwork|TestHotMountRefusals|TestPortGrantDoesNotReachNonLoopbackHostServices|TestStartVerificationAbortsOnMisconfiguration|TestCanaryNestedUsernsBlocked|TestSessionAtToolWithNothingSelectedHasNoNetwork|TestDNSExfiltrationInASession|TestAllowAndDenyEgressInARunningSession|TestDenialsAreVisibleInStatus'
+EXPECTED=13
 
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
