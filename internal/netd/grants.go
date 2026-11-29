@@ -96,7 +96,7 @@ func (g *grantTable) lookup(a netip.Addr) (names []string, live bool) {
 	if !ok {
 		return nil, false
 	}
-	return e.names, g.now().Before(e.expires)
+	return append([]string(nil), e.names...), g.now().Before(e.expires)
 }
 
 func contains(s []string, v string) bool {

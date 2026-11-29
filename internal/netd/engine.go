@@ -46,6 +46,9 @@ type Engine struct {
 	sem    chan struct{}
 	mu     sync.Mutex
 	closed bool
+
+	flowMu sync.Mutex
+	flows  map[*flow]struct{} // established forwarded connections
 }
 
 // New starts the engine on a link endpoint (an Ethernet tap in production). It owns the gateway address,
@@ -61,7 +64,7 @@ func New(link stack.LinkEndpoint, cfg Config) (*Engine, error) {
 	if cfg.Logf == nil {
 		cfg.Logf = func(string, ...any) {}
 	}
-	e := &Engine{cfg: cfg, sem: make(chan struct{}, cfg.MaxConns)}
+	e := &Engine{cfg: cfg, sem: make(chan struct{}, cfg.MaxConns), flows: map[*flow]struct{}{}}
 	if e.cfg.Dial == nil {
 		e.cfg.Dial = newDialer(cfg.Policy).DialContext
 	}
@@ -156,15 +159,16 @@ func (e *Engine) onTCP(r *tcp.ForwarderRequest) {
 		r.Complete(true)
 		return
 	}
+	names, _ := e.cfg.Policy.grants.lookup(dst)
 	go func() {
 		defer func() { <-e.sem }()
-		e.forward(r, dst, port)
+		e.forward(r, dst, port, names)
 	}()
 }
 
 // forward dials the upstream first and completes the guest's handshake only if that worked, so a refused or
 // blocked upstream is a refused guest connect, not a connect followed by a reset.
-func (e *Engine) forward(r *tcp.ForwarderRequest, dst netip.Addr, port uint16) {
+func (e *Engine) forward(r *tcp.ForwarderRequest, dst netip.Addr, port uint16, names []string) {
 	ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
 	defer cancel()
 	up, err := e.cfg.Dial(ctx, "tcp4", net.JoinHostPort(dst.String(), fmt.Sprint(port)))
@@ -181,7 +185,12 @@ func (e *Engine) forward(r *tcp.ForwarderRequest, dst netip.Addr, port uint16) {
 		return
 	}
 	r.Complete(false)
-	proxy(up, gonet.NewTCPConn(&wq, ep))
+	guest := gonet.NewTCPConn(&wq, ep)
+	f := &flow{dst: dst, names: names, stop: func() { up.Close(); guest.Close() }}
+	if e.track(f) {
+		proxy(up, guest)
+	}
+	e.untrack(f)
 }
 
 type closeWriter interface{ CloseWrite() error }

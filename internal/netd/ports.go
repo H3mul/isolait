@@ -253,8 +253,9 @@ func (f *PortForwarder) forward(port uint16, g *grant, in net.Conn) {
 }
 
 // ServeControl reads the daemon's commands, one per line, and answers each with one line, until r ends. The
-// commands are "allow <port>", "deny <port>" and "list". Replies are "ok [text]" or "err <text>".
-func ServeControl(r io.Reader, w io.Writer, f *PortForwarder) {
+// commands are "allow <port>", "deny <port>", "list" and, when eng is set, the egress changes "egress-set LEVEL",
+// "egress-allow ENTRY" and "egress-deny ENTRY". Replies are "ok [text]" or "err <text>".
+func ServeControl(r io.Reader, w io.Writer, f *PortForwarder, eng *Engine) {
 	sc := bufio.NewScanner(r)
 	reply := func(format string, a ...any) { fmt.Fprintf(w, format+"\n", a...) }
 	for sc.Scan() {
@@ -274,6 +275,14 @@ func ServeControl(r io.Reader, w io.Writer, f *PortForwarder) {
 				reply("ok")
 			} else {
 				reply("err port %d is not open", p)
+			}
+		case "egress-set", "egress-allow", "egress-deny":
+			if eng == nil {
+				reply("err %s is not available here", verb)
+			} else if err := eng.EgressCommand(verb, arg); err != nil {
+				reply("err %s", err)
+			} else {
+				reply("ok")
 			}
 		case "list":
 			var s []string

@@ -30,6 +30,9 @@ type Options struct {
 	PermitLoopback bool              // let the engine's own dials reach loopback, for the fixtures
 
 	Egress Settings // the session's egress policy
+
+	// OnEngine is called with the engine once it exists, before it serves traffic; the control channel attaches here.
+	OnEngine func(*Engine)
 }
 
 // The process runs in two stages. Stage 1 has the daemon's full capabilities: it enters the sandbox's network
@@ -95,6 +98,9 @@ func RunStage2(o Options, tapFD int, stop <-chan struct{}) error {
 		return err
 	}
 	defer eng.Close()
+	if o.OnEngine != nil {
+		o.OnEngine(eng)
+	}
 
 	if err := harden.DenyDangerousCalls(); err != nil {
 		return err
@@ -167,8 +173,8 @@ func Main(args []string, stdin io.Reader, stderr io.Writer) error {
 	stop := make(chan struct{})
 	pf := NewPortForwarder(*netns, o.Logf)
 	defer pf.Close()
-	// stdin carries the daemon's port commands; its closing ends the process. Replies go to stdout.
-	go func() { ServeControl(stdin, os.Stdout, pf); close(stop) }()
+	// stdin carries the daemon's commands (ports, egress); its closing ends the process. Replies go to stdout.
+	o.OnEngine = func(eng *Engine) { go func() { ServeControl(stdin, os.Stdout, pf, eng); close(stop) }() }
 	return RunStage2(o, *tapFD, stop)
 }
 

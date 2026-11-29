@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"sync"
 	"syscall"
 )
 
@@ -110,11 +111,13 @@ type Policy struct {
 	host    map[netip.Addr]bool // the host's own addresses
 	gateway netip.Addr          // the address the sandbox sees as its gateway (where DNS is answered)
 
-	level  Level
-	allow  []Rule
-	deny   []Rule
-	names  []Rule
-	grants *grantTable // the addresses handed out for names, by the DNS answers
+	mu          sync.RWMutex // guards the level and the lists: runtime changes take it for writing
+	level       Level
+	allow       []Rule
+	deny        []Rule
+	names       []Rule
+	wildcardsOK []string
+	grants      *grantTable // the addresses handed out for names, by the DNS answers
 
 	// permit overrides a block; it exists so tests can let the engine reach local fixture servers. It is
 	// unexported and never set by product code.
@@ -129,7 +132,8 @@ func NewPolicy(hostAddrs []netip.Addr, gateway netip.Addr, s Settings) (*Policy,
 	if s.Level.rank() < 0 {
 		return nil, fmt.Errorf("netd: %q is not an egress level", s.Level)
 	}
-	p := &Policy{host: map[netip.Addr]bool{}, gateway: gateway.Unmap(), level: s.Level, allow: s.Allow, deny: s.Deny, names: s.Names, grants: newGrantTable()}
+	p := &Policy{host: map[netip.Addr]bool{}, gateway: gateway.Unmap(), level: s.Level, allow: s.Allow, deny: s.Deny, names: s.Names,
+		wildcardsOK: s.WildcardsOK, grants: newGrantTable()}
 	for _, a := range hostAddrs {
 		p.host[a.Unmap()] = true
 	}
@@ -160,8 +164,25 @@ func (e *BlockedError) Error() string {
 	return fmt.Sprintf("destination %s refused: %s", e.Addr, e.Why)
 }
 
-// Check returns nil when the sandbox may connect to addr, or a *BlockedError.
+// Check returns nil when the sandbox may connect to addr, or a *BlockedError. It judges a new connect: a grant that
+// has lapsed no longer counts.
 func (p *Policy) Check(addr netip.Addr) error {
+	names, live := p.grants.lookup(addr.Unmap())
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.decide(addr, names, live)
+}
+
+// stillPermits judges an established connection to addr, reached through names: the same evaluation as a new connect,
+// except that a grant lapsing does not close it (only a narrowed policy does).
+func (p *Policy) stillPermits(addr netip.Addr, names []string) error {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.decide(addr, names, true)
+}
+
+// decide applies the whole policy to a destination. The caller holds mu.
+func (p *Policy) decide(addr netip.Addr, names []string, live bool) error {
 	a := addr.Unmap() // an IPv4-mapped IPv6 address is judged as the IPv4 address it carries
 	if p.permit != nil && p.permit(a) {
 		return nil
@@ -179,8 +200,40 @@ func (p *Policy) Check(addr netip.Addr) error {
 	if class == classAlways {
 		return &BlockedError{a, why}
 	}
-	names, live := p.grants.lookup(a)
 	return p.evaluate(a, names, live, class, why)
+}
+
+// setLevel changes the level and reports whether the change narrows the policy.
+func (p *Policy) setLevel(l Level) (narrowed bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	narrowed = l.rank() < p.level.rank()
+	p.level = l
+	return narrowed
+}
+
+// addAllow and addDeny append an entry; they never narrow a policy by themselves (a deny is followed by a sweep).
+func (p *Policy) addAllow(r Rule) { p.mu.Lock(); p.allow = append(p.allow, r); p.mu.Unlock() }
+func (p *Policy) addDeny(r Rule)  { p.mu.Lock(); p.deny = append(p.deny, r); p.mu.Unlock() }
+
+// FiltersNames reports whether the DNS filter answers only allowed names (levels tool and safe).
+func (p *Policy) FiltersNames() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.filtersNames()
+}
+
+// refusedName returns why the DNS filter refuses name, or "" when the name may be resolved.
+func (p *Policy) refusedName(name string) string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	switch {
+	case p.nameDenied(name):
+		return "denied by egress_deny"
+	case p.filtersNames() && !p.nameAllowed(name):
+		return "not in the tool set"
+	}
+	return ""
 }
 
 // classify returns how the first blocked range containing a blocks it, and why.
@@ -235,10 +288,11 @@ func anyName(names []string, match func(string) bool) bool {
 	return false
 }
 
-// filtersNames reports whether the DNS filter answers only allowed names: levels tool and safe.
+// filtersNames reports whether the DNS filter answers only allowed names: levels tool and safe. The caller holds mu.
 func (p *Policy) filtersNames() bool { return p.level == LevelTool || p.level == LevelSafe }
 
-// nameAllowed reports whether host (lowercase, no trailing dot) is in the tool set or named by an allow entry.
+// nameAllowed reports whether host (lowercase, no trailing dot) is in the tool set or named by an allow entry. The
+// caller holds mu.
 func (p *Policy) nameAllowed(host string) bool {
 	for _, r := range p.names {
 		if r.MatchName(host) {
@@ -253,7 +307,7 @@ func (p *Policy) nameAllowed(host string) bool {
 	return false
 }
 
-// nameDenied reports whether a deny entry names host.
+// nameDenied reports whether a deny entry names host. The caller holds mu.
 func (p *Policy) nameDenied(host string) bool {
 	for _, r := range p.deny {
 		if r.MatchName(host) {

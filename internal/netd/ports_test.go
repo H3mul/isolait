@@ -201,7 +201,7 @@ func TestHalfCloseDeliversTheReply(t *testing.T) {
 func TestControlProtocol(t *testing.T) {
 	f, _ := testForwarder(t, echoConn)
 	var out bytes.Buffer
-	ServeControl(strings.NewReader("allow 8080\nallow 8080\nlist\ndeny 8080\ndeny 8080\nallow x\nallow 0\nfly\nlist\n"), &out, f)
+	ServeControl(strings.NewReader("allow 8080\nallow 8080\nlist\ndeny 8080\ndeny 8080\nallow x\nallow 0\nfly\nlist\n"), &out, f, nil)
 	want := []string{"ok", "ok", "ok 8080", "ok", "err port 8080 is not open", `err bad port "x"`, `err bad port "0"`, `err unknown command "fly"`, "ok "}
 	got := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
 	if strings.Join(got, "|") != strings.Join(want, "|") {

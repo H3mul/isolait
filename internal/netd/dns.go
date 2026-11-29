@@ -236,19 +236,14 @@ func (e *Engine) gatewayReply(q []byte) (reply []byte, forward bool) {
 	p := e.cfg.Policy
 	name, end, err := ParseQuestion(q)
 	if err != nil {
-		if p.filtersNames() {
+		if p.FiltersNames() {
 			e.cfg.Logf("dropped a DNS query the filter cannot read: %v", err)
 			return nil, false
 		}
 		return nil, true
 	}
-	var why string
-	switch {
-	case p.nameDenied(name):
-		why = "denied by egress_deny"
-	case p.filtersNames() && !p.nameAllowed(name):
-		why = "not in the tool set"
-	default:
+	why := p.refusedName(name)
+	if why == "" {
 		return nil, true
 	}
 	e.cfg.Logf("refused DNS name %s: %s", name, why)
@@ -431,7 +426,7 @@ func (e *Engine) relayAnswer(q, resp []byte) bool {
 			return true
 		}
 	}
-	if p.filtersNames() {
+	if p.FiltersNames() {
 		e.cfg.Logf("dropped an upstream reply the filter cannot read: %v", err)
 		return false
 	}
