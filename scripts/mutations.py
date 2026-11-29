@@ -311,7 +311,9 @@ M = [
     ("M142", "internal/netd/policy.go", "if live && anyName(names, p.nameAllowed) {", "if anyName(names, p.nameAllowed) {",
      "./internal/netd", "TestGrantedAddressIsReachableOnlyWhileLiveAndAllowed", False, 60),
     ("M143", "internal/netd/dns.go", "if r.typ != typeA || r.rdlength != 4 || !contains(chain, r.owner) {", "if r.typ != typeA || r.rdlength != 4 {",
-     "./internal/netd", "TestParseAnswerIgnoresRecordsOffTheChain", False, 60),]
+     "./internal/netd", "TestParseAnswerIgnoresRecordsOffTheChain", False, 60),    ("M144", "internal/netd/policy.go", "if live && anyName(names, p.nameAllowed) {", "if live {",
+     "./internal/netd", "TestGrantedAddressIsReachableOnlyWhileLiveAndAllowed|TestToolConnectsOnlyToAddressesGrantedForAllowedNames", False, 60),
+]
 
 
 def run_one(work, m):
