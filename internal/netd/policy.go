@@ -11,42 +11,78 @@ import (
 	"syscall"
 )
 
+// rangeClass says how a range is blocked. Always-blocked ranges are refused at every level and no allow entry
+// reaches them. Private ranges are refused below level lan; an explicit allow entry (an address or CIDR the user
+// named) may still reach them, and level lan reaches them all.
+type rangeClass int
+
+const (
+	classNone rangeClass = iota
+	classAlways
+	classPrivate
+)
+
 // A blocked range and why. The list is the specification's: loopback, private, carrier-grade NAT, link-local,
 // multicast and cloud-metadata space, plus everything that is not a routable unicast address.
 var blockedRanges = []struct {
 	prefix netip.Prefix
 	why    string
+	class  rangeClass
 }{
 	// cloud metadata endpoints first, so they are reported as what they are
-	{netip.MustParsePrefix("169.254.169.254/32"), "cloud metadata service"},
-	{netip.MustParsePrefix("169.254.170.2/32"), "cloud metadata service"},
-	{netip.MustParsePrefix("100.100.100.200/32"), "cloud metadata service"},
-	{netip.MustParsePrefix("192.0.0.192/32"), "cloud metadata service"},
-	{netip.MustParsePrefix("168.63.129.16/32"), "cloud metadata service"},
+	{netip.MustParsePrefix("169.254.169.254/32"), "cloud metadata service", classAlways},
+	{netip.MustParsePrefix("169.254.170.2/32"), "cloud metadata service", classAlways},
+	{netip.MustParsePrefix("100.100.100.200/32"), "cloud metadata service", classAlways},
+	{netip.MustParsePrefix("192.0.0.192/32"), "cloud metadata service", classAlways},
+	{netip.MustParsePrefix("168.63.129.16/32"), "cloud metadata service", classAlways},
 
-	{netip.MustParsePrefix("0.0.0.0/8"), "unspecified or 'this network' address"},
-	{netip.MustParsePrefix("10.0.0.0/8"), "private network (RFC 1918)"},
-	{netip.MustParsePrefix("100.64.0.0/10"), "carrier-grade NAT"},
-	{netip.MustParsePrefix("127.0.0.0/8"), "loopback"},
-	{netip.MustParsePrefix("169.254.0.0/16"), "link-local"},
-	{netip.MustParsePrefix("172.16.0.0/12"), "private network (RFC 1918)"},
-	{netip.MustParsePrefix("192.0.0.0/24"), "IETF protocol assignments"},
-	{netip.MustParsePrefix("192.0.2.0/24"), "documentation range (TEST-NET-1)"},
-	{netip.MustParsePrefix("192.88.99.0/24"), "6to4 relay anycast"},
-	{netip.MustParsePrefix("192.168.0.0/16"), "private network (RFC 1918)"},
-	{netip.MustParsePrefix("198.18.0.0/15"), "benchmarking range"},
-	{netip.MustParsePrefix("198.51.100.0/24"), "documentation range (TEST-NET-2)"},
-	{netip.MustParsePrefix("203.0.113.0/24"), "documentation range (TEST-NET-3)"},
-	{netip.MustParsePrefix("224.0.0.0/4"), "multicast"},
-	{netip.MustParsePrefix("240.0.0.0/4"), "reserved or broadcast"},
+	{netip.MustParsePrefix("0.0.0.0/8"), "unspecified or 'this network' address", classAlways},
+	{netip.MustParsePrefix("10.0.0.0/8"), "private network (RFC 1918)", classPrivate},
+	{netip.MustParsePrefix("100.64.0.0/10"), "carrier-grade NAT", classPrivate},
+	{netip.MustParsePrefix("127.0.0.0/8"), "loopback", classAlways},
+	{netip.MustParsePrefix("169.254.0.0/16"), "link-local", classPrivate},
+	{netip.MustParsePrefix("172.16.0.0/12"), "private network (RFC 1918)", classPrivate},
+	{netip.MustParsePrefix("192.0.0.0/24"), "IETF protocol assignments", classAlways},
+	{netip.MustParsePrefix("192.0.2.0/24"), "documentation range (TEST-NET-1)", classAlways},
+	{netip.MustParsePrefix("192.88.99.0/24"), "6to4 relay anycast", classAlways},
+	{netip.MustParsePrefix("192.168.0.0/16"), "private network (RFC 1918)", classPrivate},
+	{netip.MustParsePrefix("198.18.0.0/15"), "benchmarking range", classAlways},
+	{netip.MustParsePrefix("198.51.100.0/24"), "documentation range (TEST-NET-2)", classAlways},
+	{netip.MustParsePrefix("203.0.113.0/24"), "documentation range (TEST-NET-3)", classAlways},
+	{netip.MustParsePrefix("224.0.0.0/4"), "multicast", classAlways},
+	{netip.MustParsePrefix("240.0.0.0/4"), "reserved or broadcast", classAlways},
+}
+
+// Settings is an egress policy as written: the level, the allow and deny entries, and the names of the tool set,
+// which the providers of the egress-providers change fill in. Names come from the caller; allow entries that name
+// hosts are allowed names too. The zero value is the default policy: level tool, nothing allowed.
+type Settings struct {
+	Level       Level
+	Allow       []Rule
+	Deny        []Rule
+	Names       []Rule   // the tool set's host names (at levels tool and safe, the only names the DNS filter answers)
+	WildcardsOK []string // egress_allow_wildcards_ok: user-content entries accepted by the user
 }
 
 // Policy decides which destinations the sandbox may reach. It is applied twice to every connection: on the
 // destination the guest asked for, and again on the address actually dialed, after name resolution, so a name
 // that resolves to a private address (DNS rebinding) is refused and there is no check-then-use gap.
+//
+// The evaluation for a connect to address A (from the name N the DNS filter granted it, if any):
+//  1. always-blocked infrastructure (gateway, the host's own addresses, loopback, metadata, multicast, reserved,
+//     IPv6): refused at every level;
+//  2. a deny entry matching A or N: refused; deny wins over everything after this point;
+//  3. an allow entry matching A or N: permitted;
+//  4. the level: tool and safe permit an address handed out for an allowed name, outside the private ranges;
+//     internet permits any public address; lan permits the private ranges too.
 type Policy struct {
 	host    map[netip.Addr]bool // the host's own addresses
 	gateway netip.Addr          // the address the sandbox sees as its gateway (where DNS is answered)
+
+	level Level
+	allow []Rule
+	deny  []Rule
+	names []Rule
 
 	// permit overrides a block; it exists so tests can let the engine reach local fixture servers. It is
 	// unexported and never set by product code.
@@ -54,12 +90,18 @@ type Policy struct {
 }
 
 // NewPolicy returns the policy for a sandbox whose gateway is gateway, on a host with the given own addresses.
-func NewPolicy(hostAddrs []netip.Addr, gateway netip.Addr) *Policy {
-	p := &Policy{host: map[netip.Addr]bool{}, gateway: gateway.Unmap()}
+func NewPolicy(hostAddrs []netip.Addr, gateway netip.Addr, s Settings) (*Policy, error) {
+	if s.Level == "" {
+		s.Level = DefaultLevel
+	}
+	if s.Level.rank() < 0 {
+		return nil, fmt.Errorf("netd: %q is not an egress level", s.Level)
+	}
+	p := &Policy{host: map[netip.Addr]bool{}, gateway: gateway.Unmap(), level: s.Level, allow: s.Allow, deny: s.Deny, names: s.Names}
 	for _, a := range hostAddrs {
 		p.host[a.Unmap()] = true
 	}
-	return p
+	return p, nil
 }
 
 // HostAddresses lists this machine's own IPv4 addresses.
@@ -101,12 +143,50 @@ func (p *Policy) Check(addr netip.Addr) error {
 	if p.host[a] {
 		return &BlockedError{a, "an address of the host itself"}
 	}
+	class, why := classify(a)
+	if class == classAlways {
+		return &BlockedError{a, why}
+	}
+	return p.evaluate(a, "", class, why)
+}
+
+// classify returns how the first blocked range containing a blocks it, and why.
+func classify(a netip.Addr) (rangeClass, string) {
 	for _, r := range blockedRanges {
 		if r.prefix.Contains(a) {
-			return &BlockedError{a, r.why}
+			return r.class, r.why
 		}
 	}
-	return nil
+	return classNone, ""
+}
+
+// evaluate applies steps 2 to 4 of the policy to an address that is not always blocked. name is the host name the
+// DNS filter granted the address for, or empty.
+func (p *Policy) evaluate(a netip.Addr, name string, class rangeClass, why string) error {
+	for _, r := range p.deny {
+		if r.MatchAddr(a) || (name != "" && r.MatchName(name)) {
+			return &BlockedError{a, "denied by egress_deny"}
+		}
+	}
+	for _, r := range p.allow {
+		if r.MatchAddr(a) || (name != "" && r.MatchName(name)) {
+			return nil
+		}
+	}
+	switch p.level {
+	case LevelInternet:
+		if class == classPrivate {
+			return &BlockedError{a, why}
+		}
+		return nil
+	case LevelLan:
+		return nil
+	}
+	// tool and safe: only an address handed out for an allowed name, and never a private one
+	if class == classPrivate {
+		return &BlockedError{a, why}
+	}
+	return &BlockedError{a, "direct address at level " + string(p.level)}
 }
 
 // Control is a net.Dialer.Control function: it runs after name resolution, on the exact socket address about to

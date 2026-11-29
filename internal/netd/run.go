@@ -28,6 +28,8 @@ type Options struct {
 	DNSUpstream    string            // resolve through this host:port instead of the host's resolvers
 	Routes         map[string]string // guest-visible "ip:port" -> where to actually connect (fixture servers)
 	PermitLoopback bool              // let the engine's own dials reach loopback, for the fixtures
+
+	Egress Settings // the session's egress policy
 }
 
 // The process runs in two stages. Stage 1 has the daemon's full capabilities: it enters the sandbox's network
@@ -40,8 +42,8 @@ type Options struct {
 // hostAddrs lists this host's own addresses; tests replace it to give the host a public-looking address.
 var hostAddrs = HostAddresses
 
-// productPolicy is the policy the engine runs with: everything blocked by default, including the host itself.
-func productPolicy() *Policy { return NewPolicy(hostAddrs(), GatewayAddr) }
+// productPolicy is the policy the engine runs with: the session's egress settings on this host's addresses.
+func productPolicy(s Settings) (*Policy, error) { return NewPolicy(hostAddrs(), GatewayAddr, s) }
 
 // RunStage2 serves the sandbox's network on an already created tap until stop is closed.
 func RunStage2(o Options, tapFD int, stop <-chan struct{}) error {
@@ -70,7 +72,10 @@ func RunStage2(o Options, tapFD int, stop <-chan struct{}) error {
 		return fmt.Errorf("attaching the tap: %v", terr)
 	}
 
-	pol := productPolicy()
+	pol, err := productPolicy(o.Egress)
+	if err != nil {
+		return err
+	}
 	cfg := Config{Policy: pol, Gateway: GatewayAddr, Upstream: up, Logf: o.Logf}
 	if o.PermitLoopback {
 		pol.permit = func(a netip.Addr) bool { return a.IsLoopback() }
@@ -145,8 +150,9 @@ func Main(args []string, stdin io.Reader, stderr io.Writer) error {
 	if *tapFD < 0 {
 		return errors.New("netd: --tap-fd is required in stage 2")
 	}
+	// the session's policy is passed by the daemon from task 3.3 on; until then the engine keeps today's open policy
 	o := Options{NetnsPath: *netns, ResolvConf: *resolv, DNSUpstream: *testDNS, PermitLoopback: *testLoop, Routes: routes.m,
-		Logf: func(f string, a ...any) { fmt.Fprintf(stderr, "netd: "+f+"\n", a...) }}
+		Egress: Settings{Level: LevelInternet}, Logf: func(f string, a ...any) { fmt.Fprintf(stderr, "netd: "+f+"\n", a...) }}
 	if *readyFD >= 0 {
 		o.Ready = os.NewFile(uintptr(*readyFD), "ready")
 	}

@@ -15,8 +15,17 @@ import (
 var (
 	gw      = netip.MustParseAddr("10.0.2.2")
 	hostLAN = netip.MustParseAddr("203.0.114.77") // a public-looking address that belongs to the host itself
-	testPol = func() *Policy { return NewPolicy([]netip.Addr{hostLAN, netip.MustParseAddr("192.168.1.50")}, gw) }
+	testPol = func() *Policy { return mustPolicy(Settings{Level: LevelInternet}) }
 )
+
+// mustPolicy is the policy of a host with two addresses of its own (one public-looking, one private) and gateway gw.
+func mustPolicy(s Settings) *Policy {
+	p, err := NewPolicy([]netip.Addr{hostLAN, netip.MustParseAddr("192.168.1.50")}, gw, s)
+	if err != nil {
+		panic(err)
+	}
+	return p
+}
 
 func TestPolicyTable(t *testing.T) {
 	tests := []struct {
@@ -81,7 +90,7 @@ func TestPolicyAgreesWithAReferenceOnRandomAddresses(t *testing.T) {
 			(b[0] == 198 && b[1] == 51 && b[2] == 100) || (b[0] == 203 && b[1] == 0 && b[2] == 113) ||
 			(b[0] == 192 && b[1] == 88 && b[2] == 99) || a == netip.MustParseAddr("168.63.129.16")
 	}
-	p := NewPolicy(nil, gw)
+	p, _ := NewPolicy(nil, gw, Settings{Level: LevelInternet})
 	r := rand.New(rand.NewSource(3))
 	for i := 0; i < 200000; i++ {
 		a := netip.AddrFrom4([4]byte{byte(r.Intn(256)), byte(r.Intn(256)), byte(r.Intn(256)), byte(r.Intn(256))})
@@ -163,8 +172,11 @@ func TestTheEnginePolicyRefusesTheHostsOwnAddresses(t *testing.T) {
 	old := hostAddrs
 	defer func() { hostAddrs = old }()
 	hostAddrs = func() []netip.Addr { return []netip.Addr{netip.MustParseAddr("93.184.216.99")} }
-	p := productPolicy()
-	err := p.Check(netip.MustParseAddr("93.184.216.99"))
+	p, err := productPolicy(Settings{Level: LevelInternet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = p.Check(netip.MustParseAddr("93.184.216.99"))
 	if err == nil || !strings.Contains(err.Error(), "host itself") {
 		t.Errorf("the host's own public address: %v, want refused as the host itself", err)
 	}

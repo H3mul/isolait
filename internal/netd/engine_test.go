@@ -134,7 +134,10 @@ func newBed(t *testing.T, opts ...bedOption) *bed {
 	pump(ge, ee)
 	pump(ee, ge)
 
-	pol := NewPolicy([]netip.Addr{netip.MustParseAddr("198.19.0.7")}, netip.MustParseAddr(gatewayS))
+	pol, err := NewPolicy([]netip.Addr{netip.MustParseAddr("198.19.0.7")}, netip.MustParseAddr(gatewayS), Settings{Level: LevelInternet})
+	if err != nil {
+		t.Fatal(err)
+	}
 	pol.permit = func(a netip.Addr) bool { return false }
 	cfg := Config{Policy: pol, Gateway: netip.MustParseAddr(gatewayS), Upstream: b.up, Logf: func(f string, a ...any) { t.Logf("netd: "+f, a...) },
 		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -152,7 +155,6 @@ func newBed(t *testing.T, opts ...bedOption) *bed {
 	for _, o := range opts {
 		o(&cfg)
 	}
-	var err error
 	if b.eng, err = New(ee, cfg); err != nil {
 		t.Fatal(err)
 	}
