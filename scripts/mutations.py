@@ -323,7 +323,8 @@ M = [
     ("M150", "internal/cli/session.go", "if (e.Level == string(netd.LevelTool) || e.Level == string(netd.LevelSafe)) && len(e.Allow) == 0 {", "if (e.Level == string(netd.LevelTool) || e.Level == string(netd.LevelSafe)) && len(e.Allow) == 0 && false {",
      "./internal/cli", "TestEgressStartLine", False, 60),
     ("M151", "internal/daemon/netd.go", "args = append(args, egressArgs(egress)...)", "_ = egressArgs",
-     "./internal/daemon", "TestSandboxNetworkEndToEnd|TestSandboxCannotReachPrivateLocalOrMetadataAddresses", True, 150),
+     "./internal/daemon", "TestSandboxNetworkEndToEnd|TestSandboxCannotReachPrivateLocalOrMetadataAddresses", True, 150),    ("M152", "internal/netd/dns.go", "case p.filtersNames() && !p.nameAllowed(name):", "case false && !p.nameAllowed(name):",
+     "./internal/daemon", "TestDNSExfiltrationInASession", True, 150),
 ]
 
 
