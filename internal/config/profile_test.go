@@ -127,3 +127,50 @@ func TestProfileSettingsPrecedence(t *testing.T) {
 		t.Errorf("limits %+v: profile beats global, workspace beats profile", c.Limits)
 	}
 }
+
+// 2.2: a trusted workspace config may select a profile, never define one or add links or merges.
+func TestWorkspaceMayNotDefineProfileContent(t *testing.T) {
+	for _, body := range []string{
+		"[[link]]\nsrc = \"/etc/passwd\"\ndst = \"x\"\n",
+		"[[merge]]\npath = \"a.json\"\nkeys = [\"k\"]\n",
+		"extends = \"default\"\n",
+		"[profiles.work]\nenv = [\"X\"]\n",
+	} {
+		f := newFixture(t, "", body)
+		trustWorkspace(t, f, body)
+		if _, err := f.load(t, Layer{}); err == nil {
+			t.Errorf("trusted workspace config accepted %q", body)
+		} else if !strings.Contains(err.Error(), ".isolait/config") {
+			t.Errorf("error does not name the file: %v", err)
+		}
+	}
+}
+
+// A hostile repository's config is ignored until trusted, so its links and merges do no harm and raise no error.
+func TestHostileUntrustedWorkspaceIsIgnored(t *testing.T) {
+	f := newFixture(t, "", "[[link]]\nsrc = \"/etc/passwd\"\ndst = \"x\"\n")
+	res, err := f.load(t, Layer{})
+	must(t, err)
+	if len(res.Warnings) != 1 {
+		t.Errorf("warnings %v", res.Warnings)
+	}
+}
+
+// Changing a trusted workspace config revokes its trust (the content hash no longer matches).
+func TestEditingTrustedWorkspaceRevokesTrust(t *testing.T) {
+	body := "profile = \"work\"\n"
+	f := newFixture(t, "", body)
+	makeProfile(t, f, "work")
+	trustWorkspace(t, f, body)
+	res, err := f.load(t, Layer{})
+	must(t, err)
+	if res.Profile != "work" {
+		t.Fatalf("trusted selection not applied: %q", res.Profile)
+	}
+	f.writeWorkspace(t, "profile = \"other\"\n")
+	res, err = f.load(t, Layer{})
+	must(t, err)
+	if res.Profile != "default" || len(res.Warnings) != 1 {
+		t.Errorf("edited config still trusted: %q %v", res.Profile, res.Warnings)
+	}
+}
