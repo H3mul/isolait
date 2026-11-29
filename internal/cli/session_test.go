@@ -274,3 +274,19 @@ func TestStartProfileFlagIsChecked(t *testing.T) {
 		t.Error("a refused profile left a live directory behind")
 	}
 }
+
+func TestProfileStartLine(t *testing.T) {
+	for _, c := range []struct {
+		r    config.Result
+		want string
+	}{
+		{config.Result{Profile: "work", ProfileSource: config.SourceFlag}, "profile work"},
+		{config.Result{Profile: "work", ProfileSource: config.SourceWorkspace}, "profile work (from .isolait/config)"},
+		{config.Result{Profile: "personal", ProfileSource: config.SourceGlobal}, "profile personal (from global config)"},
+		{config.Result{Profile: "default", ProfileSource: config.SourceDefault}, "profile default (from default)"},
+	} {
+		if got := profileLine(c.r); got != c.want {
+			t.Errorf("got %q, want %q", got, c.want)
+		}
+	}
+}

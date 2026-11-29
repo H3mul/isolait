@@ -64,13 +64,15 @@ agent detached and does not attach; in a terminal it attaches, see [Attach, deta
 
 ```console
 $ isolait start sh
+profile default (from default)
 started <sid> (detached)
 $ isolait list
-ID     STATE     WORKSPACES  AGE
-<sid>  detached  api:rw      <age>
+ID     STATE     PROFILE  WORKSPACES  AGE
+<sid>  detached  default  api:rw      <age>
 $ isolait status <sid>
 session  <sid>
 state    detached
+profile  default
 workdir  <dir>
 mounts
   /workspaces/api  rw  (<dir>)

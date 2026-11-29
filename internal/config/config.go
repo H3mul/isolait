@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/H3mul/isolait/internal/profile"
 	"github.com/H3mul/isolait/internal/term"
 	toml "github.com/pelletier/go-toml/v2"
 )
@@ -17,6 +18,7 @@ import (
 // Layer is one tier as written: scalars are pointers so "unset" differs from the zero value, which is
 // what lets a higher tier override only what it sets. Flags are a Layer too.
 type Layer struct {
+	Profile      *string      `toml:"profile"`
 	Leader       *string      `toml:"leader"`
 	Tools        []string     `toml:"tools"`
 	Env          []string     `toml:"env"`
@@ -125,6 +127,14 @@ var (
 // file and the key.
 func Parse(src string, data []byte) (Layer, error) {
 	var l Layer
+	var top map[string]any
+	if toml.Unmarshal(data, &top) == nil { // a malformed file is reported by the strict decode below
+		for _, k := range []string{"link", "merge", "extends"} {
+			if _, ok := top[k]; ok {
+				return Layer{}, fmt.Errorf("%s: key %q: profiles are defined by the user in their profile.toml, never in %s", src, k, src)
+			}
+		}
+	}
 	dec := toml.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&l); err != nil {
@@ -150,6 +160,11 @@ func Parse(src string, data []byte) (Layer, error) {
 
 func (l Layer) validate(src string) error {
 	bad := func(key, why string) error { return fmt.Errorf("%s: key %q: %s", src, key, why) }
+	if l.Profile != nil {
+		if err := profile.ValidName(*l.Profile); err != nil {
+			return bad("profile", err.Error())
+		}
+	}
 	if l.Leader != nil {
 		if _, err := term.ParseLeader(*l.Leader); err != nil {
 			return bad("leader", err.Error())

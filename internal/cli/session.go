@@ -196,17 +196,10 @@ func startCmd(d deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			pname := profile.Default
-			if cmd.Flags().Changed("profile") {
-				pname = profileName
-			}
-			if err := profile.Ensure(p.GlobalDir, p.StateDir, pname); err != nil {
-				return err
-			}
-			if err := preflight.Run(preflight.System()); err != nil {
-				return err
-			}
 			flags := config.Layer{Env: envNames}
+			if cmd.Flags().Changed("profile") {
+				flags.Profile = &profileName
+			}
 			if cmd.Flags().Changed("inherit-env") {
 				flags.InheritEnv = &inheritEnv
 			}
@@ -220,10 +213,17 @@ func startCmd(d deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := preflight.Run(preflight.System()); err != nil {
+				return err
+			}
 			for _, w := range res.Warnings {
 				fmt.Fprintln(cmd.ErrOrStderr(), "warning:", w)
 			}
+			fmt.Fprintln(cmd.ErrOrStderr(), profileLine(res))
 			if err := checkWorkdir(wd, p, base); err != nil {
+				return err
+			}
+			if err := profile.Ensure(p.GlobalDir, p.StateDir, res.Profile); err != nil {
 				return err
 			}
 			exe, err := selfExe()
@@ -249,7 +249,7 @@ func startCmd(d deps) *cobra.Command {
 			in, isFile := cmd.InOrStdin().(*os.File)
 			attached := !detached && isFile && pty.IsTerminal(int(in.Fd()))
 			spec := daemon.Spec{Detached: !attached, Term: os.Getenv("TERM"),
-				ID: id, RuntimeBase: base, GlobalDir: p.GlobalDir, StateDir: p.StateDir, Profile: pname, Workdir: wd, Name: mounts.NameFor(wd), RO: ro,
+				ID: id, RuntimeBase: base, GlobalDir: p.GlobalDir, StateDir: p.StateDir, Profile: res.Profile, Workdir: wd, Name: mounts.NameFor(wd), RO: ro,
 				Agent: args, HostEnv: os.Environ(), EnvNames: res.Config.Env, InheritEnv: res.Config.InheritEnv,
 				InheritPath: res.Config.InheritPath, Tools: res.Config.Tools, AllowUserns: res.Config.AllowUserns,
 				HostHome: home, HostPath: os.Getenv("PATH"), User: u.Username, UID: os.Getuid(), GID: os.Getgid(), InitExe: exe, Bwrap: bwrap,
@@ -304,6 +304,14 @@ func startCmd(d deps) *cobra.Command {
 	cmd.Flags().BoolVar(&allowUserns, "allow-userns", false, "allow nested user namespaces in the sandbox (weakens isolation)")
 	cmd.Flags().StringVar(&profileName, "profile", profile.Default, "home profile to run in (created with `isolait profile create`; default: default)")
 	return cmd
+}
+
+// profileLine is the start line naming the profile; the source is shown unless the flag chose it.
+func profileLine(r config.Result) string {
+	if r.ProfileSource == config.SourceFlag {
+		return "profile " + r.Profile
+	}
+	return fmt.Sprintf("profile %s (from %s)", r.Profile, r.ProfileSource)
 }
 
 // checkWorkdir refuses starting directories that contain or sit inside isolait's own directories, or that are

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/H3mul/isolait/internal/profile"
 	"github.com/H3mul/isolait/internal/trust"
 )
 
@@ -42,15 +43,26 @@ func DefaultPaths() (Paths, error) {
 
 // Result is the effective configuration plus anything the user should be told.
 type Result struct {
-	Config   Config
-	Warnings []string
+	Config        Config
+	Warnings      []string
+	Profile       string // the profile the session uses
+	ProfileSource string // where the selection came from: --profile, .isolait/config, global config or default
 }
+
+// Sources of the profile selection, as printed at start.
+const (
+	SourceFlag      = "--profile"
+	SourceWorkspace = WorkspaceDir + "/" + FileName
+	SourceGlobal    = "global config"
+	SourceDefault   = "default"
+)
 
 // Load resolves flags > trusted workspace config > global config > defaults for a session starting in
 // workdir. Only workdir's own .isolait/config is ever read (never sub-directories or hot-added mounts).
 func Load(p Paths, workdir string, flags Layer, tr *trust.Store) (Result, error) {
 	var res Result
 	var layers []Layer
+	var global, ws *Layer
 
 	gpath := filepath.Join(p.GlobalDir, FileName)
 	if data, err := readRegular(gpath); err == nil {
@@ -59,6 +71,7 @@ func Load(p Paths, workdir string, flags Layer, tr *trust.Store) (Result, error)
 			return Result{}, err
 		}
 		layers = append(layers, l)
+		global = &l
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Result{}, err
 	}
@@ -83,10 +96,36 @@ func Load(p Paths, workdir string, flags Layer, tr *trust.Store) (Result, error)
 			return Result{}, err
 		}
 		layers = append(layers, l)
+		ws = &l
 	}
 
+	if err := selectProfile(&res, p, flags, global, ws); err != nil {
+		return Result{}, err
+	}
 	res.Config = Resolve(append(layers, flags)...)
 	return res, nil
+}
+
+// selectProfile sets res.Profile: --profile, else the trusted workspace config, else the global config, else
+// default. Only a profile that already exists may be selected; the default profile is created by its first use.
+func selectProfile(res *Result, p Paths, flags Layer, global, ws *Layer) error {
+	name, source := profile.Default, SourceDefault
+	switch {
+	case flags.Profile != nil:
+		name, source = *flags.Profile, SourceFlag
+	case ws != nil && ws.Profile != nil:
+		name, source = *ws.Profile, SourceWorkspace
+	case global != nil && global.Profile != nil:
+		name, source = *global.Profile, SourceGlobal
+	}
+	if err := profile.ValidName(name); err != nil {
+		return fmt.Errorf("profile selected by %s: %w", source, err)
+	}
+	if name != profile.Default && !profile.Exists(p.GlobalDir, name) {
+		return fmt.Errorf("profile %q selected by %s does not exist; create it with `isolait profile create %s`", name, source, name)
+	}
+	res.Profile, res.ProfileSource = name, source
+	return nil
 }
 
 // ReadWorkspace returns the workspace config path and content. It refuses symlinks (a hostile repository

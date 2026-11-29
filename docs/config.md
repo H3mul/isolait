@@ -15,6 +15,7 @@ is read: never sub-directories, never directories added later with `isolait moun
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
+| `profile` | string | `default` | Home profile this workspace starts in (must exist; see `--profile`); only in the global config or a trusted workspace config |
 | `leader` | string | `ctrl-\` | Leader key: `ctrl-` plus a letter or one of `@ \ ] ^ _`; Escape, Enter, Tab, Backspace, Ctrl-C and Ctrl-D are refused |
 | `tools` | list of paths | none | Extra read-only tool roots; clean absolute paths |
 | `env` | list of names | none | Host environment variables forwarded into the sandbox |
@@ -30,6 +31,7 @@ is read: never sub-directories, never directories added later with `isolait moun
 Example with every key:
 
 ```toml
+profile = "default"
 leader = "ctrl-\\"
 tools = ["/opt/toolchain"]
 env = ["TERM", "LANG"]
