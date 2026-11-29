@@ -61,7 +61,7 @@ type sessionState struct {
 func (s *sessionState) status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := Status{ID: s.spec.ID, State: s.state(), Profile: s.spec.Profile, ProfileSource: s.spec.ProfileSource, PID: os.Getpid(), Started: s.spec.Started, Workdir: s.spec.Workdir,
+	st := Status{ID: s.spec.ID, State: s.state(), Profile: s.spec.Profile, ProfileSource: s.spec.ProfileSource, Ephemeral: s.spec.Ephemeral, PID: os.Getpid(), Started: s.spec.Started, Workdir: s.spec.Workdir,
 		Roots: s.bins.Roots, Ports: []int{}, EnvNames: s.envNames, Warnings: append(append([]string{}, s.bins.Warnings...), s.seedWarn...), Links: s.links}
 	st.Network = s.net()
 	st.Ports = s.ports()
@@ -86,9 +86,9 @@ func (s *sessionState) status() Status {
 	return st
 }
 
-// seedProfile creates the live home of a profile from the skeleton and the profile's declared part. Links are
-// resolved here, as a push does; the policy keeps credentials and isolait's own directories out of the home.
-func seedProfile(spec Spec) ([]string, error) {
+// seedHome fills home from the skeleton and the profile's declared part. Links are resolved here, as a push does;
+// the policy keeps credentials and isolait's own directories out of the home.
+func seedHome(spec Spec, home, manifestPath string) ([]string, error) {
 	chain, err := config.ProfileChain(spec.GlobalDir, spec.Profile)
 	if err != nil {
 		return nil, err
@@ -102,7 +102,7 @@ func seedProfile(spec Spec) ([]string, error) {
 		return nil, err
 	}
 	pol := profile.Policy{HostHome: spec.HostHome, Protect: []string{spec.GlobalDir, spec.StateDir, spec.RuntimeBase}, Allow: spec.AllowSensitiveLink}
-	return profile.Seed(profile.LiveHome(spec.StateDir, spec.Profile), profile.ManifestPath(spec.StateDir, spec.Profile), base, srcs, pol)
+	return profile.Seed(home, manifestPath, base, srcs, pol)
 }
 
 // Run builds the sandbox for spec, serves the control socket until the session ends, then cleans up.
@@ -119,19 +119,35 @@ func Run(spec Spec) error {
 			return err
 		}
 	}
-	if err := profile.Ensure(spec.GlobalDir, spec.StateDir, spec.Profile); err != nil {
-		return err
-	}
-	home := profile.LiveHome(spec.StateDir, spec.Profile)
+	// the home the agent sees and the manifest that records what was applied to it
+	var home, manifestPath string
 	var seedWarn []string
-	if !profile.Seeded(spec.StateDir, spec.Profile) { // the declared part is read once, when the live home is created
-		w, err := seedProfile(spec)
+	if spec.Ephemeral {
+		// seeded from the declared part into the runtime directory and removed with it: the state directory is never
+		// touched, so the profile's persistent live home is neither read nor modified
+		home, manifestPath = filepath.Join(dir, "home"), filepath.Join(dir, "manifest.json")
+		if err := os.Mkdir(home, 0o700); err != nil {
+			return err
+		}
+		w, err := seedHome(spec, home, manifestPath)
 		if err != nil {
-			return fmt.Errorf("seeding profile %s: %w", spec.Profile, err)
+			return fmt.Errorf("seeding ephemeral profile %s: %w", spec.Profile, err)
 		}
 		seedWarn = w
+	} else {
+		if err := profile.Ensure(spec.GlobalDir, spec.StateDir, spec.Profile); err != nil {
+			return err
+		}
+		home, manifestPath = profile.LiveHome(spec.StateDir, spec.Profile), profile.ManifestPath(spec.StateDir, spec.Profile)
+		if !profile.Seeded(spec.StateDir, spec.Profile) { // the declared part is read once, when the live home is created
+			w, err := seedHome(spec, home, manifestPath)
+			if err != nil {
+				return fmt.Errorf("seeding profile %s: %w", spec.Profile, err)
+			}
+			seedWarn = w
+		}
 	}
-	manifest, err := profile.LoadManifest(profile.ManifestPath(spec.StateDir, spec.Profile))
+	manifest, err := profile.LoadManifest(manifestPath)
 	if err != nil {
 		return err
 	}

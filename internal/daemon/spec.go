@@ -13,6 +13,7 @@ type Spec struct {
 	StateDir           string   // isolait's global state directory; the profiles' live homes live below it
 	Profile            string   // the profile whose live home the sandbox mounts as its home
 	ProfileSource      string   // where the profile was selected from (for status)
+	Ephemeral          bool     // the home is seeded into the runtime directory and removed with the session
 	AllowSensitiveLink []string // exact host paths a profile link may copy despite the credential rules
 	Workdir            string   // the starting workspace on the host
 	Name               string   // its name under /workspaces
@@ -54,6 +55,7 @@ type Status struct {
 	State         string       `json:"state"` // attached or detached: a session lives only while its agent runs
 	Profile       string       `json:"profile"`
 	ProfileSource string       `json:"profile_source,omitempty"`
+	Ephemeral     bool         `json:"ephemeral,omitempty"`
 	PID           int          `json:"pid"` // the daemon
 	Started       time.Time    `json:"started"`
 	Workdir       string       `json:"workdir"`

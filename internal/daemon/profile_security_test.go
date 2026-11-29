@@ -3,8 +3,10 @@
 package daemon
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -145,4 +147,60 @@ func TestSymlinkOnlyTreeSeedsRealContent(t *testing.T) {
 	if got := readOrEmpty(filepath.Join(profile.LiveHome(e.state, profile.Default), "seen")); got != want {
 		t.Errorf("symlink-only tree: %q", got)
 	}
+}
+
+// 5.1: an ephemeral session is seeded from the declared part, its agent writes a login into the home, and when the
+// session ends nothing under the state directory changed and the runtime directory is gone.
+func TestEphemeralSessionLeavesNoTraceOnTheState(t *testing.T) {
+	e := newEnv(t)
+	decl := profile.DeclaredHome(e.cfg, profile.Default)
+	if err := os.MkdirAll(decl, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(decl, "hello"), []byte("declared\n"), 0o644)
+	before := stateSnapshot(t, e.state)
+
+	spec := e.spec(t, "sh")
+	spec.Ephemeral = true
+	spec.Agent = []string{"sh", "-c", `cat "$HOME/hello" > "$PWD/seen"; echo login > "$HOME/.claude.json"`}
+	if err := Launch(spec, os.Args[0]); err != nil {
+		t.Skipf("cannot launch here: %v", err)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(session.Dir(e.base, spec.ID)); os.IsNotExist(err) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if got := readOrEmpty(filepath.Join(e.work, "seen")); got != "declared\n" {
+		t.Errorf("the ephemeral home was not seeded from the declared part: %q", got)
+	}
+	if _, err := os.Stat(session.Dir(e.base, spec.ID)); !os.IsNotExist(err) {
+		t.Error("the ephemeral session's runtime directory (with its home) survived the session")
+	}
+	after := stateSnapshot(t, e.state)
+	if len(before) != len(after) {
+		t.Errorf("the state directory changed: %d paths before, %d after", len(before), len(after))
+	}
+	for k, v := range before {
+		if after[k] != v {
+			t.Errorf("state path %s changed", k)
+		}
+	}
+}
+
+// stateSnapshot maps every path under dir to its size and mtime (empty when dir does not exist).
+func stateSnapshot(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	filepath.WalkDir(dir, func(p string, de fs.DirEntry, err error) error {
+		if err == nil {
+			if fi, ierr := de.Info(); ierr == nil {
+				out[p] = fi.ModTime().String() + " " + strconv.FormatInt(fi.Size(), 10)
+			}
+		}
+		return nil
+	})
+	return out
 }

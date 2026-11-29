@@ -2,20 +2,43 @@ package cli
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
+	"github.com/H3mul/isolait/internal/daemon"
 	"github.com/H3mul/isolait/internal/profile"
+	"github.com/H3mul/isolait/internal/session"
 )
 
-// homeRows classifies a profile's live home against its declared part: the decision table of push, run as a dry
-// run, so nothing is written. It is the same classification `profile diff` prints.
+// homeRows classifies a persistent profile's live home against its declared part: the decision table of push, run
+// as a dry run, so nothing is written. It is the same classification `profile diff` prints.
 func homeRows(d deps, name string) ([]profile.Row, error) {
+	return homeRowsAt(d, name, "", "")
+}
+
+// homeRowsAt classifies the home at live (with its manifest) against the profile's declared part; an empty live
+// means the persistent live home of the profile.
+func homeRowsAt(d deps, name, live, manifest string) ([]profile.Row, error) {
 	c, err := contextOf(d, name)
 	if err != nil {
 		return nil, err
 	}
-	rows, _, err := profile.Sync(c.srcs, c.pol, profile.LiveHome(c.paths.StateDir, name), profile.ManifestPath(c.paths.StateDir, name), profile.Options{})
+	if live == "" {
+		live, manifest = profile.LiveHome(c.paths.StateDir, name), profile.ManifestPath(c.paths.StateDir, name)
+	}
+	rows, _, err := profile.Sync(c.srcs, c.pol, live, manifest, profile.Options{})
 	return rows, err
+}
+
+// profileHomePaths returns the live home and manifest of a session's profile: the runtime copy for an ephemeral
+// session, else the persistent live home.
+func profileHomePaths(d deps, base string, st daemon.Status) (live, manifest string) {
+	if st.Ephemeral {
+		dir := session.Dir(base, st.ID)
+		return filepath.Join(dir, "home"), filepath.Join(dir, "manifest.json")
+	}
+	p, _ := d.paths()
+	return profile.LiveHome(p.StateDir, st.Profile), profile.ManifestPath(p.StateDir, st.Profile)
 }
 
 // homeWord is the one-word state of a home for `list`: the most urgent state any path is in.
@@ -69,8 +92,8 @@ func homeSummary(rows []profile.Row) string {
 }
 
 // homeStatusLine is the divergence summary for status, or why it could not be computed (status never fails on it).
-func homeStatusLine(d deps, name string) string {
-	rows, err := homeRows(d, name)
+func homeStatusLine(d deps, name, live, manifest string) string {
+	rows, err := homeRowsAt(d, name, live, manifest)
 	if err != nil {
 		return "unavailable (" + err.Error() + ")"
 	}

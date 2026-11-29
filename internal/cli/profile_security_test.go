@@ -56,3 +56,33 @@ func TestResetRefusedWhileRunningThenKeepsPaths(t *testing.T) {
 		t.Errorf("the home was not reseeded from the declared part: %q", b)
 	}
 }
+
+// 5.1 through the real binary: `start --ephemeral` creates nothing under the state directory, and stopping the
+// session leaves nothing listed.
+func TestEphemeralStartThroughTheBinary(t *testing.T) {
+	e := newE2E(t)
+	state := filepath.Join(filepath.Dir(e.proj), "state", "isolait")
+	if out, err := e.plain("profile", "create", "work"); err != nil {
+		t.Fatalf("create: %v\n%s", err, out)
+	}
+	out, err := e.plain("start", "-d", "--ephemeral", "--profile", "work", "sleep", "300")
+	sid := sidRe.FindString(out)
+	if err != nil || sid == "" {
+		t.Fatalf("start: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(state, "profiles", "work")); !os.IsNotExist(err) {
+		t.Errorf("an ephemeral start created the persistent live home: %v", err)
+	}
+	if out, _ := e.plain("status", sid); !strings.Contains(out, "(ephemeral)") {
+		t.Errorf("status does not say the session is ephemeral:\n%s", out)
+	}
+	if out, err := e.plain("stop", sid); err != nil {
+		t.Fatalf("stop: %v\n%s", err, out)
+	}
+	if out, _ := e.plain("list"); strings.Contains(out, sid) {
+		t.Errorf("stopped session still listed:\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(state, "profiles", "work")); !os.IsNotExist(err) {
+		t.Errorf("stopping the ephemeral session created state: %v", err)
+	}
+}

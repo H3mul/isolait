@@ -94,7 +94,8 @@ func listCmd(d deps) *cobra.Command {
 			}
 			for i := range es {
 				if es[i].Status != nil && es[i].Status.Profile != "" {
-					if rows, err := homeRows(d, es[i].Status.Profile); err == nil {
+					live, manifest := profileHomePaths(d, base, *es[i].Status)
+					if rows, err := homeRowsAt(d, es[i].Status.Profile, live, manifest); err == nil {
 						es[i].Home = homeWord(rows)
 					} else {
 						es[i].Home = "unknown"
@@ -130,9 +131,12 @@ func statusCmd(d deps) *cobra.Command {
 				if st.ProfileSource != "" && st.ProfileSource != config.SourceFlag {
 					src = " (from " + st.ProfileSource + ")"
 				}
-				p, _ := d.paths()
-				fmt.Fprintf(w, "profile  %s%s\nlive     %s\n", st.Profile, src, profile.LiveHome(p.StateDir, st.Profile))
-				fmt.Fprintf(w, "home vs profile  %s   (isolait profile diff %s)\n", homeStatusLine(d, st.Profile), st.Profile)
+				live, manifest := profileHomePaths(d, base, st)
+				if st.Ephemeral {
+					src += " (ephemeral)"
+				}
+				fmt.Fprintf(w, "profile  %s%s\nlive     %s\n", st.Profile, src, live)
+				fmt.Fprintf(w, "home vs profile  %s   (isolait profile diff %s)\n", homeStatusLine(d, st.Profile, live, manifest), st.Profile)
 			}
 			fmt.Fprintln(w, "mounts")
 			for _, m := range st.Mounts {
@@ -196,7 +200,7 @@ func killServerCmd(d deps) *cobra.Command {
 }
 
 func startCmd(d deps) *cobra.Command {
-	var ro, inheritEnv, inheritPath, allowUserns, detached bool
+	var ro, inheritEnv, inheritPath, allowUserns, detached, ephemeral bool
 	var envNames []string
 	var profileName string
 	cmd := &cobra.Command{
@@ -240,8 +244,12 @@ func startCmd(d deps) *cobra.Command {
 			for _, w := range res.Warnings {
 				fmt.Fprintln(cmd.ErrOrStderr(), "warning:", w)
 			}
-			fmt.Fprintln(cmd.ErrOrStderr(), profileLine(res))
-			if res.Config.Hints {
+			line := profileLine(res)
+			if ephemeral {
+				line += " (ephemeral)"
+			}
+			fmt.Fprintln(cmd.ErrOrStderr(), line)
+			if res.Config.Hints && !ephemeral { // an ephemeral home is always made from the declared part: nothing to remind
 				if h, err := profileHint(p, res.Profile); err == nil && h != "" {
 					fmt.Fprintln(cmd.ErrOrStderr(), h) // before the agent starts: never inside its terminal
 				}
@@ -249,8 +257,10 @@ func startCmd(d deps) *cobra.Command {
 			if err := checkWorkdir(wd, p, base); err != nil {
 				return err
 			}
-			if err := profile.Ensure(p.GlobalDir, p.StateDir, res.Profile); err != nil {
-				return err
+			if !ephemeral { // an ephemeral session writes nothing under the state directory
+				if err := profile.Ensure(p.GlobalDir, p.StateDir, res.Profile); err != nil {
+					return err
+				}
 			}
 			exe, err := selfExe()
 			if err != nil {
@@ -275,7 +285,7 @@ func startCmd(d deps) *cobra.Command {
 			in, isFile := cmd.InOrStdin().(*os.File)
 			attached := !detached && isFile && pty.IsTerminal(int(in.Fd()))
 			spec := daemon.Spec{Detached: !attached, Term: os.Getenv("TERM"),
-				ID: id, RuntimeBase: base, GlobalDir: p.GlobalDir, StateDir: p.StateDir, Profile: res.Profile, ProfileSource: res.ProfileSource, Workdir: wd, Name: mounts.NameFor(wd), RO: ro,
+				ID: id, RuntimeBase: base, GlobalDir: p.GlobalDir, StateDir: p.StateDir, Profile: res.Profile, ProfileSource: res.ProfileSource, Ephemeral: ephemeral, Workdir: wd, Name: mounts.NameFor(wd), RO: ro,
 				Agent: args, HostEnv: os.Environ(), EnvNames: res.Config.Env, InheritEnv: res.Config.InheritEnv, AllowSensitiveLink: res.Config.AllowSensitiveLink,
 				InheritPath: res.Config.InheritPath, Tools: res.Config.Tools, AllowUserns: res.Config.AllowUserns,
 				HostHome: home, HostPath: os.Getenv("PATH"), User: u.Username, UID: os.Getuid(), GID: os.Getgid(), InitExe: exe, Bwrap: bwrap,
@@ -328,6 +338,7 @@ func startCmd(d deps) *cobra.Command {
 	cmd.Flags().BoolVar(&inheritEnv, "inherit-env", false, "forward the whole host environment (agent sockets are still withheld)")
 	cmd.Flags().BoolVar(&inheritPath, "inherit-path", false, "also expose host PATH directories under /usr/local, /opt and your home")
 	cmd.Flags().BoolVar(&allowUserns, "allow-userns", false, "allow nested user namespaces in the sandbox (weakens isolation)")
+	cmd.Flags().BoolVar(&ephemeral, "ephemeral", false, "run in a throwaway home seeded from the profile's declared part, removed when the session ends")
 	cmd.Flags().StringVar(&profileName, "profile", profile.Default, "home profile to run in (created with `isolait profile create`; default: default)")
 	return cmd
 }

@@ -100,6 +100,7 @@ before the agent command:
 | `--inherit-path` | Also expose host `PATH` directories under `/usr/local`, `/opt` and your home |
 | `--allow-userns` | Allow nested user namespaces in the sandbox (weakens isolation) |
 | `--profile NAME` | Run in the home profile `NAME` (default `default`); the profile's live home is the sandbox home. Manage profiles with `isolait profile list`, `show`, `path`, `create`, `edit` and `delete` |
+| `--ephemeral` | Run in a throwaway home seeded from the profile's declared part; it is removed when the session ends and the profile's live home is never touched |
 
 `start` refuses `/`, your home directory and any directory that contains or sits inside isolait's own config,
 state or runtime directory.
