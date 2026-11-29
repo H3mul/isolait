@@ -299,8 +299,12 @@ M = [
     ("M135", "internal/netd/policy.go", "if class == classAlways {", "if class == classAlways && p.level != LevelLan {",
      "./internal/netd", "TestLanLiftsOnlyThePrivateRanges|TestLevelMatrix", False, 60),
     ("M136", "internal/netd/policy.go", 'return &BlockedError{a, "direct address at level " + string(p.level)}', "return nil",
-     "./internal/netd", "TestLevelMatrix|TestAddressAllowAtToolAndSafe", False, 60),
-]
+     "./internal/netd", "TestLevelMatrix|TestAddressAllowAtToolAndSafe", False, 60),    ("M137", "internal/netd/dns.go", "case p.filtersNames() && !p.nameAllowed(name):", "case false && !p.nameAllowed(name):",
+     "./internal/netd", "TestToolRefusesUnlistedNames|TestToolRefusesUnlistedNamesOverTCP", False, 60),
+    ("M138", "internal/netd/dns.go", "case p.nameDenied(name):", "case false:",
+     "./internal/netd", "TestDeniedNameIsRefusedAtEveryLevel", False, 60),
+    ("M139", "internal/netd/dns.go", "if n > 63 {", "if n > 255 {",
+     "./internal/netd", "TestParseQuestionRejects", False, 60),]
 
 
 def run_one(work, m):

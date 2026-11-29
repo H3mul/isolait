@@ -189,6 +189,34 @@ func (p *Policy) evaluate(a netip.Addr, name string, class rangeClass, why strin
 	return &BlockedError{a, "direct address at level " + string(p.level)}
 }
 
+// filtersNames reports whether the DNS filter answers only allowed names: levels tool and safe.
+func (p *Policy) filtersNames() bool { return p.level == LevelTool || p.level == LevelSafe }
+
+// nameAllowed reports whether host (lowercase, no trailing dot) is in the tool set or named by an allow entry.
+func (p *Policy) nameAllowed(host string) bool {
+	for _, r := range p.names {
+		if r.MatchName(host) {
+			return true
+		}
+	}
+	for _, r := range p.allow {
+		if r.MatchName(host) {
+			return true
+		}
+	}
+	return false
+}
+
+// nameDenied reports whether a deny entry names host.
+func (p *Policy) nameDenied(host string) bool {
+	for _, r := range p.deny {
+		if r.MatchName(host) {
+			return true
+		}
+	}
+	return false
+}
+
 // Control is a net.Dialer.Control function: it runs after name resolution, on the exact socket address about to
 // be connected, and fails the connection before any packet is sent if the policy forbids it.
 func (p *Policy) Control(network, address string, _ syscall.RawConn) error {

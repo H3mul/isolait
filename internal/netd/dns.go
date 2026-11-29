@@ -164,6 +164,96 @@ func validQuery(m []byte) bool {
 	return qr == 0 && opcode == 0 && binary.BigEndian.Uint16(m[4:6]) >= 1
 }
 
+// ParseQuestion reads the one question of a query: its name in lowercase, without a trailing dot, and the offset
+// where the question section ends. Anything the filter cannot read exactly is an error: more or fewer than one
+// question, a compression pointer inside the question, a label over 63 bytes, a name over 255, a character a name
+// cannot carry (a dot inside a label would make two names look like one), or a truncated question.
+func ParseQuestion(m []byte) (name string, end int, err error) {
+	if len(m) < 12 {
+		return "", 0, errors.New("the message is shorter than a header")
+	}
+	if binary.BigEndian.Uint16(m[4:6]) != 1 {
+		return "", 0, errors.New("a query must carry exactly one question")
+	}
+	var b []byte
+	wire := 1 // the terminating zero
+	i := 12
+	for {
+		if i >= len(m) {
+			return "", 0, errors.New("the question name runs past the message")
+		}
+		n := int(m[i])
+		if n == 0 {
+			break
+		}
+		if n&0xc0 == 0xc0 {
+			return "", 0, errors.New("a compression pointer is not allowed in a question")
+		}
+		if n > 63 {
+			return "", 0, errors.New("a label is longer than 63 bytes")
+		}
+		if i+1+n > len(m) {
+			return "", 0, errors.New("the question name runs past the message")
+		}
+		if wire += n + 1; wire > 255 {
+			return "", 0, errors.New("the question name is longer than 255 bytes")
+		}
+		if len(b) > 0 {
+			b = append(b, '.')
+		}
+		for _, c := range m[i+1 : i+1+n] {
+			if c <= 0x20 || c >= 0x7f || c == '.' {
+				return "", 0, errors.New("the question name has a character a host name cannot carry")
+			}
+			if 'A' <= c && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			b = append(b, c)
+		}
+		i += 1 + n
+	}
+	if i+5 > len(m) { // the zero, then type and class
+		return "", 0, errors.New("the question is truncated")
+	}
+	return string(b), i + 5, nil
+}
+
+// nxdomain answers a query whose name the gateway refuses: the header of the query with the answer flags set and
+// RCODE 3, and the question echoed. end is where the question section ends (from ParseQuestion).
+func nxdomain(q []byte, end int) []byte {
+	resp := append([]byte(nil), q[:end]...)
+	flags := binary.BigEndian.Uint16(q[2:4])
+	binary.BigEndian.PutUint16(resp[2:], 0x8000|flags&0x7900|0x0080|3) // response, opcode and RD kept, RA, NXDOMAIN
+	binary.BigEndian.PutUint32(resp[6:], 0)                            // no answer, authority or additional records
+	return resp
+}
+
+// gatewayReply decides what the gateway does with a query before any upstream sees it. It returns the reply to
+// send, if any, and whether to forward the query. A name the policy refuses is answered NXDOMAIN here, so it never
+// reaches the host resolver; at the levels that filter names, a query the filter cannot read is dropped.
+func (e *Engine) gatewayReply(q []byte) (reply []byte, forward bool) {
+	p := e.cfg.Policy
+	name, end, err := ParseQuestion(q)
+	if err != nil {
+		if p.filtersNames() {
+			e.cfg.Logf("dropped a DNS query the filter cannot read: %v", err)
+			return nil, false
+		}
+		return nil, true
+	}
+	var why string
+	switch {
+	case p.nameDenied(name):
+		why = "denied by egress_deny"
+	case p.filtersNames() && !p.nameAllowed(name):
+		why = "not in the tool set"
+	default:
+		return nil, true
+	}
+	e.cfg.Logf("refused DNS name %s: %s", name, why)
+	return nxdomain(q, end), false
+}
+
 // dnsUDP serves one guest flow: queries in, host-resolved answers out. Anything that is not a valid query is
 // dropped; the number of queries in flight is bounded.
 func (e *Engine) dnsUDP(c *gonet.UDPConn) {
@@ -181,6 +271,12 @@ func (e *Engine) dnsUDP(c *gonet.UDPConn) {
 		q := append([]byte(nil), buf[:n]...)
 		if !validQuery(q) {
 			e.cfg.Logf("dropped a malformed DNS query (%d bytes)", n)
+			continue
+		}
+		if reply, forward := e.gatewayReply(q); !forward {
+			if reply != nil {
+				c.Write(reply)
+			}
 			continue
 		}
 		select {
@@ -217,6 +313,12 @@ func (e *Engine) dnsTCP(c *gonet.TCPConn) {
 		if !validQuery(q) {
 			e.cfg.Logf("dropped a malformed DNS query over tcp")
 			return
+		}
+		if reply, forward := e.gatewayReply(q); !forward {
+			if reply == nil || writeFramed(c, reply) != nil {
+				return
+			}
+			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), dnsExchangeTime)
 		resp, err := e.cfg.Upstream.Exchange(ctx, q, true)
