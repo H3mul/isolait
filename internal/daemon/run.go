@@ -15,6 +15,7 @@ import (
 	"github.com/H3mul/isolait/internal/mounts"
 	"github.com/H3mul/isolait/internal/netd"
 	"github.com/H3mul/isolait/internal/plan"
+	"github.com/H3mul/isolait/internal/profile"
 	"github.com/H3mul/isolait/internal/sandbox"
 	"github.com/H3mul/isolait/internal/session"
 )
@@ -57,7 +58,7 @@ type sessionState struct {
 func (s *sessionState) status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := Status{ID: s.spec.ID, State: s.state(), PID: os.Getpid(), Started: s.spec.Started, Workdir: s.spec.Workdir,
+	st := Status{ID: s.spec.ID, State: s.state(), Profile: s.spec.Profile, PID: os.Getpid(), Started: s.spec.Started, Workdir: s.spec.Workdir,
 		Roots: s.bins.Roots, Ports: []int{}, EnvNames: s.envNames, Warnings: s.bins.Warnings}
 	st.Network = s.net()
 	st.Ports = s.ports()
@@ -96,13 +97,10 @@ func Run(spec Spec) error {
 			return err
 		}
 	}
-	agentName := session.Base(spec.Agent[0])
-	home := filepath.Join(spec.StateDir, "homes", agentName)
-	for _, d := range []string{spec.StateDir, filepath.Join(spec.StateDir, "homes"), home} {
-		if err := session.EnsurePrivateDir(d); err != nil {
-			return err
-		}
+	if err := profile.Ensure(spec.GlobalDir, spec.StateDir, spec.Profile); err != nil {
+		return err
 	}
+	home := profile.LiveHome(spec.StateDir, spec.Profile)
 	if err := sandbox.SeedHome(home, sandbox.SkelDir); err != nil {
 		return fmt.Errorf("seeding the agent home: %w", err)
 	}

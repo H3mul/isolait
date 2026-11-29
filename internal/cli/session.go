@@ -15,6 +15,7 @@ import (
 	"github.com/H3mul/isolait/internal/daemon"
 	"github.com/H3mul/isolait/internal/mounts"
 	"github.com/H3mul/isolait/internal/preflight"
+	"github.com/H3mul/isolait/internal/profile"
 	"github.com/H3mul/isolait/internal/pty"
 	"github.com/H3mul/isolait/internal/session"
 	"github.com/H3mul/isolait/internal/trust"
@@ -114,7 +115,7 @@ func statusCmd(d deps) *cobra.Command {
 				return fmt.Errorf("session %s: %w", id, err)
 			}
 			w := cmd.OutOrStdout()
-			fmt.Fprintf(w, "session  %s\nstate    %s\nworkdir  %s\n", st.ID, st.State, st.Workdir)
+			fmt.Fprintf(w, "session  %s\nstate    %s\nprofile  %s\nworkdir  %s\n", st.ID, st.State, st.Profile, st.Workdir)
 			fmt.Fprintln(w, "mounts")
 			for _, m := range st.Mounts {
 				fmt.Fprintf(w, "  %-28s %s  (%s)\n", m.Path, m.Mode, m.Src)
@@ -176,6 +177,7 @@ func killServerCmd(d deps) *cobra.Command {
 func startCmd(d deps) *cobra.Command {
 	var ro, inheritEnv, inheritPath, allowUserns, detached bool
 	var envNames []string
+	var profileName string
 	cmd := &cobra.Command{
 		Use:   "start [flags] [agent [args...]]",
 		Short: "Start a sandboxed session in the current directory",
@@ -192,6 +194,13 @@ func startCmd(d deps) *cobra.Command {
 			}
 			base, err := d.runtime()
 			if err != nil {
+				return err
+			}
+			pname := profile.Default
+			if cmd.Flags().Changed("profile") {
+				pname = profileName
+			}
+			if err := profile.Ensure(p.GlobalDir, p.StateDir, pname); err != nil {
 				return err
 			}
 			if err := preflight.Run(preflight.System()); err != nil {
@@ -240,7 +249,7 @@ func startCmd(d deps) *cobra.Command {
 			in, isFile := cmd.InOrStdin().(*os.File)
 			attached := !detached && isFile && pty.IsTerminal(int(in.Fd()))
 			spec := daemon.Spec{Detached: !attached, Term: os.Getenv("TERM"),
-				ID: id, RuntimeBase: base, GlobalDir: p.GlobalDir, StateDir: p.StateDir, Workdir: wd, Name: mounts.NameFor(wd), RO: ro,
+				ID: id, RuntimeBase: base, GlobalDir: p.GlobalDir, StateDir: p.StateDir, Profile: pname, Workdir: wd, Name: mounts.NameFor(wd), RO: ro,
 				Agent: args, HostEnv: os.Environ(), EnvNames: res.Config.Env, InheritEnv: res.Config.InheritEnv,
 				InheritPath: res.Config.InheritPath, Tools: res.Config.Tools, AllowUserns: res.Config.AllowUserns,
 				HostHome: home, HostPath: os.Getenv("PATH"), User: u.Username, UID: os.Getuid(), GID: os.Getgid(), InitExe: exe, Bwrap: bwrap,
@@ -293,6 +302,7 @@ func startCmd(d deps) *cobra.Command {
 	cmd.Flags().BoolVar(&inheritEnv, "inherit-env", false, "forward the whole host environment (agent sockets are still withheld)")
 	cmd.Flags().BoolVar(&inheritPath, "inherit-path", false, "also expose host PATH directories under /usr/local, /opt and your home")
 	cmd.Flags().BoolVar(&allowUserns, "allow-userns", false, "allow nested user namespaces in the sandbox (weakens isolation)")
+	cmd.Flags().StringVar(&profileName, "profile", profile.Default, "home profile to run in (created with `isolait profile create`; default: default)")
 	return cmd
 }
 

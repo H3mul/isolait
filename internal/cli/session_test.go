@@ -42,7 +42,7 @@ func fakeSession(t *testing.T, base, workdir string) string {
 	}
 	t.Cleanup(func() { srv.Close() })
 	os.WriteFile(filepath.Join(session.Dir(base, id), "pid"), []byte("1\n"), 0o600)
-	st := daemon.Status{ID: id, State: "idle", Started: time.Now(), Workdir: workdir,
+	st := daemon.Status{ID: id, State: "idle", Profile: "work", Started: time.Now(), Workdir: workdir,
 		Mounts: []daemon.MountInfo{{Path: "/workspaces/p", Src: workdir, Mode: "ro"}}, Roots: []string{"/opt/tc"}, Ports: []int{8080}, EnvNames: []string{"HOME", "PATH"}, Warnings: []string{"a -> b will be a dangling link"}}
 	go srv.Serve(func(r ctl.Request) (any, error) {
 		if r.Op == "status" {
@@ -76,7 +76,7 @@ func TestListStatusStop(t *testing.T) {
 	id := fakeSession(t, base, "/work/p")
 
 	out, err = run(t, d, "list")
-	if err != nil || !strings.Contains(out, id) || !strings.Contains(out, "p:ro") {
+	if err != nil || !strings.Contains(out, id) || !strings.Contains(out, "p:ro") || !strings.Contains(out, "work") {
 		t.Fatalf("list: %v %q", err, out)
 	}
 	for _, via := range [][]string{{"status", id}, {"--sid", id, "status"}} {
@@ -84,7 +84,7 @@ func TestListStatusStop(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v: %v", via, err)
 		}
-		for _, want := range []string{id, "idle", "/workspaces/p", "ro", "/opt/tc", "8080", "HOME, PATH", "warning  a -> b"} {
+		for _, want := range []string{id, "idle", "profile  work", "/workspaces/p", "ro", "/opt/tc", "8080", "HOME, PATH", "warning  a -> b"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("%v: status lacks %q:\n%s", via, want, out)
 			}
@@ -258,5 +258,19 @@ func TestMisusePrintsHelp(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%v: want an error containing %q, got %v", tc.args, tc.want, err)
 		}
+	}
+}
+
+// 1.2: --profile must name an existing profile (default is created on first use); the error says how to create one.
+func TestStartProfileFlagIsChecked(t *testing.T) {
+	d, base := testDeps(t)
+	if _, err := run(t, d, "start", "--profile", "../x", "true"); err == nil || !strings.Contains(err.Error(), "invalid") {
+		t.Errorf("path-like profile name accepted: %v", err)
+	}
+	if _, err := run(t, d, "start", "--profile", "work", "true"); err == nil || !strings.Contains(err.Error(), "isolait profile create work") {
+		t.Errorf("unknown profile: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(base, "state", "profiles", "work")); !os.IsNotExist(err) {
+		t.Error("a refused profile left a live directory behind")
 	}
 }

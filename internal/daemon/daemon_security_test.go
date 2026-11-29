@@ -15,13 +15,14 @@ import (
 	"time"
 
 	"github.com/H3mul/isolait/internal/attach"
+	"github.com/H3mul/isolait/internal/profile"
 	"github.com/H3mul/isolait/internal/session"
 )
 
 // Real-kernel lifecycle (task 3.8): the test binary stands in for `isolait` (see main_test.go).
 
 type env struct {
-	base, state, work string
+	base, state, work, cfg string
 }
 
 func newEnv(t *testing.T) env {
@@ -33,6 +34,7 @@ func newEnv(t *testing.T) env {
 	state := filepath.Join(base, "state")
 	work := filepath.Join(base, "proj")
 	rt := filepath.Join(base, "rt")
+	cfg := filepath.Join(base, "cfg")
 	for _, d := range []string{work, filepath.Join(work, ".isolait")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
@@ -42,7 +44,7 @@ func newEnv(t *testing.T) env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(base) })
-	return env{base: rt, state: state, work: work}
+	return env{base: rt, state: state, work: work, cfg: cfg}
 }
 
 func (e env) spec(t *testing.T, agent string) Spec {
@@ -55,7 +57,7 @@ func (e env) spec(t *testing.T, agent string) Spec {
 	exe, _ = filepath.EvalSymlinks(exe)
 	bwrap, _ := exec.LookPath("bwrap")
 	return Spec{
-		ID: id, RuntimeBase: e.base, StateDir: e.state, Workdir: e.work, Name: "proj", Detached: true, Term: "xterm",
+		ID: id, RuntimeBase: e.base, GlobalDir: e.cfg, StateDir: e.state, Profile: profile.Default, Workdir: e.work, Name: "proj", Detached: true, Term: "xterm",
 		Agent: []string{agent}, HostEnv: []string{"AWS_SECRET_ACCESS_KEY=s3cret", "FOO=bar"}, EnvNames: []string{"FOO"},
 		HostHome: "/home/fakeuser", HostPath: os.Getenv("PATH"), User: "fakeuser",
 		UID: os.Getuid(), GID: os.Getgid(), InitExe: exe, InitArgs: []string{"__isolait_init__"}, Bwrap: bwrap,
@@ -161,9 +163,9 @@ func TestSessionLifecycle(t *testing.T) {
 	if es, _ := List(e.base); len(es) != 0 {
 		t.Errorf("stopped session still listed: %+v", es)
 	}
-	// persistent state stays: the per-agent home
-	if _, err := os.Stat(filepath.Join(e.state, "homes", "sh")); err != nil {
-		t.Errorf("per-agent home should persist after stop: %v", err)
+	// persistent state stays: the profile's live home
+	if _, err := os.Stat(profile.LiveHome(e.state, profile.Default)); err != nil {
+		t.Errorf("the profile's live home should persist after stop: %v", err)
 	}
 }
 

@@ -377,10 +377,10 @@ func noTarget(base, why string) error {
 func FormatList(es []Entry) string {
 	var b strings.Builder
 	tw := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tSTATE\tWORKSPACES\tAGE")
+	fmt.Fprintln(tw, "ID\tSTATE\tPROFILE\tWORKSPACES\tAGE")
 	for _, e := range es {
 		if e.Status == nil {
-			fmt.Fprintf(tw, "%s\tunreachable\t-\t-\n", e.ID)
+			fmt.Fprintf(tw, "%s\tunreachable\t-\t-\t-\n", e.ID)
 			continue
 		}
 		var ws []string
@@ -388,7 +388,7 @@ func FormatList(es []Entry) string {
 			ws = append(ws, strings.TrimPrefix(m.Path, "/workspaces/")+":"+m.Mode)
 		}
 		sort.Strings(ws)
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", e.ID, e.Status.State, strings.Join(ws, ","), age(time.Since(e.Status.Started)))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", e.ID, e.Status.State, e.Status.Profile, strings.Join(ws, ","), age(time.Since(e.Status.Started)))
 	}
 	tw.Flush()
 	return strings.TrimRight(b.String(), "\n")

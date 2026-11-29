@@ -10,7 +10,8 @@ type Spec struct {
 	ID          string
 	RuntimeBase string // parent of the session's runtime directory
 	GlobalDir   string // isolait's global config directory (never mountable)
-	StateDir    string // isolait's global state directory; the per-agent home lives below it
+	StateDir    string // isolait's global state directory; the profiles' live homes live below it
+	Profile     string // the profile whose live home the sandbox mounts as its home
 	Workdir     string // the starting workspace on the host
 	Name        string // its name under /workspaces
 	RO          bool
@@ -49,7 +50,8 @@ type MountInfo struct {
 type Status struct {
 	ID       string       `json:"id"`
 	State    string       `json:"state"` // attached or detached: a session lives only while its agent runs
-	PID      int          `json:"pid"`   // the daemon
+	Profile  string       `json:"profile"`
+	PID      int          `json:"pid"` // the daemon
 	Started  time.Time    `json:"started"`
 	Workdir  string       `json:"workdir"`
 	Mounts   []MountInfo  `json:"mounts"`

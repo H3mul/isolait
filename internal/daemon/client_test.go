@@ -204,10 +204,10 @@ func TestListRemovesStaleKeepsStarting(t *testing.T) {
 
 func TestFormatList(t *testing.T) {
 	out := FormatList([]Entry{
-		{ID: "api-a3f9", Status: &Status{State: "idle", Started: time.Now().Add(-3 * time.Minute), Mounts: []MountInfo{{Path: "/workspaces/api", Mode: "rw"}, {Path: "/workspaces/lib", Mode: "ro"}}}},
+		{ID: "api-a3f9", Status: &Status{State: "idle", Profile: "work", Started: time.Now().Add(-3 * time.Minute), Mounts: []MountInfo{{Path: "/workspaces/api", Mode: "rw"}, {Path: "/workspaces/lib", Mode: "ro"}}}},
 		{ID: "web-1c2d", Err: os.ErrNotExist},
 	})
-	for _, want := range []string{"ID", "STATE", "WORKSPACES", "AGE", "api-a3f9", "idle", "api:rw,lib:ro", "3m", "web-1c2d", "unreachable"} {
+	for _, want := range []string{"ID", "STATE", "PROFILE", "WORKSPACES", "AGE", "api-a3f9", "idle", "work", "api:rw,lib:ro", "3m", "web-1c2d", "unreachable"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("list output lacks %q:\n%s", want, out)
 		}
