@@ -14,9 +14,12 @@ check:
 	$(GO) vet ./...
 	$(GO) vet -tags security ./...
 
-# fast tier: units, parsers, protocol, plan; no kernel features needed
+# fast tier: units, parsers, protocol, plan; no kernel features needed. The DNS parsers read hostile replies and
+# queries, so they also get a bounded fuzz run (their seed corpora run in the plain test already).
 test:
 	$(GO) test -race ./...
+	$(GO) test -run='^$$' -fuzz='^FuzzParseQuestion$$' -fuzztime=10s ./internal/netd
+	$(GO) test -run='^$$' -fuzz='^FuzzParseAnswer$$' -fuzztime=10s ./internal/netd
 
 # fast tier plus real-kernel tests of the sandbox (user namespaces, bwrap, mounts, cgroups)
 security:
