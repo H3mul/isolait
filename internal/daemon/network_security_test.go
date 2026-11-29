@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/H3mul/isolait/internal/attach"
+	"github.com/H3mul/isolait/internal/config"
 	"github.com/H3mul/isolait/internal/session"
 )
 
@@ -104,13 +105,20 @@ func (f fixtures) netTest() *NetTest {
 	}
 }
 
-// netSession launches a session with the fixtures and returns an exec helper.
+// netSession launches a session with the fixtures at the internet level (the fixtures are public addresses the
+// internet level reaches) and returns an exec helper. Policy tests at other levels launch their own session.
 func netSession(t *testing.T) (env, Spec, func(script string) string) {
+	t.Helper()
+	return netSessionAt(t, config.EgressConfig{Level: "internet"})
+}
+
+func netSessionAt(t *testing.T, egress config.EgressConfig) (env, Spec, func(script string) string) {
 	t.Helper()
 	e := newEnv(t)
 	f := startFixtures(t)
 	spec := e.spec(t, "sh")
 	spec.NetTest = f.netTest()
+	spec.Egress = egress
 	if err := Launch(spec, os.Args[0]); err != nil {
 		if strings.Contains(err.Error(), "operation not permitted") || strings.Contains(err.Error(), "/dev/net/tun") {
 			t.Skipf("cannot start the network here: %v", err)
@@ -357,5 +365,21 @@ func TestFailingEngineFailsTheStartAndLeavesNothing(t *testing.T) {
 	session.Remove(e.base, spec.ID)
 	if anyProcessMentions(spec.ID) {
 		t.Error("sandbox processes left after the engine failed to start")
+	}
+}
+
+// At the default level with nothing selected the sandbox has no network: no name resolves and a direct connect to a
+// public address is refused by the engine (real kernel, through the sandbox's own interface).
+func TestSessionAtToolWithNothingSelectedHasNoNetwork(t *testing.T) {
+	_, _, run := netSessionAt(t, config.EgressConfig{}) // the zero value is the default level, tool
+	out := run(`
+getent hosts api.test >/dev/null 2>&1 && echo host=found || echo host=missing
+exec 3<>/dev/tcp/` + fixtureIP + `/80 2>/dev/null && echo tcp=connected || echo tcp=refused
+`)
+	if got := line(out, "host"); got != "missing" {
+		t.Errorf("a name outside the tool set resolved at the default level: %q", out)
+	}
+	if got := line(out, "tcp"); got != "refused" {
+		t.Errorf("a direct connect at the default level was not refused: %q", out)
 	}
 }

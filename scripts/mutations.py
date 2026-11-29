@@ -318,7 +318,12 @@ M = [
      "./internal/config", "TestUserContentWildcardsAreCheckedPerTier", False, 60),
     ("M147", "internal/config/config.go", "c.Egress.Deny = extend(c.Egress.Deny, l.EgressDeny)", "c.Egress.Deny = l.EgressDeny",
      "./internal/config", "TestEgressListsExtendAcrossEveryTier|TestEgressThroughLoad", False, 60),    ("M148", "internal/cli/trust.go", "fmt.Fprint(out, securityBlock(l))", "_ = securityBlock(l)",
-     "./internal/cli", "TestTrustPrintsTheSecurityKeysBeforeTrusting", False, 60),
+     "./internal/cli", "TestTrustPrintsTheSecurityKeysBeforeTrusting", False, 60),    ("M149", "internal/netd/run.go", 'if err != nil {\n\t\treturn fmt.Errorf("netd: the egress policy: %w", err)', 'if err != nil && false {\n\t\treturn fmt.Errorf("netd: the egress policy: %w", err)',
+     "./internal/netd", "TestEngineRefusesABadPolicyBeforeAnythingElse", False, 60),
+    ("M150", "internal/cli/session.go", "if (e.Level == string(netd.LevelTool) || e.Level == string(netd.LevelSafe)) && len(e.Allow) == 0 {", "if (e.Level == string(netd.LevelTool) || e.Level == string(netd.LevelSafe)) && len(e.Allow) == 0 && false {",
+     "./internal/cli", "TestEgressStartLine", False, 60),
+    ("M151", "internal/daemon/netd.go", "args = append(args, egressArgs(egress)...)", "_ = egressArgs",
+     "./internal/daemon", "TestSandboxNetworkEndToEnd|TestSandboxCannotReachPrivateLocalOrMetadataAddresses", True, 150),
 ]
 
 

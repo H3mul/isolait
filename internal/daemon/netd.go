@@ -11,6 +11,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/H3mul/isolait/internal/config"
 )
 
 // NetTest routes guest traffic to local fixtures. It is set only by tests, never by the isolait command line or
@@ -36,7 +38,7 @@ type netEngine struct {
 
 // startNetEngine starts the engine for the sandbox whose PID is pid and waits until it reports ready: the
 // interface is up in the sandbox's network namespace and the process has dropped its mount authority.
-func startNetEngine(exe string, pid int, test *NetTest, stderr *os.File) (*netEngine, error) {
+func startNetEngine(exe string, pid int, test *NetTest, egress config.EgressConfig, stderr *os.File) (*netEngine, error) {
 	readyR, readyW, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -55,6 +57,7 @@ func startNetEngine(exe string, pid int, test *NetTest, stderr *os.File) (*netEn
 		return nil, err
 	}
 	args := []string{"netd", "--netns", fmt.Sprintf("/proc/%d/ns/net", pid), "--ready-fd", "3"}
+	args = append(args, egressArgs(egress)...)
 	if test != nil {
 		for _, r := range test.Routes {
 			args = append(args, "--test-route", r)
@@ -132,6 +135,24 @@ func startNetEngine(exe string, pid int, test *NetTest, stderr *os.File) (*netEn
 		}
 	}()
 	return n, nil
+}
+
+// egressArgs is the engine's command line for a session's policy. The engine validates every value again.
+func egressArgs(e config.EgressConfig) []string {
+	var args []string
+	if e.Level != "" {
+		args = append(args, "--egress", e.Level)
+	}
+	for _, a := range e.Allow {
+		args = append(args, "--egress-allow", a)
+	}
+	for _, d := range e.Deny {
+		args = append(args, "--egress-deny", d)
+	}
+	for _, w := range e.WildcardsOK {
+		args = append(args, "--egress-wildcards-ok", w)
+	}
+	return args
 }
 
 // status is "up", or "down: <reason>" if the engine died while the session runs.

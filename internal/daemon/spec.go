@@ -2,7 +2,11 @@
 // the control socket, plus the client side the CLI uses to start, list, query and stop sessions.
 package daemon
 
-import "time"
+import (
+	"time"
+
+	"github.com/H3mul/isolait/internal/config"
+)
 
 // Spec is everything the daemon needs, written by the launcher and read from a pipe at startup. It never
 // touches disk because HostEnv can hold secrets.
@@ -26,6 +30,7 @@ type Spec struct {
 	InheritEnv         bool
 	InheritPath        bool
 	Tools              []string
+	Egress             config.EgressConfig // the session's egress policy, validated by the CLI and again by the engine
 	AllowUserns        bool
 	HostHome           string
 	HostPath           string

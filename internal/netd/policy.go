@@ -64,6 +64,37 @@ type Settings struct {
 	WildcardsOK []string // egress_allow_wildcards_ok: user-content entries accepted by the user
 }
 
+// NewSettings validates a policy's textual form (from the configuration or the command line) and returns it. The
+// level "" is the default. Every entry is checked here, in the engine, not only by the CLI that wrote it.
+func NewSettings(level string, allow, deny, wildcardsOK []string) (Settings, error) {
+	s := Settings{Level: DefaultLevel, WildcardsOK: wildcardsOK}
+	if level != "" {
+		l, err := ParseLevel(level)
+		if err != nil {
+			return Settings{}, err
+		}
+		s.Level = l
+	}
+	for _, e := range allow {
+		r, err := ParseRule(e)
+		if err != nil {
+			return Settings{}, err
+		}
+		if err := CheckAllowEntry(r, wildcardsOK); err != nil {
+			return Settings{}, err
+		}
+		s.Allow = append(s.Allow, r)
+	}
+	for _, e := range deny {
+		r, err := ParseRule(e)
+		if err != nil {
+			return Settings{}, err
+		}
+		s.Deny = append(s.Deny, r)
+	}
+	return s, nil
+}
+
 // Policy decides which destinations the sandbox may reach. It is applied twice to every connection: on the
 // destination the guest asked for, and again on the address actually dialed, after name resolution, so a name
 // that resolves to a private address (DNS rebinding) is refused and there is no check-then-use gap.

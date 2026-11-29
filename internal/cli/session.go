@@ -14,6 +14,7 @@ import (
 	"github.com/H3mul/isolait/internal/config"
 	"github.com/H3mul/isolait/internal/daemon"
 	"github.com/H3mul/isolait/internal/mounts"
+	"github.com/H3mul/isolait/internal/netd"
 	"github.com/H3mul/isolait/internal/preflight"
 	"github.com/H3mul/isolait/internal/profile"
 	"github.com/H3mul/isolait/internal/pty"
@@ -253,6 +254,7 @@ func startCmd(d deps) *cobra.Command {
 				line += " (ephemeral)"
 			}
 			fmt.Fprintln(cmd.ErrOrStderr(), line)
+			fmt.Fprintln(cmd.ErrOrStderr(), egressLine(res.Config.Egress))
 			if res.Config.Hints && !ephemeral { // an ephemeral home is always made from the declared part: nothing to remind
 				if h, err := profileHint(p, res.Profile); err == nil && h != "" {
 					fmt.Fprintln(cmd.ErrOrStderr(), h) // before the agent starts: never inside its terminal
@@ -298,6 +300,7 @@ func startCmd(d deps) *cobra.Command {
 			if sd, err := exec.LookPath("systemd-run"); err == nil {
 				spec.SystemdRun = sd
 			}
+			spec.Egress = res.Config.Egress
 			if err := daemon.Launch(spec, exe); err != nil {
 				session.Remove(base, id)
 				return err
@@ -356,6 +359,15 @@ func profileLine(r config.Result) string {
 		return "profile " + r.Profile
 	}
 	return fmt.Sprintf("profile %s (from %s)", r.Profile, r.ProfileSource)
+}
+
+// egressLine is the start line that states the effective egress policy. With a level that reaches nothing unless an
+// entry names it, the line says the sandbox has no network and how to give it one.
+func egressLine(e config.EgressConfig) string {
+	if (e.Level == string(netd.LevelTool) || e.Level == string(netd.LevelSafe)) && len(e.Allow) == 0 {
+		return fmt.Sprintf("egress: %s with no endpoints: the sandbox has no network (allow a host with --egress-allow NAME, or use --egress internet)", e.Level)
+	}
+	return fmt.Sprintf("egress: %s + %d allowed, %d denied", e.Level, len(e.Allow), len(e.Deny))
 }
 
 // checkWorkdir refuses starting directories that contain or sit inside isolait's own directories, or that are

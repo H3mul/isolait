@@ -201,7 +201,7 @@ func Run(spec Spec) error {
 	bs.Chdir = dst
 	bs.OnNetns = func(pid int) error {
 		var err error
-		engine, err = startNetEngine(spec.InitExe, pid, spec.NetTest, os.Stderr)
+		engine, err = startNetEngine(spec.InitExe, pid, spec.NetTest, spec.Egress, os.Stderr)
 		return err
 	}
 

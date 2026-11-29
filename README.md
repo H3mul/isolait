@@ -65,6 +65,7 @@ agent detached and does not attach; in a terminal it attaches, see [Attach, deta
 ```console
 $ isolait start sh
 profile default (from default)
+egress: tool with no endpoints: the sandbox has no network (allow a host with --egress-allow NAME, or use --egress internet)
 started <sid> (detached)
 $ isolait list
 ID     STATE     PROFILE          WORKSPACES  AGE
@@ -362,9 +363,11 @@ $ isolait profile create personal --from work
 created profile personal
 $ isolait start --profile work sh
 profile work
+egress: tool with no endpoints: the sandbox has no network (allow a host with --egress-allow NAME, or use --egress internet)
 started <sid> (detached)
 $ isolait start --ephemeral --profile personal -d sh
 profile personal (ephemeral)
+egress: tool with no endpoints: the sandbox has no network (allow a host with --egress-allow NAME, or use --egress internet)
 started <sid> (detached)
 $ isolait stop <sid>
 stopped <sid>

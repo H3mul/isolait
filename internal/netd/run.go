@@ -118,12 +118,21 @@ func Main(args []string, stdin io.Reader, stderr io.Writer) error {
 	resolv := fs.String("resolv", "", "host resolver configuration")
 	stage2 := fs.Bool("stage2", false, "INTERNAL: the re-executed, capability-reduced stage")
 	tapFD := fs.Int("tap-fd", -1, "INTERNAL: the tap created by stage 1")
+	egress := fs.String("egress", string(DefaultLevel), "the sandbox's egress level: tool, safe, internet or lan")
+	var egressAllow, egressDeny, egressWildcardsOK repeated
+	fs.Var(&egressAllow, "egress-allow", "an allow entry (repeatable)")
+	fs.Var(&egressDeny, "egress-deny", "a deny entry (repeatable)")
+	fs.Var(&egressWildcardsOK, "egress-wildcards-ok", "a user-content wildcard the user accepted (repeatable)")
 	testDNS := fs.String("test-dns", "", "TEST ONLY: resolve through this host:port")
 	testLoop := fs.Bool("test-permit-loopback", false, "TEST ONLY: let the engine dial loopback")
 	var routes routeFlags
 	fs.Var(&routes, "test-route", "TEST ONLY: guestIP:port=host:port, repeatable")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	policy, err := NewSettings(*egress, egressAllow, egressDeny, egressWildcardsOK)
+	if err != nil {
+		return fmt.Errorf("netd: the egress policy: %w", err)
 	}
 
 	if !*stage2 {
@@ -150,9 +159,8 @@ func Main(args []string, stdin io.Reader, stderr io.Writer) error {
 	if *tapFD < 0 {
 		return errors.New("netd: --tap-fd is required in stage 2")
 	}
-	// the session's policy is passed by the daemon from task 3.3 on; until then the engine keeps today's open policy
 	o := Options{NetnsPath: *netns, ResolvConf: *resolv, DNSUpstream: *testDNS, PermitLoopback: *testLoop, Routes: routes.m,
-		Egress: Settings{Level: LevelInternet}, Logf: func(f string, a ...any) { fmt.Fprintf(stderr, "netd: "+f+"\n", a...) }}
+		Egress: policy, Logf: func(f string, a ...any) { fmt.Fprintf(stderr, "netd: "+f+"\n", a...) }}
 	if *readyFD >= 0 {
 		o.Ready = os.NewFile(uintptr(*readyFD), "ready")
 	}
@@ -162,6 +170,15 @@ func Main(args []string, stdin io.Reader, stderr io.Writer) error {
 	// stdin carries the daemon's port commands; its closing ends the process. Replies go to stdout.
 	go func() { ServeControl(stdin, os.Stdout, pf); close(stop) }()
 	return RunStage2(o, *tapFD, stop)
+}
+
+// repeated is a flag that may be given several times.
+type repeated []string
+
+func (r *repeated) String() string { return strings.Join(*r, ",") }
+func (r *repeated) Set(v string) error {
+	*r = append(*r, v)
+	return nil
 }
 
 type routeFlags struct{ m map[string]string }
