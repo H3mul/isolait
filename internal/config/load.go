@@ -61,8 +61,8 @@ const (
 // workdir. Only workdir's own .isolait/config is ever read (never sub-directories or hot-added mounts).
 func Load(p Paths, workdir string, flags Layer, tr *trust.Store) (Result, error) {
 	var res Result
-	var layers []Layer
 	var global, ws *Layer
+	var chain []ProfileFile
 
 	gpath := filepath.Join(p.GlobalDir, FileName)
 	if data, err := readRegular(gpath); err == nil {
@@ -70,7 +70,6 @@ func Load(p Paths, workdir string, flags Layer, tr *trust.Store) (Result, error)
 		if err != nil {
 			return Result{}, err
 		}
-		layers = append(layers, l)
 		global = &l
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Result{}, err
@@ -95,14 +94,28 @@ func Load(p Paths, workdir string, flags Layer, tr *trust.Store) (Result, error)
 		if err != nil {
 			return Result{}, err
 		}
-		layers = append(layers, l)
 		ws = &l
 	}
 
 	if err := selectProfile(&res, p, flags, global, ws); err != nil {
 		return Result{}, err
 	}
-	res.Config = Resolve(append(layers, flags)...)
+	chain, err = ProfileChain(p.GlobalDir, res.Profile)
+	if err != nil {
+		return Result{}, err
+	}
+	// precedence, lowest first: global config, profile chain (parent first), trusted workspace config, flags
+	var all []Layer
+	if global != nil {
+		all = append(all, *global)
+	}
+	for _, pf := range chain {
+		all = append(all, pf.Settings)
+	}
+	if ws != nil {
+		all = append(all, *ws)
+	}
+	res.Config = Resolve(append(all, flags)...)
 	return res, nil
 }
 

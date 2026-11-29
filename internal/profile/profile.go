@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 )
 
 // Default is the profile used when none is selected; it is created on first use.
@@ -69,4 +70,31 @@ func Ensure(globalDir, stateDir, name string) error {
 		return fmt.Errorf("profile %q does not exist; create it with `isolait profile create %s`", name, name)
 	}
 	return os.MkdirAll(LiveHome(stateDir, name), 0o700)
+}
+
+// Link is a file or directory of the main home that a profile reuses (a [[link]] entry, or a symlink in home/).
+// Src is an absolute host path; Dst is relative to the sandbox home. It is resolved to a copy on push.
+type Link struct{ Src, Dst string }
+
+// Merge is a [[merge]] entry: only the top-level Keys of the JSON file at Path (relative to the home) are
+// managed; the rest of the live file belongs to the live home.
+type Merge struct {
+	Path string
+	Keys []string
+}
+
+// Source is one declared layer of a profile chain: its declared directory and what its profile.toml adds.
+type Source struct {
+	Dir    string // the profile's declared directory (home/ is below it)
+	Links  []Link
+	Merges []Merge
+}
+
+// CleanRel checks that p is a path inside the home: relative, clean, not "." and not escaping with "..".
+func CleanRel(p string) (string, error) {
+	c := filepath.Clean(p)
+	if p == "" || filepath.IsAbs(p) || c == "." || c == ".." || strings.HasPrefix(c, "../") {
+		return "", fmt.Errorf("%q must be a relative path inside the home", p)
+	}
+	return c, nil
 }
