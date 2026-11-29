@@ -290,6 +290,10 @@ M = [
      "./internal/daemon", "TestEphemeralSessionLeavesNoTraceOnTheState", True, 120),
     ("M131", "internal/profile/nolinks.go", "if fi.Mode()&fs.ModeSymlink != 0 {", "if false && fi.Mode()&fs.ModeSymlink != 0 {",
      "./internal/profile", "TestAgentPlantedLinksAreNeverFollowed", False, 60),
+    ("M132", "internal/netd/rules.go", "if !r.IsName() || !r.Wild {\n\t\treturn \"\"", "if true {\n\t\treturn \"\"",
+     "./internal/netd", "TestUserContentWildcardsAreRefused", False, 60),
+    ("M133", "internal/netd/rules.go", 'case strings.Contains(s, "://"):', "case false:",
+     "./internal/netd", "TestParseRuleRejects", False, 60),
 ]
 
 
