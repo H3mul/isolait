@@ -97,7 +97,7 @@ before the agent command:
 | `--inherit-env` | Forward the whole host environment (agent sockets such as `SSH_AUTH_SOCK` are still withheld unless named with `--env`) |
 | `--inherit-path` | Also expose host `PATH` directories under `/usr/local`, `/opt` and your home |
 | `--allow-userns` | Allow nested user namespaces in the sandbox (weakens isolation) |
-| `--profile NAME` | Run in the home profile `NAME` (default `default`); the profile's live home is the sandbox home. The profile must already exist under `~/.config/isolait/profiles/NAME` |
+| `--profile NAME` | Run in the home profile `NAME` (default `default`); the profile's live home is the sandbox home. Manage profiles with `isolait profile list`, `show`, `path`, `create`, `edit` and `delete` |
 
 `start` refuses `/`, your home directory and any directory that contains or sits inside isolait's own config,
 state or runtime directory.

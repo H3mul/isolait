@@ -1,0 +1,354 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/H3mul/isolait/internal/config"
+	"github.com/H3mul/isolait/internal/daemon"
+	"github.com/H3mul/isolait/internal/profile"
+	"github.com/H3mul/isolait/internal/trust"
+	"github.com/spf13/cobra"
+)
+
+// profileCmd manages home profiles: the declared part (the user's, under the config directory) and the live home
+// (the sandbox's, under the state directory). Commands that take no NAME act on the profile the current directory
+// would use, and say which one that is.
+func profileCmd(d deps) *cobra.Command {
+	cmd := &cobra.Command{Use: "profile", Short: "Manage home profiles (declared setups and their live homes)", Args: cobra.NoArgs}
+	cmd.AddCommand(profileListCmd(d), profileShowCmd(d), profilePathCmd(d), profileCreateCmd(d), profileEditCmd(d), profileDeleteCmd(d))
+	return cmd
+}
+
+// profileNameOf returns NAME, else the profile the current directory would use (flag, trusted workspace config,
+// global config, default), printing which one it is.
+func profileNameOf(cmd *cobra.Command, d deps, args []string) (string, error) {
+	if len(args) > 0 {
+		return args[0], nil
+	}
+	p, err := d.paths()
+	if err != nil {
+		return "", err
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	res, err := config.Load(p, wd, config.Layer{}, trust.Open(p.StateDir))
+	if err != nil {
+		return "", err
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(), "profile %s (%s)\n", res.Profile, res.ProfileSource)
+	return res.Profile, nil
+}
+
+// profilesInUse lists the sessions that use a profile. A session that cannot be queried counts as using it: the
+// check fails safe.
+func profilesInUse(d deps, name string) ([]string, error) {
+	base, err := d.runtime()
+	if err != nil {
+		return nil, err
+	}
+	es, err := daemon.List(base)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, e := range es {
+		if e.Status == nil || e.Status.Profile == name {
+			ids = append(ids, e.ID)
+		}
+	}
+	return ids, nil
+}
+
+func profileListCmd(d deps) *cobra.Command {
+	return &cobra.Command{
+		Use: "list", Short: "List profiles, whether they are declared, their live size and the sessions using them", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p, err := d.paths()
+			if err != nil {
+				return err
+			}
+			names := map[string]bool{profile.Default: true}
+			for _, dir := range []string{filepath.Join(p.GlobalDir, "profiles"), filepath.Join(p.StateDir, "profiles")} {
+				ents, _ := os.ReadDir(dir)
+				for _, e := range ents {
+					if e.IsDir() && profile.ValidName(e.Name()) == nil {
+						names[e.Name()] = true
+					}
+				}
+			}
+			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
+			fmt.Fprintln(tw, "PROFILE\tDECLARED\tLIVE\tSESSIONS")
+			for _, n := range sortedKeys(names) {
+				declared := "no"
+				if profile.Exists(p.GlobalDir, n) {
+					declared = "yes"
+				}
+				live := "-"
+				if fi, err := os.Stat(profile.LiveDir(p.StateDir, n)); err == nil && fi.IsDir() {
+					live = humanBytes(uint64(dirSize(profile.LiveHome(p.StateDir, n))))
+				}
+				ids, err := profilesInUse(d, n)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%d\n", n, declared, live, len(ids))
+			}
+			return tw.Flush()
+		},
+	}
+}
+
+func profileShowCmd(d deps) *cobra.Command {
+	return &cobra.Command{
+		Use: "show [NAME]", Short: "Show a profile's paths, settings, links and merge rules", Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name, err := profileNameOf(cmd, d, args)
+			if err != nil {
+				return err
+			}
+			p, err := d.paths()
+			if err != nil {
+				return err
+			}
+			if err := profile.ValidName(name); err != nil {
+				return err
+			}
+			if !profile.Exists(p.GlobalDir, name) && name != profile.Default {
+				return fmt.Errorf("profile %q does not exist; create it with `isolait profile create %s`", name, name)
+			}
+			chain, err := config.ProfileChain(p.GlobalDir, name)
+			if err != nil {
+				return err
+			}
+			w := cmd.OutOrStdout()
+			fmt.Fprintf(w, "profile      %s\ndeclared     %s\nlive         %s\n", name, profile.DeclaredDir(p.GlobalDir, name), profile.LiveHome(p.StateDir, name))
+			res := config.Resolve(chainSettings(chain)...)
+			fmt.Fprintf(w, "env          %s\ntools        %s\n", orNone(res.Env), orNone(res.Tools))
+			for _, pf := range chain {
+				if pf.Extends != "" {
+					fmt.Fprintf(w, "extends      %s\n", pf.Extends)
+				}
+				for _, l := range pf.Source.Links {
+					fmt.Fprintf(w, "link         %s <- %s\n", l.Dst, l.Src)
+				}
+				for _, m := range pf.Source.Merges {
+					fmt.Fprintf(w, "merge        %s: %s\n", m.Path, strings.Join(m.Keys, ", "))
+				}
+			}
+			return nil
+		},
+	}
+}
+
+func chainSettings(chain []config.ProfileFile) []config.Layer {
+	var ls []config.Layer
+	for _, pf := range chain {
+		ls = append(ls, pf.Settings)
+	}
+	return ls
+}
+
+func profilePathCmd(d deps) *cobra.Command {
+	var declared, live bool
+	cmd := &cobra.Command{
+		Use: "path [NAME]", Short: "Print a profile's declared or live directory (live by default)", Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name, err := profileNameOf(cmd, d, args)
+			if err != nil {
+				return err
+			}
+			p, err := d.paths()
+			if err != nil {
+				return err
+			}
+			if err := profile.ValidName(name); err != nil {
+				return err
+			}
+			path := profile.LiveHome(p.StateDir, name)
+			if declared {
+				path = profile.DeclaredDir(p.GlobalDir, name)
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), path)
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&declared, "declared", false, "print the declared directory")
+	cmd.Flags().BoolVar(&live, "live", false, "print the live home (the default)")
+	cmd.MarkFlagsMutuallyExclusive("declared", "live")
+	return cmd
+}
+
+func profileCreateCmd(d deps) *cobra.Command {
+	var from string
+	cmd := &cobra.Command{
+		Use: "create NAME [--from P]", Short: "Create a profile's declared part, empty or copied from another profile", Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := args[0]
+			if err := profile.ValidName(name); err != nil {
+				return err
+			}
+			p, err := d.paths()
+			if err != nil {
+				return err
+			}
+			if profile.Exists(p.GlobalDir, name) {
+				return fmt.Errorf("profile %q already exists", name)
+			}
+			dst := profile.DeclaredDir(p.GlobalDir, name)
+			if from != "" {
+				if !profile.Exists(p.GlobalDir, from) && from != profile.Default {
+					return fmt.Errorf("profile %q (--from) does not exist", from)
+				}
+				if err := copyTree(profile.DeclaredDir(p.GlobalDir, from), dst); err != nil {
+					os.RemoveAll(dst)
+					return err
+				}
+			} else {
+				// the new profile starts empty; a seed for new profiles (for example egress providers) goes here
+				if err := os.MkdirAll(profile.DeclaredHome(p.GlobalDir, name), 0o755); err != nil {
+					return err
+				}
+				if err := profile.WriteAtomic(profile.ProfileToml(p.GlobalDir, name), nil, 0o644); err != nil {
+					return err
+				}
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "created profile %s in %s\n", name, dst)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&from, "from", "", "copy the declared part of this profile")
+	return cmd
+}
+
+// copyTree copies a declared directory: regular files and directories, and symlinks as symlinks (links are
+// resolved only on push).
+func copyTree(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, de fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(src, p)
+		target := filepath.Join(dst, rel)
+		switch {
+		case de.IsDir():
+			return os.MkdirAll(target, 0o755)
+		case de.Type()&fs.ModeSymlink != 0:
+			link, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			return os.Symlink(link, target)
+		case de.Type().IsRegular():
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			fi, err := de.Info()
+			if err != nil {
+				return err
+			}
+			return profile.WriteAtomic(target, b, fi.Mode().Perm())
+		}
+		return nil
+	})
+}
+
+func profileEditCmd(d deps) *cobra.Command {
+	return &cobra.Command{
+		Use: "edit [NAME]", Short: "Open a profile's declared directory in $EDITOR (prints its path when $EDITOR is unset)", Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name, err := profileNameOf(cmd, d, args)
+			if err != nil {
+				return err
+			}
+			p, err := d.paths()
+			if err != nil {
+				return err
+			}
+			if !profile.Exists(p.GlobalDir, name) {
+				return fmt.Errorf("profile %q does not exist; create it with `isolait profile create %s`", name, name)
+			}
+			dir := profile.DeclaredDir(p.GlobalDir, name)
+			editor := os.Getenv("EDITOR")
+			if editor == "" {
+				fmt.Fprintln(cmd.OutOrStdout(), dir)
+				return nil
+			}
+			c := exec.Command("sh", "-c", editor+` "$0"`, dir)
+			c.Stdin, c.Stdout, c.Stderr = cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()
+			return c.Run()
+		},
+	}
+}
+
+func profileDeleteCmd(d deps) *cobra.Command {
+	var yes bool
+	cmd := &cobra.Command{
+		Use: "delete NAME [--yes]", Short: "Delete a profile's declared and live parts (not default; not while in use)", Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := args[0]
+			if err := profile.ValidName(name); err != nil {
+				return err
+			}
+			if name == profile.Default {
+				return errors.New("the default profile cannot be deleted")
+			}
+			p, err := d.paths()
+			if err != nil {
+				return err
+			}
+			ids, err := profilesInUse(d, name)
+			if err != nil {
+				return err
+			}
+			if len(ids) > 0 {
+				return fmt.Errorf("profile %q is in use by session(s) %s; stop them first", name, strings.Join(ids, ", "))
+			}
+			if !yes {
+				return fmt.Errorf("this deletes %s and %s; re-run with --yes", profile.DeclaredDir(p.GlobalDir, name), profile.LiveDir(p.StateDir, name))
+			}
+			for _, dir := range []string{profile.DeclaredDir(p.GlobalDir, name), profile.LiveDir(p.StateDir, name)} {
+				if err := os.RemoveAll(dir); err != nil {
+					return err
+				}
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "deleted profile %s\n", name)
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&yes, "yes", false, "delete without asking")
+	return cmd
+}
+
+// dirSize sums the regular file sizes below dir.
+func dirSize(dir string) int64 {
+	var n int64
+	filepath.WalkDir(dir, func(_ string, de fs.DirEntry, err error) error {
+		if err == nil && de.Type().IsRegular() {
+			if fi, err := de.Info(); err == nil {
+				n += fi.Size()
+			}
+		}
+		return nil
+	})
+	return n
+}
+
+func sortedKeys(m map[string]bool) []string {
+	var ks []string
+	for k := range m {
+		ks = append(ks, k)
+	}
+	sort.Strings(ks)
+	return ks
+}
