@@ -310,3 +310,28 @@ tags) is specified in the change `security-audit-tests`; this section will be re
 2. Push the tag `vX.Y.Z`: the `audit` workflow runs; the release is published only after it is green.
 3. After a kernel or bubblewrap upgrade, run the audit on demand: GitHub Actions, `audit`, "Run workflow", or `make audit-fetch audit` locally.
 4. Refresh the README "Security audit" blurb from `build/audit/<date>/summary.md`.
+
+## Provider data
+
+The shipped provider sets (`internal/netd/providers.toml`) are the hosts a tool needs at level `tool`. They are checked
+by the validation test (`netd.TestShippedProvidersAreValid`) for form and policy: the list grammar, no user-content
+platform, no wildcard over a public suffix, a description. Whether a host is the right one is a fact about the
+provider, and it is checked by capture, not by review of the table alone.
+
+**Method (maintainer, before a release):**
+
+1. In a throwaway profile (`isolait profile create capture`), run each supported tool once through a real login and one
+   real request: `isolait start --egress learn --profile capture <tool>` (learn mode: egress-providers task 3.1).
+2. Save the recording: `isolait egress log --learn --json` (task 3.2), or `--egress-record FILE` at start. The file lists the
+   DNS names asked, with counts.
+3. Review the names by hand as plain text. Every name must belong to the tool's provider, to a documented provider
+   (`isolait egress providers`), or be an address-only connect that is not a name. Anonymous-write and user-content
+   names are not added to any provider; they are reported by `egress suggest` as refused.
+4. Keep the reviewed list as `internal/netd/testdata/captures/<tool>.txt` (one name per line, a header with the
+   date and the tool version). The release check (egress-providers task 4.2) asserts that every name is covered by
+   the provider set the tool maps to.
+
+**Status (2026-11-29): no host is verified.** The table in `providers.toml` is the design's starting point, and every
+host there carries an `UNVERIFIED` comment. No capture exists yet, so no fixture is committed: a fixture written by
+hand would only restate the table and prove nothing. Task 1.2 (the recording) is a manual step that stays open until
+the captures are taken on the maintainer's machine; the capture refresh is repeated before each release.
