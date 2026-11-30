@@ -354,6 +354,8 @@ M = [
      "./internal/config", "TestLearnIsFlagOnlyInEveryFile", False, 60),
     ("M167", "internal/netd/learn.go", "if len(r.m) >= maxLearned {", "if false && len(r.m) >= maxLearned {",
      "./internal/netd", "TestRecorderIsBoundedAndDropsTheLeastRecentlySeen", False, 60),
+    ("M168", "internal/netd/captures_test.go", "if userContentOf(n) != \"\" || !coveredBy(n, provs) {", "if userContentOf(n) != \"\" || (!coveredBy(n, provs) && false) {",
+     "./internal/netd", "TestCaptureCheckReportsUncoveredNames", False, 60),
     ("M159", "internal/netd/providers.go", "if u := userContentOf(r.Name); u != \"\" {", "if u := userContentOf(r.Name); u != \"\" && false {",
      "./internal/netd", "TestProviderRulesRefuseBadDefinitions", False, 60),
 ]
