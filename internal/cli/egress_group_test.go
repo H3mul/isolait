@@ -1,0 +1,93 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/H3mul/isolait/internal/config"
+	"github.com/H3mul/isolait/internal/ctl"
+	"github.com/H3mul/isolait/internal/daemon"
+	"github.com/H3mul/isolait/internal/session"
+)
+
+// egressSession is a session whose control socket answers status with st, and records every egress request.
+func egressSession(t *testing.T, base string, st daemon.EgressStatus) (id string, requests func() [][]string) {
+	t.Helper()
+	workdir := t.TempDir()
+	id, err := session.Create(base, workdir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := ctl.Listen(session.SocketPath(base, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Close() })
+	os.WriteFile(filepath.Join(session.Dir(base, id), "pid"), []byte("1\n"), 0o600)
+	var mu sync.Mutex
+	var seen [][]string
+	status := daemon.Status{ID: id, State: "idle", Profile: "work", Started: time.Now(), Workdir: workdir, Egress: st}
+	go srv.Serve(func(r ctl.Request) (any, error) {
+		switch r.Op {
+		case "status":
+			return status, nil
+		case "egress":
+			mu.Lock()
+			seen = append(seen, r.Args)
+			mu.Unlock()
+			return st, nil
+		}
+		return "ok", nil
+	})
+	return id, func() [][]string { mu.Lock(); defer mu.Unlock(); return append([][]string(nil), seen...) }
+}
+
+// `isolait egress` alone prints its help; `providers` lists every source: shipped, extended and user.
+func TestEgressProvidersListsEverySource(t *testing.T) {
+	d, base := testDeps(t)
+	if err := os.MkdirAll(filepath.Join(base, "cfg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(base, "cfg", "config"), []byte(
+		"[egress_provider.corp]\ndescription = \"company gateway\"\nhosts = [\"llm.corp.example\"]\n"+
+			"[egress_provider.anthropic]\nhosts = [\"proxy.corp.example\"]\n"), 0o644)
+	out, err := run(t, d, "egress")
+	if err != nil || !strings.Contains(out, "Usage:") {
+		t.Errorf("egress without arguments: %v\n%s", err, out)
+	}
+	out, err = run(t, d, "egress", "providers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"anthropic (extended)", "shipped", "proxy.corp.example", // extension: shown as extended, keeps its shipped hosts
+		"corp", "user", "llm.corp.example", "company gateway",
+		"npm", "yes", "openai", "no",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("providers output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+// `egress status` says where the level came from, which providers were selected and why, and the entries.
+func TestEgressStatusShowsSources(t *testing.T) {
+	d, base := testDeps(t)
+	id, _ := egressSession(t, base, daemon.EgressStatus{Level: "tool", LevelFrom: "profile work",
+		Providers: []config.ProviderUse{{Name: "anthropic", From: []string{"profile work", "command claude"}}},
+		Names:     []string{"api.anthropic.com", "console.anthropic.com"}, Allow: []string{"api.example.com"}})
+	out, err := run(t, d, "egress", "status", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"level      tool (from profile work)", "provider   anthropic (from profile work; command claude)",
+		"tool set   2 host names", "allow    api.example.com"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status lacks %q:\n%s", want, out)
+		}
+	}
+}

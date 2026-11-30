@@ -1,7 +1,10 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 
 	"github.com/H3mul/isolait/internal/netd"
@@ -29,12 +32,14 @@ func tiersOf(global *Layer, gpath string, chain []ProfileFile, ws *Layer, wpath 
 	if ws != nil {
 		ts = append(ts, tier{"workspace config", wpath, *ws})
 	}
-	return append(ts, tier{"--egress-provider", "command-line flags", flags})
+	return append(ts, tier{"command-line flags", flagsFile, flags})
 }
 
-// loadProviders builds the provider table from the global config's definitions and checks that every provider name
-// any tier selects, or maps a command to, is known. Each error names the file and the key.
-func (r *Result) loadProviders(global *Layer, gpath string) error {
+// flagsFile is the file name the flags tier carries (it has no file).
+const flagsFile = "command-line flags"
+
+// catalogOf builds the provider table from the global config's definitions. Each error names the file.
+func catalogOf(global *Layer, gpath string) (*netd.Catalog, error) {
 	var defs []netd.ProviderDef
 	if global != nil {
 		names := make([]string, 0, len(global.EgressProvider))
@@ -53,7 +58,36 @@ func (r *Result) loadProviders(global *Layer, gpath string) error {
 	}
 	cat, err := netd.NewCatalog(defs)
 	if err != nil {
-		return fmt.Errorf("%s: %w", gpath, err)
+		return nil, fmt.Errorf("%s: %w", gpath, err)
+	}
+	return cat, nil
+}
+
+// LoadCatalog returns the provider table the global config defines, with no session involved (isolait egress
+// providers, and the names allow egress and deny egress resolve against). A missing global config is the shipped table.
+func LoadCatalog(p Paths) (*netd.Catalog, error) {
+	var global *Layer
+	gpath := filepath.Join(p.GlobalDir, FileName)
+	data, err := readRegular(gpath)
+	switch {
+	case err == nil:
+		l, err := Parse(gpath, data)
+		if err != nil {
+			return nil, err
+		}
+		global = &l
+	case !errors.Is(err, os.ErrNotExist):
+		return nil, err
+	}
+	return catalogOf(global, gpath)
+}
+
+// loadProviders builds the provider table from the global config's definitions and checks that every provider name
+// any tier selects, or maps a command to, is known. Each error names the file and the key.
+func (r *Result) loadProviders(global *Layer, gpath string) error {
+	cat, err := catalogOf(global, gpath)
+	if err != nil {
+		return err
 	}
 	r.catalog = cat
 	for _, t := range r.tiers {
@@ -101,6 +135,12 @@ func (r Result) toolMapping(command string) ([]string, string, bool) {
 // variables the user forwarded into the sandbox, so a variable the agent sets inside the sandbox is never read.
 func (r Result) Egress(command string, forwarded func(string) (string, bool)) (EgressConfig, []string, error) {
 	eg := r.Config.Egress
+	eg.LevelFrom = "default"
+	for _, t := range r.tiers {
+		if t.layer.Egress != nil {
+			eg.LevelFrom = t.label
+		}
+	}
 	var uses []ProviderUse
 	index := map[string]int{}
 	add := func(name, from string) {
@@ -117,8 +157,12 @@ func (r Result) Egress(command string, forwarded func(string) (string, bool)) (E
 		uses = append(uses, ProviderUse{Name: name, From: []string{from}})
 	}
 	for _, t := range r.tiers {
+		from := t.label
+		if t.file == flagsFile {
+			from = "--egress-provider"
+		}
 		for _, n := range t.layer.EgressProviders {
-			add(n, t.label)
+			add(n, from)
 		}
 	}
 	if names, from, ok := r.toolMapping(command); ok {

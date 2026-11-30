@@ -93,6 +93,7 @@ type EgressConfig struct {
 	WildcardsOK []string      // egress_allow_wildcards_ok (global config only)
 	Providers   []ProviderUse // the providers the session selected and why (set by Result.Egress)
 	Names       []string      // the tool set's host names: the providers' hosts and introspected base URLs
+	LevelFrom   string        // where the level came from: a layer's label, or "default"
 }
 
 // ProviderUse is a selected provider and the sources that selected it, as the start line and status print them.

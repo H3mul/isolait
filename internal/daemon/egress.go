@@ -18,10 +18,13 @@ const maxChanges = 20
 
 // EgressStatus is a session's egress policy as the daemon knows it, and the changes made since it started.
 type EgressStatus struct {
-	Level   string   `json:"level"`
-	Allow   []string `json:"allow"`
-	Deny    []string `json:"deny"`
-	Changes []string `json:"changes,omitempty"`
+	Level     string               `json:"level"`
+	LevelFrom string               `json:"level_from,omitempty"`
+	Providers []config.ProviderUse `json:"providers,omitempty"`
+	Names     []string             `json:"names,omitempty"` // the tool set's host names
+	Allow     []string             `json:"allow"`
+	Deny      []string             `json:"deny"`
+	Changes   []string             `json:"changes,omitempty"`
 }
 
 // newEgressStatus is the policy a session starts with.
@@ -30,7 +33,8 @@ func newEgressStatus(e config.EgressConfig) EgressStatus {
 	if level == "" {
 		level = string(netd.DefaultLevel)
 	}
-	return EgressStatus{Level: level, Allow: append([]string{}, e.Allow...), Deny: append([]string{}, e.Deny...)}
+	return EgressStatus{Level: level, LevelFrom: e.LevelFrom, Providers: e.Providers, Names: e.Names,
+		Allow: append([]string{}, e.Allow...), Deny: append([]string{}, e.Deny...)}
 }
 
 // changeEgress applies one `allow egress` or `deny egress` argument to the running engine. A level raises the policy with
