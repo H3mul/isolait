@@ -8,6 +8,7 @@ import (
 
 	"github.com/H3mul/isolait/internal/config"
 	"github.com/H3mul/isolait/internal/daemon"
+	"github.com/H3mul/isolait/internal/netd"
 	"github.com/spf13/cobra"
 )
 
@@ -20,7 +21,7 @@ func egressCmd(d deps) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	cmd.AddCommand(egressProvidersCmd(d), egressStatusCmd(d), egressLogCmd(d))
+	cmd.AddCommand(egressProvidersCmd(d), egressStatusCmd(d), egressLogCmd(d), egressSuggestCmd(d))
 	return cmd
 }
 
@@ -150,5 +151,38 @@ func egressLogCmd(d deps) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON instead of the table")
 	cmd.Flags().BoolVar(&learn, "learn", false, "print the learn-mode recording (the session must run with --egress learn)")
+	return cmd
+}
+
+// egressSuggestCmd turns a learn-mode recording into the smallest policy that would have worked, ready to paste.
+func egressSuggestCmd(d deps) *cobra.Command {
+	var forLevel string
+	cmd := &cobra.Command{
+		Use: "suggest [SID]", Short: "Turn a learn-mode recording into the smallest policy that would have worked", Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if forLevel != string(netd.LevelTool) && forLevel != string(netd.LevelSafe) {
+				return fmt.Errorf("--for takes tool or safe, not %q", forLevel)
+			}
+			base, id, err := target(cmd, d, args)
+			if err != nil {
+				return err
+			}
+			recs, err := daemon.LearnLog(base, id)
+			if err != nil {
+				return fmt.Errorf("session %s: %w (learn mode is started with --egress learn)", id, err)
+			}
+			p, err := d.paths()
+			if err != nil {
+				return err
+			}
+			cat, err := config.LoadCatalog(p)
+			if err != nil {
+				return err
+			}
+			fmt.Fprint(cmd.OutOrStdout(), netd.Suggest(recs, cat, forLevel, id))
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&forLevel, "for", string(netd.LevelTool), "the level the policy is for: tool or safe")
 	return cmd
 }

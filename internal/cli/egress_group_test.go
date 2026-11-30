@@ -171,6 +171,29 @@ func TestEgressLearnLog(t *testing.T) {
 	}
 }
 
+// `egress suggest` prints the policy for the recording, with the destination hint, and --for takes only tool or safe.
+func TestEgressSuggest(t *testing.T) {
+	d, base := testDeps(t)
+	t0 := time.Unix(0, 0)
+	recs := []netd.Learned{
+		{Kind: "dns", What: "api.anthropic.com", Addrs: []string{"8.8.8.8"}, Count: 3, First: t0, Last: t0, Tool: "allowed", Safe: "allowed"},
+		{Kind: "dns", What: "internal.example.com", Addrs: []string{"8.8.4.4"}, Count: 1, First: t0, Last: t0, Tool: "refused: not in the tool set", Safe: "refused: not in the tool or safe set"},
+	}
+	id := learnSession(t, base, recs)
+	out, err := run(t, d, "egress", "suggest", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`egress = "tool"`, `egress_providers = ["anthropic"]`, `egress_allow = ["internal.example.com"]`, "paste into"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("suggest lacks %q:\n%s", want, out)
+		}
+	}
+	if _, err := run(t, d, "egress", "suggest", "--for", "lan", id); err == nil {
+		t.Error("--for lan was accepted")
+	}
+}
+
 // The learn start line says what learn mode does; a recording file is named when one is asked for.
 func TestLearnStartLine(t *testing.T) {
 	lines := egressLines(config.EgressConfig{Level: "internet", Learn: true, Record: "/tmp/r.json"}, nil)
