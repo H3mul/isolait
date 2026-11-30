@@ -339,6 +339,8 @@ M = [
     ("M160", "internal/config/load.go", "\tcase len(l.EgressToolProviders) > 0:\n\t\treturn Layer{}, fmt.Errorf(\"%s: key %q is accepted only in a profile or the global config",
      "\tcase false && len(l.EgressToolProviders) > 0:\n\t\treturn Layer{}, fmt.Errorf(\"%s: key %q is accepted only in a profile or the global config",
      "./internal/config", "TestProviderKeysByTier", False, 60),
+    ("M161", "internal/config/egress_providers.go", "\tfor _, n := range r.Config.Env {", "\tfor _, n := range append(append([]string{}, r.Config.Env...), \"OPENAI_BASE_URL\") {",
+     "./internal/config", "TestVariablesNotForwardedAreNotRead", False, 60),
     ("M159", "internal/netd/providers.go", "if u := userContentOf(r.Name); u != \"\" {", "if u := userContentOf(r.Name); u != \"\" && false {",
      "./internal/netd", "TestProviderRulesRefuseBadDefinitions", False, 60),
 ]

@@ -112,3 +112,44 @@ func TestBaseURLHosts(t *testing.T) {
 		t.Error("a variable that is not a base-URL name was read")
 	}
 }
+
+// The accepted forms of a base-URL variable and what each yields: a host (lowercased, credentials and path dropped),
+// or a notice and no host. Only lowercase https:// URLs whose host is a host name are accepted.
+func TestBaseURLAcceptedForms(t *testing.T) {
+	cases := []struct {
+		value  string
+		host   string // "" means no host is added
+		notice string // a substring the notice must contain; "" means no notice
+	}{
+		{"https://a.example", "a.example", ""},
+		{"https://a.example/", "a.example", ""},
+		{"https://a.example/v1?key=x", "a.example", ""},
+		{"https://user:secret@a.example/v1", "a.example", ""},
+		{"https://A.Example/", "a.example", ""},
+		{"https://a.example:443/v1", "a.example", "port 443 is ignored"},
+		{"https://a.example./", "", "not a host name"},
+		{"https:/a.example", "", "not an https:// URL"},
+		{"HTTPS://a.example/", "", "not an https:// URL"},
+		{"https://", "", "not a host name"},
+		{"https://[2001:db8::1]/", "", "not a host name"},
+		{"https://203.0.113.7/", "", "not a host name"},
+		{"https://someone.github.io/", "", "refused"},
+		{"ftp://a.example/", "", "not an https:// URL"},
+	}
+	for _, tc := range cases {
+		hosts, notices := BaseURLHosts(map[string]string{"X_BASE_URL": tc.value})
+		switch {
+		case tc.host == "" && len(hosts) != 0:
+			t.Errorf("%q added %v", tc.value, hosts)
+		case tc.host != "" && (len(hosts) != 1 || hosts[0] != tc.host):
+			t.Errorf("%q added %v, want %s", tc.value, hosts, tc.host)
+		}
+		all := strings.Join(notices, "\n")
+		switch {
+		case tc.notice == "" && len(notices) != 1: // exactly the "adds host" notice
+			t.Errorf("%q: notices %q, want one", tc.value, all)
+		case tc.notice != "" && !strings.Contains(all, tc.notice):
+			t.Errorf("%q: notices %q lack %q", tc.value, all, tc.notice)
+		}
+	}
+}
