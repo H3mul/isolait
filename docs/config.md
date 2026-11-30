@@ -128,8 +128,34 @@ section). `allow egress` raises the level or adds an entry; `deny egress LEVEL` 
 LEVEL; `deny egress host:NAME` and `cidr:RANGE` add a deny entry. These change the session only; they are not written to
 any file.
 
-**The start line** prints the effective policy, for example `egress: tool + 1 allowed, 0 denied`. When the level reaches
-nothing, it says so: `egress: tool with no endpoints: the sandbox has no network`.
+**Providers.** `egress_providers` names endpoint sets (`isolait egress providers` lists them); the set's hosts join the
+tool set, so at level `tool` they are reachable and nothing else is. A profile's `egress_providers` is written with
+`["anthropic", "openrouter"]` when the profile is created; existing profiles are not changed. The command you run adds
+its own providers from the mapping (`claude` to `anthropic`, `codex` to `openai`, `gemini` to `google-ai`, `opencode` to
+`openrouter`), always. `egress_tool_providers` replaces the mapping for one command name, in a profile or the global
+config only (a workspace config with it is an error: a repository cannot change what a command name means). An empty
+list turns the mapping off for that name. `egress_provider.NAME` defines a provider or extends a shipped one (global
+config only). Defining a provider in a `profile.toml` or a workspace config is an error naming the key.
+
+```toml
+# global config: a company gateway, and one more host for the shipped anthropic set
+[egress_provider.corp]
+description = "company model gateway"
+hosts = ["llm.corp.example"]
+
+[egress_provider.anthropic]
+hosts = ["proxy.corp.example"]
+```
+
+**Learn mode** is `--egress learn` (a flag only; a config file with `egress = "learn"` is an error). It runs at level
+`internet` with the recording on; `isolait egress log --learn` shows it and `isolait egress suggest` turns it into the
+keys above. `--egress-record FILE` writes the recording at the session's end with mode 0600. The recording is in memory
+and is discarded with the session otherwise.
+
+**The start line** prints the effective policy, for example `egress: tool + 1 allowed, 0 denied`, then one line per
+provider with its sources (`egress: provider anthropic (from profile default; command claude)`), then any notices (a
+forwarded base URL and the host it adds). When the level reaches nothing, it says so: `egress: tool with no endpoints:
+the sandbox has no network`.
 
 ## Resource limits
 

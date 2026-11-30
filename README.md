@@ -270,23 +270,84 @@ else is refused and shown.
 | Level | Reaches | Names it resolves |
 |---|---|---|
 | `tool` (default) | the addresses handed out for names in the tool set, and the addresses you allow | only the names in the tool set; any other name gets NXDOMAIN |
-| `safe` | `tool` plus a curated set of development hosts (package registries, GitHub, documentation), which the provider data supplies; until then the same as `tool` | the same |
+| `safe` | `tool` plus the curated safe set of providers (package registries, GitHub, documentation, search; see Providers below) | the same |
 | `internet` | any public IPv4 address (the behaviour before this policy) | any name |
 | `lan` | `internet` plus the private ranges (RFC 1918, CGNAT, link-local) | any name |
 
 At every level, whatever the settings: the gateway, the host's own addresses, loopback, cloud metadata endpoints,
 multicast, reserved ranges and IPv6 are refused. `lan` lifts only the private ranges and does not reach the host.
-The `safe` set and the per-tool provider sets come with the provider data (the next change); until then `safe`
-allows what `tool` does.
-
-The start line states the effective policy:
+The start line states the effective policy and the providers the session reaches, with where each came from:
 
 ```
-egress: tool + 1 allowed, 0 denied
-egress: tool with no endpoints: the sandbox has no network (allow a host with --egress-allow NAME, or use --egress internet)
+egress: tool + 0 allowed, 0 denied
+egress: provider anthropic (from profile default)
+egress: provider openrouter (from profile default)
 ```
 
-The second line is the case with nothing to reach: a level that reaches nothing unless an entry names something.
+When nothing reaches anything, the line says so and names the fix:
+`egress: tool with no endpoints: the sandbox has no network (allow a host with --egress-allow NAME, or use --egress internet)`.
+
+**Providers.** A provider is a named set of hosts a tool needs: `anthropic`, `openai`, `openrouter`, `google-ai`
+(model APIs), `github`, `npm`, `pypi`, `crates`, `go-proxy`, `docs` and `search`. The sets ship with the binary
+(`internal/netd/providers.toml`); `isolait egress providers` lists them with their hosts. A session reaches the
+providers it selects, and nothing else outside `egress_allow`:
+
+- **Selection:** `egress_providers = ["anthropic", "github"]` in a profile or the workspace config, or
+  `--egress-provider NAME` for one session. Lists extend across tiers.
+- **Profile defaults:** a new profile (the `default` profile on its first use, and `isolait profile create`) is written
+  with `egress_providers = ["anthropic", "openrouter"]` in its `profile.toml`, where you can see and change it. Existing
+  profiles are not changed. A profile created `--from` another copies that list.
+- **The command you run:** the command's name picks providers too, and they are always added: `claude` reaches
+  `anthropic`, `codex` `openai`, `gemini` `google-ai`, `opencode` `openrouter`. Override or extend the table per command
+  name with `[egress_tool_providers]` in a profile or the global config (`aider = ["openrouter"]`); a workspace config
+  cannot change what a command name means.
+- **The safe set:** level `safe` adds the providers marked safe (package registries, GitHub, documentation, search).
+- **Base URLs:** a forwarded variable (`--env ANTHROPIC_BASE_URL`) whose value is an `https://` URL adds that URL's host,
+  with a start-line notice. Variables the agent sets inside the sandbox are never read.
+- **Your own hosts:** define a provider in the global config (`[egress_provider.corp]`, with `description` and `hosts`),
+  or extend a shipped one with more hosts (`[egress_provider.anthropic]` with `hosts`). Profiles and workspace configs
+  can select providers by name; only the global config defines them.
+
+No provider includes a host that accepts anonymous writes or serves user content.
+
+**Blocked? Learn once, paste the suggestion.** The shortest path from a denial to a working policy is a recorded run:
+
+```console
+$ isolait profile create scratch                              # a throwaway profile for the recording
+$ isolait start --egress learn --profile scratch claude      # internet level, every name and connect recorded
+$ isolait egress log --learn                                  # what the session asked for, with the verdicts
+$ isolait egress suggest --for tool                           # the smallest policy that would have worked
+egress = "tool"
+egress_providers = ["anthropic", "npm"]
+egress_allow = ["internal.example.com"]
+```
+
+Learn mode is a flag only (a configuration file cannot start a session in it), it runs at level `internet` for the
+length of the session (so treat it as exposure), and its recording lives in memory and goes away with the session. To keep
+it, pass `--egress-record FILE` (written at the session's end, mode 0600). Paste the suggestion into
+`~/.config/isolait/profiles/<name>/profile.toml` for every session of that profile, or into `.isolait/config` in the
+project (a trusted workspace config). The suggestion prefers providers and exact names, never suggests a user-content
+platform, and lists ambiguous names and direct addresses in comments for you to decide.
+
+```toml
+# ~/.config/isolait/profiles/scratch/profile.toml: one profile, every session of it
+egress_providers = ["anthropic", "npm"]
+egress_allow = ["internal.example.com"]
+```
+
+```toml
+# .isolait/config in one project (trust it with `isolait trust`): this project only
+egress_providers = ["pypi"]
+egress_allow = ["artifacts.example.com"]
+```
+
+`isolait egress status [SID]` shows a session's level and where it came from, its providers and why, the entries and
+the refusals.
+
+**Limits.** The provider data is maintained with the binary: a host a tool gains after a release is refused until you
+add it (the refusal shows the fix, and `[egress_provider.NAME]` adds it). The shipped hosts are verified by learn-mode
+captures before a release (see [docs/security-tests.md](docs/security-tests.md#provider-data)); until those captures exist,
+treat the shipped sets as the design's starting point.
 
 **Choosing a policy.** Set it per session with `--egress LEVEL`, `--egress-allow ENTRY` and `--egress-deny ENTRY`, or
 persistently in a profile or the workspace config (see [docs/config.md](docs/config.md#egress)). A trusted workspace

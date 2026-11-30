@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Feature: egress providers and learn mode (egress-providers)
+
+- **Providers** are named endpoint sets (`anthropic`, `openai`, `openrouter`, `google-ai`, `github`, `npm`, `pypi`,
+  `crates`, `go-proxy`, `docs`, `search`), shipped as data and listed by `isolait egress providers`. Select them with
+  `egress_providers` (profile, workspace config, global config) or `--egress-provider NAME`. The command you run adds its
+  providers (`claude` to `anthropic`, and so on); `egress_tool_providers` changes that table in a profile or the global
+  config. Level `safe` adds the curated safe providers.
+- **New profiles** (the `default` profile on first use, and `isolait profile create`) are written with
+  `egress_providers = ["anthropic", "openrouter"]`. Existing profiles are not changed. Behaviour change: a session at level
+  `tool` that starts `claude` now reaches the Claude API without an `--egress-allow` line.
+- **Introspection:** a forwarded `*_BASE_URL` or `*_API_BASE` variable with an `https://` URL adds its host (start-line notice).
+- **Own hosts:** `[egress_provider.NAME]` in the global config defines a provider or extends a shipped one.
+- **Learn mode:** `--egress learn` (flag only) runs a session at level `internet` and records every name asked and
+  connect made. `isolait egress log --learn` shows it, `isolait egress suggest` turns it into a policy ready to paste, and
+  `--egress-record FILE` keeps the recording (0600). Learn mode is exposure; it is labelled and never persisted otherwise.
+- **Commands:** `isolait egress` (`providers`, `status`, `log`, `suggest`); `allow egress NAME` and `deny egress NAME`
+  accept provider names.
+- **Not yet verified:** the shipped hosts are design targets until they are checked by learn-mode captures on a maintainer
+  machine (docs/security-tests.md, "Provider data"). A tool that needs a host outside its set is refused with the fix shown.
+
 ### Behaviour change: the sandbox's network starts at level `tool` (egress-policy)
 
 - **The default egress level is `tool`.** Before, the sandbox could open a connection to any public address and resolve any
