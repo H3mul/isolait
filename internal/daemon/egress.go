@@ -20,6 +20,7 @@ const maxChanges = 20
 type EgressStatus struct {
 	Level     string               `json:"level"`
 	LevelFrom string               `json:"level_from,omitempty"`
+	Learn     bool                 `json:"learn,omitempty"` // learn mode: records the names and connects of the session
 	Providers []config.ProviderUse `json:"providers,omitempty"`
 	Names     []string             `json:"names,omitempty"` // the tool set's host names
 	Allow     []string             `json:"allow"`
@@ -33,7 +34,7 @@ func newEgressStatus(e config.EgressConfig) EgressStatus {
 	if level == "" {
 		level = string(netd.DefaultLevel)
 	}
-	return EgressStatus{Level: level, LevelFrom: e.LevelFrom, Providers: e.Providers, Names: e.Names,
+	return EgressStatus{Level: level, LevelFrom: e.LevelFrom, Learn: e.Learn, Providers: e.Providers, Names: e.Names,
 		Allow: append([]string{}, e.Allow...), Deny: append([]string{}, e.Deny...)}
 }
 
@@ -121,4 +122,15 @@ func EgressChange(base, id, verb, arg string) (EgressStatus, error) {
 	}
 	var st EgressStatus
 	return st, json.Unmarshal(resp.Data, &st)
+}
+
+// LearnLog returns a session's learn-mode recording, most recent first. It fails for a session that is not in learn
+// mode.
+func LearnLog(base, id string) ([]netd.Learned, error) {
+	resp, err := ctl.Call(session.SocketPath(base, id), ctl.Request{Op: "egress-learn"})
+	if err != nil {
+		return nil, err
+	}
+	var recs []netd.Learned
+	return recs, json.Unmarshal(resp.Data, &recs)
 }

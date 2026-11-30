@@ -219,6 +219,9 @@ func Run(spec Spec) error {
 	}
 	defer cl.Close()
 	defer engine.stop()
+	if spec.Egress.Record != "" {
+		defer writeRecording(spec.Egress.Record, engine) // runs before the engine stops: its recording is still there
+	}
 
 	argv := append([]string{bins.AgentPath}, spec.Agent[1:]...)
 	tm := newTerminals(cl, argv, env, dst)
@@ -297,6 +300,8 @@ func Run(spec Spec) error {
 			st.mu.Lock()
 			defer st.mu.Unlock()
 			return "unmounted", hm.Remove(r.Args[0], r.Args[1] == "force")
+		case "egress-learn": // the learn-mode recording
+			return engine.learned()
 		case "egress": // args: "allow" or "deny", then a level, host:NAME or cidr:RANGE
 			if len(r.Args) != 2 {
 				return nil, fmt.Errorf("egress needs allow or deny and an argument")
@@ -344,4 +349,18 @@ func Run(spec Spec) error {
 	srv.Close()
 	syscall.Unmount(stage, syscall.MNT_DETACH) // lazy: takes the workspace and mask mounts below it along
 	return session.Remove(spec.RuntimeBase, spec.ID)
+}
+
+// writeRecording saves a learn-mode session's recording as JSON, readable only by the user (0600). A failure is reported
+// on the session's stderr; the session is already ending.
+func writeRecording(path string, n *netEngine) {
+	recs, err := n.learned()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "egress: the recording could not be read: %v\n", err)
+		return
+	}
+	b, _ := json.MarshalIndent(recs, "", "  ")
+	if err := profile.WriteAtomic(path, append(b, '\n'), 0o600); err != nil {
+		fmt.Fprintf(os.Stderr, "egress: the recording could not be written to %s: %v\n", path, err)
+	}
 }

@@ -116,3 +116,20 @@ func TestAllowAndDenyEgressExpandProviderNames(t *testing.T) {
 		t.Errorf("sequence %v, want %v", got, want)
 	}
 }
+
+// The learn start line says what learn mode does; a recording file is named when one is asked for.
+func TestLearnStartLine(t *testing.T) {
+	lines := egressLines(config.EgressConfig{Level: "internet", Learn: true, Record: "/tmp/r.json"}, nil)
+	if !strings.HasPrefix(lines[0], "egress: learn (internet, recording): nothing is refused") || !strings.Contains(lines[0], "/tmp/r.json") {
+		t.Errorf("learn start line: %q", lines[0])
+	}
+}
+
+// --egress-record needs --egress learn, and that is refused before anything starts.
+func TestEgressRecordNeedsLearn(t *testing.T) {
+	d, _ := testDeps(t)
+	_, err := run(t, d, "start", "--egress-record", "/tmp/r.json", "sh")
+	if err == nil || !strings.Contains(err.Error(), "--egress learn") {
+		t.Errorf("--egress-record without learn: %v", err)
+	}
+}

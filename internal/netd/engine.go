@@ -38,6 +38,7 @@ type Config struct {
 	Dial     func(ctx context.Context, network, address string) (net.Conn, error)
 	MaxConns int                              // concurrent forwarded connections (default 512)
 	Logf     func(format string, args ...any) // refusals and failures; nil discards
+	Learn    bool                             // learn mode: record the names asked and the connects made
 }
 
 // Engine is the user-space network stack behind the sandbox's device.
@@ -52,6 +53,7 @@ type Engine struct {
 	flows  map[*flow]struct{} // established forwarded connections
 
 	refusals *refusalTable // what the policy refused, for status
+	learn    *recorder     // learn mode's recording; nil unless Config.Learn
 }
 
 // New starts the engine on a link endpoint (an Ethernet tap in production). It owns the gateway address,
@@ -68,6 +70,9 @@ func New(link stack.LinkEndpoint, cfg Config) (*Engine, error) {
 		cfg.Logf = func(string, ...any) {}
 	}
 	e := &Engine{cfg: cfg, sem: make(chan struct{}, cfg.MaxConns), flows: map[*flow]struct{}{}, refusals: newRefusalTable()}
+	if cfg.Learn {
+		e.learn = newRecorder()
+	}
 	if e.cfg.Dial == nil {
 		e.cfg.Dial = newDialer(cfg.Policy).DialContext
 	}
@@ -150,6 +155,8 @@ func (e *Engine) onTCP(r *tcp.ForwarderRequest) {
 		go e.dnsTCP(gonet.NewTCPConn(&wq, ep))
 		return
 	}
+	names, live := e.cfg.Policy.grants.lookup(dst)
+	e.learnConnect(dst, port, names, live)
 	if err := e.cfg.Policy.Check(dst); err != nil {
 		e.cfg.Logf("refused tcp: %v", err)
 		var be *BlockedError
@@ -166,7 +173,6 @@ func (e *Engine) onTCP(r *tcp.ForwarderRequest) {
 		r.Complete(true)
 		return
 	}
-	names, _ := e.cfg.Policy.grants.lookup(dst)
 	go func() {
 		defer func() { <-e.sem }()
 		e.forward(r, dst, port, names)
@@ -195,41 +201,56 @@ func (e *Engine) forward(r *tcp.ForwarderRequest, dst netip.Addr, port uint16, n
 	guest := gonet.NewTCPConn(&wq, ep)
 	f := &flow{dst: dst, names: names, stop: func() { up.Close(); guest.Close() }}
 	if e.track(f) {
-		proxy(up, guest)
+		out, in := proxy(up, guest)
+		e.learnBytes(dst, port, out, in)
 	}
 	e.untrack(f)
 }
 
 type closeWriter interface{ CloseWrite() error }
 
-// proxy copies both ways until both directions end; a read error ends both at once.
-func proxy(up net.Conn, guest *gonet.TCPConn) {
-	type result struct{ err error }
+// proxy copies both ways until both directions end; a read error ends both at once. It returns the bytes copied
+// from the guest to the host and back.
+func proxy(up net.Conn, guest *gonet.TCPConn) (out, in int64) {
+	type result struct {
+		n      int64
+		err    error
+		upward bool
+	}
 	done := make(chan result, 2)
 	go func() {
-		_, err := io.Copy(up, guest)
+		n, err := io.Copy(up, guest)
 		if cw, ok := up.(closeWriter); ok && err == nil {
 			cw.CloseWrite()
 		}
-		done <- result{err}
+		done <- result{n, err, true}
 	}()
 	go func() {
-		_, err := io.Copy(guest, up)
+		n, err := io.Copy(guest, up)
 		if err == nil {
 			guest.CloseWrite()
 		}
-		done <- result{err}
+		done <- result{n, err, false}
 	}()
+	add := func(r result) {
+		if r.upward {
+			out += r.n
+		} else {
+			in += r.n
+		}
+	}
 	first := <-done
+	add(first)
 	if first.err != nil {
 		up.Close()
 		guest.Close()
-		<-done
-		return
+		add(<-done)
+		return out, in
 	}
-	<-done
+	add(<-done)
 	up.Close()
 	guest.Close()
+	return out, in
 }
 
 // ---- UDP: DNS to the gateway only ----

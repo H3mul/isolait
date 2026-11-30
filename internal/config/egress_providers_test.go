@@ -230,3 +230,22 @@ func TestVariablesNotForwardedAreNotRead(t *testing.T) {
 		t.Errorf("notices = %v", notices)
 	}
 }
+
+// Learn mode is a flag only: no configuration file can start a session in it, and the error says so.
+func TestLearnIsFlagOnlyInEveryFile(t *testing.T) {
+	if _, err := Parse("global", []byte(`egress = "learn"`)); err == nil || !strings.Contains(err.Error(), "flag-only") {
+		t.Errorf("global config: %v", err)
+	}
+	f := newFixture(t, "", "")
+	trustWorkspace(t, f, `egress = "learn"`)
+	f.writeWorkspace(t, `egress = "learn"`)
+	if _, err := f.load(t, Layer{}); err == nil || !strings.Contains(err.Error(), "flag-only") {
+		t.Errorf("workspace config: %v", err)
+	}
+	p := newFixture(t, "", "")
+	writeProfile(t, p.paths.GlobalDir, "work", `egress = "learn"`)
+	makeProfile(t, p, "work")
+	if _, err := p.load(t, Layer{Profile: ptr("work")}); err == nil || !strings.Contains(err.Error(), "flag-only") {
+		t.Errorf("profile: %v", err)
+	}
+}

@@ -94,6 +94,9 @@ type EgressConfig struct {
 	Providers   []ProviderUse // the providers the session selected and why (set by Result.Egress)
 	Names       []string      // the tool set's host names: the providers' hosts and introspected base URLs
 	LevelFrom   string        // where the level came from: a layer's label, or "default"
+	Learn       bool          // learn mode (a flag only): the engine records what the session asks for and connects to
+	Record      string        // learn mode: the file the recording is written to at the session's end (0600), or ""
+	SafeNames   []string      // learn mode: the safe set's host names, for the verdicts a safe level would give
 }
 
 // ProviderUse is a selected provider and the sources that selected it, as the start line and status print them.
@@ -270,6 +273,9 @@ func (l Layer) validate(src string) error {
 func (l Layer) validateEgress(src string) error {
 	bad := func(key, why string) error { return fmt.Errorf("%s: key %q: %s", src, key, why) }
 	if l.Egress != nil {
+		if *l.Egress == "learn" {
+			return bad("egress", "learn mode is flag-only (--egress learn); a configuration file cannot start a session in learn mode")
+		}
 		if _, err := netd.ParseLevel(*l.Egress); err != nil {
 			return bad("egress", err.Error())
 		}

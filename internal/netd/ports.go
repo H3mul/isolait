@@ -277,6 +277,17 @@ func ServeControl(r io.Reader, w io.Writer, f *PortForwarder, eng *Engine) {
 			} else {
 				reply("err port %d is not open", p)
 			}
+		case "learned": // the learn-mode recording, as one line of JSON
+			if eng == nil {
+				reply("err learned is not available here")
+				continue
+			}
+			if eng.learn == nil {
+				reply("err learn mode is off for this session")
+				continue
+			}
+			b, _ := json.Marshal(eng.Learned())
+			reply("ok %s", b)
 		case "refusals": // the most recent refusals, as one line of JSON
 			if eng == nil {
 				reply("err refusals are not available here")

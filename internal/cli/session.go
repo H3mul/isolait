@@ -145,7 +145,11 @@ func statusCmd(d deps) *cobra.Command {
 				fmt.Fprintf(w, "  %-28s %s  (%s)\n", m.Path, m.Mode, m.Src)
 			}
 			fmt.Fprintf(w, "tool roots  %s\nports       %s\nenv         %s\n", orNone(st.Roots), orNone(intsToStrings(st.Ports)), orNone(st.EnvNames))
-			fmt.Fprintf(w, "egress      %s + %d allowed, %d denied\n", st.Egress.Level, len(st.Egress.Allow), len(st.Egress.Deny))
+			if st.Egress.Learn {
+				fmt.Fprintf(w, "egress      learn (internet, recording)\n")
+			} else {
+				fmt.Fprintf(w, "egress      %s + %d allowed, %d denied\n", st.Egress.Level, len(st.Egress.Allow), len(st.Egress.Deny))
+			}
 			for _, a := range st.Egress.Allow {
 				fmt.Fprintf(w, "  allow     %s\n", a)
 			}
@@ -215,7 +219,7 @@ func killServerCmd(d deps) *cobra.Command {
 func startCmd(d deps) *cobra.Command {
 	var ro, inheritEnv, inheritPath, allowUserns, detached, ephemeral bool
 	var envNames, egressAllow, egressDeny, egressProviders []string
-	var egressLevel, profileName string
+	var egressLevel, egressRecord, profileName string
 	cmd := &cobra.Command{
 		Use:   "start [flags] [agent [args...]]",
 		Short: "Start a sandboxed session in the current directory",
@@ -247,6 +251,13 @@ func startCmd(d deps) *cobra.Command {
 			if cmd.Flags().Changed("allow-userns") {
 				flags.AllowUserns = &allowUserns
 			}
+			learn := egressLevel == "learn" // flag-only: runs at level internet with the recording on
+			if learn {
+				egressLevel = string(netd.LevelInternet)
+			}
+			if egressRecord != "" && !learn {
+				return fmt.Errorf("--egress-record needs --egress learn")
+			}
 			if cmd.Flags().Changed("egress") {
 				flags.Egress = &egressLevel
 			}
@@ -258,6 +269,15 @@ func startCmd(d deps) *cobra.Command {
 			eg, notices, err := res.Egress(filepath.Base(args[0]), os.LookupEnv)
 			if err != nil {
 				return err
+			}
+			if learn {
+				record := ""
+				if egressRecord != "" {
+					if record, err = filepath.Abs(egressRecord); err != nil {
+						return err
+					}
+				}
+				eg = res.Learn(eg, record)
 			}
 			res.Config.Egress = eg
 			if err := preflight.Run(preflight.System()); err != nil {
@@ -362,6 +382,7 @@ func startCmd(d deps) *cobra.Command {
 	cmd.Flags().BoolVar(&ro, "ro", false, "mount the starting directory read-only")
 	cmd.Flags().StringArrayVar(&envNames, "env", nil, "forward this host environment variable into the sandbox (repeatable)")
 	cmd.Flags().StringArrayVar(&egressProviders, "egress-provider", nil, "select an egress provider by name (repeatable; see isolait egress providers)")
+	cmd.Flags().StringVar(&egressRecord, "egress-record", "", "with --egress learn: also write the recording to this file when the session ends (0600)")
 	cmd.Flags().BoolVar(&inheritEnv, "inherit-env", false, "forward the whole host environment (agent sockets are still withheld)")
 	cmd.Flags().BoolVar(&inheritPath, "inherit-path", false, "also expose host PATH directories under /usr/local, /opt and your home")
 	cmd.Flags().BoolVar(&allowUserns, "allow-userns", false, "allow nested user namespaces in the sandbox (weakens isolation)")
@@ -405,6 +426,12 @@ func egressLine(e config.EgressConfig) string {
 // sources that selected it, then the notices (introspected base URLs and what was refused from them).
 func egressLines(e config.EgressConfig, notices []string) []string {
 	lines := []string{egressLine(e)}
+	if e.Learn {
+		lines[0] = "egress: learn (internet, recording): nothing is refused; the names and connects of this session are kept in memory only"
+		if e.Record != "" {
+			lines[0] += " and written to " + e.Record + " at its end"
+		}
+	}
 	for _, p := range e.Providers {
 		lines = append(lines, fmt.Sprintf("egress: provider %s (from %s)", p.Name, strings.Join(p.From, "; ")))
 	}

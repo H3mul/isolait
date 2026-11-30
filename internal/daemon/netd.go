@@ -140,6 +140,16 @@ func startNetEngine(exe string, pid int, test *NetTest, egress config.EgressConf
 }
 
 // refusals asks the engine for its most recent refusals; a session whose engine is gone shows none.
+// learned returns the engine's learn-mode recording (empty when learn mode is off).
+func (n *netEngine) learned() ([]netd.Learned, error) {
+	out, err := n.command("learned")
+	if err != nil {
+		return nil, err
+	}
+	var r []netd.Learned
+	return r, json.Unmarshal([]byte(out), &r)
+}
+
 func (n *netEngine) refusals() []netd.Refusal {
 	out, err := n.command("refusals")
 	if err != nil {
@@ -167,6 +177,12 @@ func egressArgs(e config.EgressConfig) []string {
 	}
 	for _, n := range e.Names {
 		args = append(args, "--egress-name", n)
+	}
+	if e.Learn {
+		args = append(args, "--egress-learn")
+	}
+	for _, n := range e.SafeNames {
+		args = append(args, "--egress-safe-name", n)
 	}
 	return args
 }

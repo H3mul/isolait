@@ -30,6 +30,7 @@ type Options struct {
 	PermitLoopback bool              // let the engine's own dials reach loopback, for the fixtures
 
 	Egress Settings // the session's egress policy
+	Learn  bool     // learn mode: the engine records the names and connects (see learn.go)
 
 	// OnEngine is called with the engine once it exists, before it serves traffic; the control channel attaches here.
 	OnEngine func(*Engine)
@@ -79,7 +80,7 @@ func RunStage2(o Options, tapFD int, stop <-chan struct{}) error {
 	if err != nil {
 		return err
 	}
-	cfg := Config{Policy: pol, Gateway: GatewayAddr, Upstream: up, Logf: o.Logf}
+	cfg := Config{Policy: pol, Gateway: GatewayAddr, Upstream: up, Logf: o.Logf, Learn: o.Learn}
 	if o.PermitLoopback {
 		pol.permit = func(a netip.Addr) bool { return a.IsLoopback() }
 	}
@@ -125,11 +126,13 @@ func Main(args []string, stdin io.Reader, stderr io.Writer) error {
 	stage2 := fs.Bool("stage2", false, "INTERNAL: the re-executed, capability-reduced stage")
 	tapFD := fs.Int("tap-fd", -1, "INTERNAL: the tap created by stage 1")
 	egress := fs.String("egress", string(DefaultLevel), "the sandbox's egress level: tool, safe, internet or lan")
-	var egressAllow, egressDeny, egressWildcardsOK, egressNames repeated
+	var egressAllow, egressDeny, egressWildcardsOK, egressNames, egressSafeNames repeated
+	egressLearn := fs.Bool("egress-learn", false, "record the names and connects of this session (learn mode)")
 	fs.Var(&egressAllow, "egress-allow", "an allow entry (repeatable)")
 	fs.Var(&egressDeny, "egress-deny", "a deny entry (repeatable)")
 	fs.Var(&egressWildcardsOK, "egress-wildcards-ok", "a user-content wildcard the user accepted (repeatable)")
 	fs.Var(&egressNames, "egress-name", "a host name of the tool set, from a provider (repeatable)")
+	fs.Var(&egressSafeNames, "egress-safe-name", "a host name of the curated safe set (repeatable; learn mode's verdicts)")
 	testDNS := fs.String("test-dns", "", "TEST ONLY: resolve through this host:port")
 	testLoop := fs.Bool("test-permit-loopback", false, "TEST ONLY: let the engine dial loopback")
 	var routes routeFlags
@@ -139,6 +142,9 @@ func Main(args []string, stdin io.Reader, stderr io.Writer) error {
 	}
 	policy, err := NewSettings(*egress, egressAllow, egressDeny, egressWildcardsOK, egressNames)
 	if err != nil {
+		return fmt.Errorf("netd: the egress policy: %w", err)
+	}
+	if policy.SafeNames, err = ParseNames(egressSafeNames); err != nil {
 		return fmt.Errorf("netd: the egress policy: %w", err)
 	}
 
@@ -167,7 +173,7 @@ func Main(args []string, stdin io.Reader, stderr io.Writer) error {
 		return errors.New("netd: --tap-fd is required in stage 2")
 	}
 	o := Options{NetnsPath: *netns, ResolvConf: *resolv, DNSUpstream: *testDNS, PermitLoopback: *testLoop, Routes: routes.m,
-		Egress: policy, Logf: func(f string, a ...any) { fmt.Fprintf(stderr, "netd: "+f+"\n", a...) }}
+		Egress: policy, Learn: *egressLearn, Logf: func(f string, a ...any) { fmt.Fprintf(stderr, "netd: "+f+"\n", a...) }}
 	if *readyFD >= 0 {
 		o.Ready = os.NewFile(uintptr(*readyFD), "ready")
 	}

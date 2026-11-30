@@ -209,3 +209,17 @@ func (r Result) Egress(command string, forwarded func(string) (string, bool)) (E
 	eg.Providers, eg.Names = uses, names
 	return eg, notices, nil
 }
+
+// Learn turns a composed policy into learn mode: the level is whatever the flags set (internet), the recording is on,
+// and the curated safe set is kept apart so the recording can say what the safe level would have refused.
+func (r Result) Learn(eg EgressConfig, record string) EgressConfig {
+	eg.Learn, eg.Record = true, record
+	eg.SafeNames = nil
+	for _, n := range r.catalog.SafeSet() {
+		p, _ := r.catalog.Lookup(n)
+		for _, h := range p.Hosts {
+			eg.SafeNames = append(eg.SafeNames, h.Text)
+		}
+	}
+	return eg
+}

@@ -428,6 +428,7 @@ func (e *Engine) relayAnswer(q, resp []byte) bool {
 		var a answer
 		if a, err = parseAnswer(resp, binary.BigEndian.Uint16(q), name); err == nil {
 			p.grants.add(a.addrs, a.names, a.ttl)
+			e.learnDNS(name, a.addrs)
 			return true
 		}
 	}

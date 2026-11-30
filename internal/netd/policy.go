@@ -5,6 +5,7 @@
 package netd
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -62,6 +63,7 @@ type Settings struct {
 	Allow       []Rule
 	Deny        []Rule
 	Names       []Rule   // the tool set's host names (at levels tool and safe, the only names the DNS filter answers)
+	SafeNames   []Rule   // the curated safe set's host names: added at level safe; learn mode uses them for its verdicts
 	WildcardsOK []string // egress_allow_wildcards_ok: user-content entries accepted by the user
 }
 
@@ -93,17 +95,27 @@ func NewSettings(level string, allow, deny, wildcardsOK, names []string) (Settin
 		}
 		s.Deny = append(s.Deny, r)
 	}
-	for _, e := range names {
+	var err error
+	if s.Names, err = ParseNames(names); err != nil {
+		return Settings{}, err
+	}
+	return s, nil
+}
+
+// ParseNames validates host names of a provider set (the tool set or the safe set): each must be a host name.
+func ParseNames(list []string) ([]Rule, error) {
+	var out []Rule
+	for _, e := range list {
 		r, err := ParseRule(e)
 		switch {
 		case err != nil:
-			return Settings{}, fmt.Errorf("the tool set: %w", err)
+			return nil, fmt.Errorf("the tool set: %w", err)
 		case !r.IsName():
-			return Settings{}, fmt.Errorf("the tool set holds host names; %q is an address", e)
+			return nil, fmt.Errorf("the tool set holds host names; %q is an address", e)
 		}
-		s.Names = append(s.Names, r)
+		out = append(out, r)
 	}
-	return s, nil
+	return out, nil
 }
 
 // Policy decides which destinations the sandbox may reach. It is applied twice to every connection: on the
@@ -126,6 +138,7 @@ type Policy struct {
 	allow       []Rule
 	deny        []Rule
 	names       []Rule
+	safeNames   []Rule
 	wildcardsOK []string
 	grants      *grantTable // the addresses handed out for names, by the DNS answers
 
@@ -143,7 +156,7 @@ func NewPolicy(hostAddrs []netip.Addr, gateway netip.Addr, s Settings) (*Policy,
 		return nil, fmt.Errorf("netd: %q is not an egress level", s.Level)
 	}
 	p := &Policy{host: map[netip.Addr]bool{}, gateway: gateway.Unmap(), level: s.Level, allow: s.Allow, deny: s.Deny, names: s.Names,
-		wildcardsOK: s.WildcardsOK, grants: newGrantTable()}
+		safeNames: s.SafeNames, wildcardsOK: s.WildcardsOK, grants: newGrantTable()}
 	for _, a := range hostAddrs {
 		p.host[a.Unmap()] = true
 	}
@@ -191,8 +204,13 @@ func (p *Policy) stillPermits(addr netip.Addr, names []string) error {
 	return p.decide(addr, names, true)
 }
 
-// decide applies the whole policy to a destination. The caller holds mu.
+// decide applies the whole policy to a destination at the policy's level. The caller holds mu.
 func (p *Policy) decide(addr netip.Addr, names []string, live bool) error {
+	return p.decideAt(p.level, addr, names, live)
+}
+
+// decideAt applies the policy to a destination as level l would. The caller holds mu.
+func (p *Policy) decideAt(l Level, addr netip.Addr, names []string, live bool) error {
 	a := addr.Unmap() // an IPv4-mapped IPv6 address is judged as the IPv4 address it carries
 	if p.permit != nil && p.permit(a) {
 		return nil
@@ -210,7 +228,7 @@ func (p *Policy) decide(addr netip.Addr, names []string, live bool) error {
 	if class == classAlways {
 		return &BlockedError{a, why}
 	}
-	return p.evaluate(a, names, live, class, why)
+	return p.evaluate(l, a, names, live, class, why)
 }
 
 // setLevel changes the level and reports whether the change narrows the policy.
@@ -258,7 +276,7 @@ func classify(a netip.Addr) (rangeClass, string) {
 
 // evaluate applies steps 2 to 4 of the policy to an address that is not always blocked. names are the host names
 // the address was handed out for; live says whether that grant has not lapsed.
-func (p *Policy) evaluate(a netip.Addr, names []string, live bool, class rangeClass, why string) error {
+func (p *Policy) evaluate(l Level, a netip.Addr, names []string, live bool, class rangeClass, why string) error {
 	for _, r := range p.deny {
 		if r.MatchAddr(a) || anyName(names, r.MatchName) {
 			return &BlockedError{a, "denied by egress_deny"}
@@ -269,7 +287,7 @@ func (p *Policy) evaluate(a netip.Addr, names []string, live bool, class rangeCl
 			return nil
 		}
 	}
-	switch p.level {
+	switch l {
 	case LevelInternet:
 		if class == classPrivate {
 			return &BlockedError{a, why}
@@ -283,10 +301,10 @@ func (p *Policy) evaluate(a netip.Addr, names []string, live bool, class rangeCl
 	if class == classPrivate {
 		return &BlockedError{a, why}
 	}
-	if live && anyName(names, p.nameAllowed) {
+	if live && anyName(names, func(h string) bool { return p.nameAllowedAt(h, l) }) {
 		return nil
 	}
-	return &BlockedError{a, "direct address at level " + string(p.level)}
+	return &BlockedError{a, "direct address at level " + string(l)}
 }
 
 func anyName(names []string, match func(string) bool) bool {
@@ -301,12 +319,22 @@ func anyName(names []string, match func(string) bool) bool {
 // filtersNames reports whether the DNS filter answers only allowed names: levels tool and safe. The caller holds mu.
 func (p *Policy) filtersNames() bool { return p.level == LevelTool || p.level == LevelSafe }
 
-// nameAllowed reports whether host (lowercase, no trailing dot) is in the tool set or named by an allow entry. The
-// caller holds mu.
-func (p *Policy) nameAllowed(host string) bool {
+// nameAllowed reports whether host (lowercase, no trailing dot) is allowed at the policy's level. The caller holds mu.
+func (p *Policy) nameAllowed(host string) bool { return p.nameAllowedAt(host, p.level) }
+
+// nameAllowedAt reports whether host is in the tool set, named by an allow entry, or (at level safe) in the safe set.
+// The caller holds mu.
+func (p *Policy) nameAllowedAt(host string, l Level) bool {
 	for _, r := range p.names {
 		if r.MatchName(host) {
 			return true
+		}
+	}
+	if l == LevelSafe {
+		for _, r := range p.safeNames {
+			if r.MatchName(host) {
+				return true
+			}
 		}
 	}
 	for _, r := range p.allow {
@@ -315,6 +343,32 @@ func (p *Policy) nameAllowed(host string) bool {
 		}
 	}
 	return false
+}
+
+// verdictName is what level l's policy would say about a DNS name, for learn mode: "allowed", or "refused: why".
+func (p *Policy) verdictName(host string, l Level) string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	switch {
+	case p.nameDenied(host):
+		return "refused: denied by egress_deny"
+	case p.nameAllowedAt(host, l):
+		return "allowed"
+	case l == LevelSafe:
+		return "refused: not in the tool or safe set"
+	}
+	return "refused: not in the tool set"
+}
+
+// verdictConnect is what level l's policy would say about a connect to addr reached through names, for learn mode.
+func (p *Policy) verdictConnect(addr netip.Addr, names []string, live bool, l Level) string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	var be *BlockedError
+	if err := p.decideAt(l, addr, names, live); errors.As(err, &be) {
+		return "refused: " + be.Why
+	}
+	return "allowed"
 }
 
 // nameDenied reports whether a deny entry names host. The caller holds mu.
