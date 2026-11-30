@@ -596,10 +596,11 @@ func egressChangeCmd(d deps, verb string) *cobra.Command {
 		"deny":  "Narrow the running session's network: a level (one step down), a host name or an address range; deny wins over every allow",
 	}[verb]
 	c := &cobra.Command{
-		Use: "egress [level|host:NAME|cidr:RANGE]...", Short: short, Args: cobra.ArbitraryArgs,
+		Use: "egress [level|provider|host:NAME|cidr:RANGE]...", Short: short, Args: cobra.ArbitraryArgs,
 		Long: "Changes the network policy of a running session, without a restart. A level is tool, safe, internet or lan:\n" +
 			"`allow egress LEVEL` raises the level; `deny egress LEVEL` lowers it to the level below LEVEL (`deny egress lan`\n" +
-			"returns to internet). `host:NAME` and `cidr:RANGE` add an allow entry (or a deny entry with deny). Changes are\n" +
+			"returns to internet). `host:NAME` and `cidr:RANGE` add an allow entry (or a deny entry with deny); a provider name\n" +
+			"(`isolait egress providers`) adds each host of its set. Changes are\n" +
 			"logged with the session and shown by `isolait status`.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
@@ -609,8 +610,26 @@ func egressChangeCmd(d deps, verb string) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			p, err := d.paths()
+			if err != nil {
+				return err
+			}
+			cat, err := config.LoadCatalog(p)
+			if err != nil {
+				return err
+			}
 			w := cmd.OutOrStdout()
 			for _, a := range args {
+				if pr, ok := cat.Lookup(a); ok { // a provider name: one host entry per host of the set
+					var st daemon.EgressStatus
+					for _, h := range pr.Hosts {
+						if st, err = daemon.EgressChange(base, id, verb, "host:"+h.Text); err != nil {
+							return err
+						}
+					}
+					fmt.Fprintf(w, "%s egress %s (%d hosts) in session %s: egress %s, %d allowed, %d denied\n", verb, a, len(pr.Hosts), id, st.Level, len(st.Allow), len(st.Deny))
+					continue
+				}
 				st, err := daemon.EgressChange(base, id, verb, a)
 				if err != nil {
 					return err

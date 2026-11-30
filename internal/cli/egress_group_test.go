@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -89,5 +90,29 @@ func TestEgressStatusShowsSources(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("status lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+// `allow egress NAME` and `deny egress NAME` send one host entry per host of the provider, in the order of the set.
+func TestAllowAndDenyEgressExpandProviderNames(t *testing.T) {
+	d, base := testDeps(t)
+	id, requests := egressSession(t, base, daemon.EgressStatus{Level: "tool"})
+	if _, err := run(t, d, "allow", "egress", "anthropic", "--sid", id); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{{"allow", "host:api.anthropic.com"}, {"allow", "host:console.anthropic.com"}, {"allow", "host:claude.ai"}}
+	if got := requests(); !reflect.DeepEqual(got, want) {
+		t.Errorf("allow egress anthropic sent %v, want %v", got, want)
+	}
+	if _, err := run(t, d, "deny", "egress", "anthropic", "--sid", id); err != nil {
+		t.Fatal(err)
+	}
+	// a name that is not a provider goes to the daemon as written, which refuses it
+	if _, err := run(t, d, "allow", "egress", "nope", "--sid", id); err != nil {
+		t.Fatal(err)
+	}
+	want = append(want, [][]string{{"deny", "host:api.anthropic.com"}, {"deny", "host:console.anthropic.com"}, {"deny", "host:claude.ai"}, {"allow", "nope"}}...)
+	if got := requests(); !reflect.DeepEqual(got, want) {
+		t.Errorf("sequence %v, want %v", got, want)
 	}
 }

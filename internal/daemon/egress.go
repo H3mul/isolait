@@ -85,7 +85,7 @@ func (s *sessionState) changeEgress(send func(line string) (string, error), id, 
 		}
 		what = verb + " " + arg
 	default:
-		return s.egress, fmt.Errorf("%q is not an egress level (tool, safe, internet or lan), host:NAME or cidr:RANGE", arg)
+		return s.egress, fmt.Errorf("%q is not an egress level (tool, safe, internet or lan), a provider name, host:NAME or cidr:RANGE", arg)
 	}
 	if _, err := send(cmd); err != nil {
 		return s.egress, err
