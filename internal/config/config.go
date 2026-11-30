@@ -37,6 +37,19 @@ type Layer struct {
 	EgressAllow            []string `toml:"egress_allow"`
 	EgressDeny             []string `toml:"egress_deny"`
 	EgressAllowWildcardsOK []string `toml:"egress_allow_wildcards_ok"` // global only
+
+	// egress providers: names selected in any tier (lists extend); the command table and the definitions are
+	// profile and global config only (the table) and global only (the definitions)
+	EgressProviders     []string                 `toml:"egress_providers"`
+	EgressToolProviders map[string][]string      `toml:"egress_tool_providers"`
+	EgressProvider      map[string]ProviderLayer `toml:"egress_provider"`
+}
+
+// ProviderLayer is one [egress_provider.NAME] table: a user's provider definition, or an extension of a shipped set
+// when NAME is shipped (global config only).
+type ProviderLayer struct {
+	Description *string  `toml:"description"`
+	Hosts       []string `toml:"hosts"`
 }
 
 // LimitsLayer is the [limits] table as written.
@@ -77,7 +90,15 @@ type EgressConfig struct {
 	Level       string
 	Allow       []string
 	Deny        []string
-	WildcardsOK []string // egress_allow_wildcards_ok (global config only)
+	WildcardsOK []string      // egress_allow_wildcards_ok (global config only)
+	Providers   []ProviderUse // the providers the session selected and why (set by Result.Egress)
+	Names       []string      // the tool set's host names: the providers' hosts and introspected base URLs
+}
+
+// ProviderUse is a selected provider and the sources that selected it, as the start line and status print them.
+type ProviderUse struct {
+	Name string
+	From []string
 }
 
 // Defaults returns the built-in configuration. Memory and CPU stay unset: a default cap would kill
@@ -201,6 +222,11 @@ func (l Layer) validate(src string) error {
 	if l.Leader != nil {
 		if _, err := term.ParseLeader(*l.Leader); err != nil {
 			return bad("leader", err.Error())
+		}
+	}
+	for _, cmd := range sortedCommands(l.EgressToolProviders) {
+		if cmd == "" || strings.ContainsAny(cmd, "/ \t") {
+			return bad("egress_tool_providers", fmt.Sprintf("%q is not a command name (a basename, without a path)", cmd))
 		}
 	}
 	for _, t := range l.Tools {

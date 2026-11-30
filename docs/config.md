@@ -34,6 +34,9 @@ is read: never sub-directories, never directories added later with `isolait moun
 | `egress_allow` | list of entries | none | Destinations allowed on top of the level: host names (`example.com`, `*.example.com`), IPv4 addresses and CIDR ranges; no schemes, ports or paths |
 | `egress_deny` | list of entries | none | Destinations never reached, at any level; deny wins over every allow |
 | `egress_allow_wildcards_ok` | list of entries | none | Wildcard entries under user-content platforms that the global config accepts (global config only) |
+| `egress_providers` | list of names | `[]` in a workspace or flags; `["anthropic", "openrouter"]` in a new profile | Named endpoint sets the session may reach at level `tool` (extends across tiers; `isolait egress providers` lists them) |
+| `egress_tool_providers` | table: command name to list of provider names | none | Overrides the command's provider mapping for that command name, e.g. `aider = ["openrouter"]` (profile and global config only; replaces the shipped entry for that name) |
+| `egress_provider` | table: provider name to `description` and `hosts` | none | Adds a provider, or extends a shipped one with more hosts (global config only; hosts follow the `egress_allow` grammar, no user-content platforms) |
 
 Example with every key:
 
@@ -52,6 +55,9 @@ egress = "tool"
 egress_allow = ["api.example.com", "*.example.org", "203.0.113.0/24"]
 egress_deny = ["tracker.example.net"]
 egress_allow_wildcards_ok = []
+egress_providers = ["anthropic"]
+egress_tool_providers = { aider = ["openrouter"] }
+egress_provider = { corp = { description = "company model gateway", hosts = ["llm.corp.example"] } }
 
 [limits]
 pids = 4096
@@ -76,13 +82,15 @@ global config directory only, so a repository can never define one:
   and `keys`: see the README's Profiles section for what they do and what they refuse.
 
 These keys are global-only, and a `profile.toml` that sets one is an error naming it: `leader`, `allow_userns`,
-`inherit_env`, `max_port_range`, `allow_sensitive_link`, `hints` and `egress_allow_wildcards_ok`. A profile cannot select
-a profile either. A profile may set `egress`, `egress_allow` and `egress_deny` (any level, `lan` included).
+`inherit_env`, `max_port_range`, `allow_sensitive_link`, `hints`, `egress_allow_wildcards_ok` and `egress_provider`. A profile
+cannot select a profile either. A profile may set `egress`, `egress_allow`, `egress_deny`, `egress_providers` and
+`egress_tool_providers` (any level, `lan` included).
 
 A trusted workspace config may select a profile (`profile = "work"`) but may not define profiles, `[[link]]` or
 `[[merge]]` entries, or `extends`; any of them is an error naming the key. `allow_sensitive_link`, `hints` and
-`egress_allow_wildcards_ok` are accepted only in the global config. A trusted workspace config may set `egress` to any
-level but `lan`, and may add `egress_allow` and `egress_deny` entries.
+`egress_allow_wildcards_ok` and `egress_provider` are accepted only in the global config. A trusted workspace config may set
+`egress` to any level but `lan`, and may add `egress_allow`, `egress_deny` and `egress_providers` entries; a workspace
+config with `egress_tool_providers` is an error (a repository must not change what a command name means).
 
 ## Egress
 

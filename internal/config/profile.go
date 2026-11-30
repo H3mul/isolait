@@ -14,7 +14,7 @@ import (
 
 // globalOnly are the keys a profile.toml may not set: they weaken isolation or describe the host, so only the
 // user's global config may carry them.
-var globalOnly = []string{"leader", "allow_userns", "inherit_env", "max_port_range", "allow_sensitive_link", "hints", "egress_allow_wildcards_ok"}
+var globalOnly = []string{"leader", "allow_userns", "inherit_env", "max_port_range", "allow_sensitive_link", "hints", "egress_allow_wildcards_ok", "egress_provider"}
 
 type profileToml struct {
 	Extends     *string      `toml:"extends"`
@@ -27,6 +27,9 @@ type profileToml struct {
 	Egress      *string      `toml:"egress"`
 	EgressAllow []string     `toml:"egress_allow"`
 	EgressDeny  []string     `toml:"egress_deny"`
+
+	EgressProviders     []string            `toml:"egress_providers"`
+	EgressToolProviders map[string][]string `toml:"egress_tool_providers"`
 }
 
 type linkToml struct {
@@ -73,7 +76,8 @@ func ParseProfile(src string, data []byte) (ProfileFile, error) {
 	}
 	bad := func(key, why string) error { return fmt.Errorf("%s: key %q: %s", src, key, why) }
 	pf := ProfileFile{Settings: Layer{Env: t.Env, Tools: t.Tools, InheritPath: t.InheritPath, Limits: t.Limits,
-		Egress: t.Egress, EgressAllow: t.EgressAllow, EgressDeny: t.EgressDeny}}
+		Egress: t.Egress, EgressAllow: t.EgressAllow, EgressDeny: t.EgressDeny,
+		EgressProviders: t.EgressProviders, EgressToolProviders: t.EgressToolProviders}}
 	if err := pf.Settings.validate(src); err != nil {
 		return ProfileFile{}, err
 	}
@@ -154,7 +158,11 @@ func readProfile(globalDir, name string) (ProfileFile, error) {
 	path := profile.ProfileToml(globalDir, name)
 	data, err := readRegular(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return ProfileFile{}, nil
+		if name != profile.Default || profile.Exists(globalDir, name) {
+			return ProfileFile{}, nil
+		}
+		// the default profile before its first use starts with the seed it will be created with
+		return ParseProfile(path, profile.SeedText())
 	}
 	if err != nil {
 		return ProfileFile{}, err

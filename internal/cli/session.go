@@ -214,7 +214,7 @@ func killServerCmd(d deps) *cobra.Command {
 
 func startCmd(d deps) *cobra.Command {
 	var ro, inheritEnv, inheritPath, allowUserns, detached, ephemeral bool
-	var envNames, egressAllow, egressDeny []string
+	var envNames, egressAllow, egressDeny, egressProviders []string
 	var egressLevel, profileName string
 	cmd := &cobra.Command{
 		Use:   "start [flags] [agent [args...]]",
@@ -250,11 +250,16 @@ func startCmd(d deps) *cobra.Command {
 			if cmd.Flags().Changed("egress") {
 				flags.Egress = &egressLevel
 			}
-			flags.EgressAllow, flags.EgressDeny = egressAllow, egressDeny
+			flags.EgressAllow, flags.EgressDeny, flags.EgressProviders = egressAllow, egressDeny, egressProviders
 			res, err := config.Load(p, wd, flags, trust.Open(p.StateDir))
 			if err != nil {
 				return err
 			}
+			eg, notices, err := res.Egress(filepath.Base(args[0]), os.LookupEnv)
+			if err != nil {
+				return err
+			}
+			res.Config.Egress = eg
 			if err := preflight.Run(preflight.System()); err != nil {
 				return err
 			}
@@ -266,7 +271,9 @@ func startCmd(d deps) *cobra.Command {
 				line += " (ephemeral)"
 			}
 			fmt.Fprintln(cmd.ErrOrStderr(), line)
-			fmt.Fprintln(cmd.ErrOrStderr(), egressLine(res.Config.Egress))
+			for _, l := range egressLines(res.Config.Egress, notices) {
+				fmt.Fprintln(cmd.ErrOrStderr(), l)
+			}
 			if res.Config.Hints && !ephemeral { // an ephemeral home is always made from the declared part: nothing to remind
 				if h, err := profileHint(p, res.Profile); err == nil && h != "" {
 					fmt.Fprintln(cmd.ErrOrStderr(), h) // before the agent starts: never inside its terminal
@@ -354,6 +361,7 @@ func startCmd(d deps) *cobra.Command {
 	cmd.Flags().BoolVarP(&detached, "detach", "d", false, "start the session without attaching to it")
 	cmd.Flags().BoolVar(&ro, "ro", false, "mount the starting directory read-only")
 	cmd.Flags().StringArrayVar(&envNames, "env", nil, "forward this host environment variable into the sandbox (repeatable)")
+	cmd.Flags().StringArrayVar(&egressProviders, "egress-provider", nil, "select an egress provider by name (repeatable; see isolait egress providers)")
 	cmd.Flags().BoolVar(&inheritEnv, "inherit-env", false, "forward the whole host environment (agent sockets are still withheld)")
 	cmd.Flags().BoolVar(&inheritPath, "inherit-path", false, "also expose host PATH directories under /usr/local, /opt and your home")
 	cmd.Flags().BoolVar(&allowUserns, "allow-userns", false, "allow nested user namespaces in the sandbox (weakens isolation)")
@@ -387,10 +395,20 @@ func refusalLines(w io.Writer, rs []netd.Refusal) {
 // egressLine is the start line that states the effective egress policy. With a level that reaches nothing unless an
 // entry names it, the line says the sandbox has no network and how to give it one.
 func egressLine(e config.EgressConfig) string {
-	if (e.Level == string(netd.LevelTool) || e.Level == string(netd.LevelSafe)) && len(e.Allow) == 0 {
+	if (e.Level == string(netd.LevelTool) || e.Level == string(netd.LevelSafe)) && len(e.Allow) == 0 && len(e.Names) == 0 {
 		return fmt.Sprintf("egress: %s with no endpoints: the sandbox has no network (allow a host with --egress-allow NAME, or use --egress internet)", e.Level)
 	}
 	return fmt.Sprintf("egress: %s + %d allowed, %d denied", e.Level, len(e.Allow), len(e.Deny))
+}
+
+// egressLines is the egress part of the start output: the policy line, one line per selected provider with the
+// sources that selected it, then the notices (introspected base URLs and what was refused from them).
+func egressLines(e config.EgressConfig, notices []string) []string {
+	lines := []string{egressLine(e)}
+	for _, p := range e.Providers {
+		lines = append(lines, fmt.Sprintf("egress: provider %s (from %s)", p.Name, strings.Join(p.From, "; ")))
+	}
+	return append(lines, notices...)
 }
 
 // checkWorkdir refuses starting directories that contain or sit inside isolait's own directories, or that are

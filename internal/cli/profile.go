@@ -207,20 +207,21 @@ func profileCreateCmd(d deps) *cobra.Command {
 				return fmt.Errorf("profile %q already exists", name)
 			}
 			dst := profile.DeclaredDir(p.GlobalDir, name)
-			if from != "" {
-				if !profile.Exists(p.GlobalDir, from) && from != profile.Default {
-					return fmt.Errorf("profile %q (--from) does not exist", from)
-				}
+			switch {
+			case from != "" && profile.Exists(p.GlobalDir, from):
 				if err := copyTree(profile.DeclaredDir(p.GlobalDir, from), dst); err != nil {
 					os.RemoveAll(dst)
 					return err
 				}
-			} else {
-				// the new profile starts empty; a seed for new profiles (for example egress providers) goes here
+			case from != "" && from != profile.Default:
+				return fmt.Errorf("profile %q (--from) does not exist", from)
+			default:
+				// a new profile starts with the shipped provider defaults in its profile.toml; --from default before
+				// the default profile's first use copies those
 				if err := os.MkdirAll(profile.DeclaredHome(p.GlobalDir, name), 0o755); err != nil {
 					return err
 				}
-				if err := profile.WriteAtomic(profile.ProfileToml(p.GlobalDir, name), nil, 0o644); err != nil {
+				if err := profile.SeedNew(p.GlobalDir, name); err != nil {
 					return err
 				}
 			}

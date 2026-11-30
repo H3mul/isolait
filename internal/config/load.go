@@ -48,6 +48,9 @@ type Result struct {
 	Warnings      []string
 	Profile       string // the profile the session uses
 	ProfileSource string // where the selection came from: --profile, .isolait/config, global config or default
+
+	tiers   []tier        // the layers, lowest precedence first (see Result.Egress)
+	catalog *netd.Catalog // the provider table in force
 }
 
 // Sources of the profile selection, as printed at start.
@@ -109,18 +112,15 @@ func Load(p Paths, workdir string, flags Layer, tr *trust.Store) (Result, error)
 		return Result{}, err
 	}
 	// precedence, lowest first: global config, profile chain (parent first), trusted workspace config, flags
-	var all []Layer
-	if global != nil {
-		all = append(all, *global)
+	res.tiers = tiersOf(global, gpath, chain, ws, wpath, flags, p.GlobalDir)
+	all := make([]Layer, len(res.tiers))
+	for i, t := range res.tiers {
+		all[i] = t.layer
 	}
-	for _, pf := range chain {
-		all = append(all, pf.Settings)
-	}
-	if ws != nil {
-		all = append(all, *ws)
-	}
-	all = append(all, flags)
 	if err := checkWildcards(all, global, chain, wpath, ws != nil, gpath, p.GlobalDir); err != nil {
+		return Result{}, err
+	}
+	if err := res.loadProviders(global, gpath); err != nil {
 		return Result{}, err
 	}
 	res.Config = Resolve(all...)
@@ -178,6 +178,10 @@ func ParseWorkspace(src string, data []byte) (Layer, error) {
 		return Layer{}, fmt.Errorf("%s: key %q is accepted only in the global config", src, "allow_sensitive_link")
 	case len(l.EgressAllowWildcardsOK) > 0:
 		return Layer{}, fmt.Errorf("%s: key %q is accepted only in the global config", src, "egress_allow_wildcards_ok")
+	case len(l.EgressToolProviders) > 0:
+		return Layer{}, fmt.Errorf("%s: key %q is accepted only in a profile or the global config: a workspace config cannot change what a command name means", src, "egress_tool_providers")
+	case len(l.EgressProvider) > 0:
+		return Layer{}, fmt.Errorf("%s: key %q is accepted only in the global config: provider definitions are global-only", src, "egress_provider")
 	case l.Egress != nil && *l.Egress == string(netd.LevelLan):
 		return Layer{}, fmt.Errorf("%s: key %q: the level lan is accepted only from flags, the global config or a profile, never from a workspace config", src, "egress")
 	}

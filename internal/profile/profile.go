@@ -63,8 +63,14 @@ func Ensure(globalDir, stateDir, name string) error {
 		return err
 	}
 	if name == Default {
+		fresh := !Exists(globalDir, name)
 		if err := os.MkdirAll(DeclaredHome(globalDir, name), 0o755); err != nil {
 			return err
+		}
+		if fresh {
+			if err := SeedNew(globalDir, name); err != nil {
+				return err
+			}
 		}
 	} else if !Exists(globalDir, name) {
 		return fmt.Errorf("profile %q does not exist; create it with `isolait profile create %s`", name, name)
@@ -103,4 +109,20 @@ func CleanRel(p string) (string, error) {
 func Seeded(stateDir, name string) bool {
 	_, err := os.Lstat(ManifestPath(stateDir, name))
 	return err == nil
+}
+
+// seedProfileToml is the profile.toml a newly created profile starts with: the shipped AI-provider defaults, written
+// out so they are visible and editable. Existing profiles are never rewritten with it.
+const seedProfileToml = `# Egress providers this profile's sessions may reach at level tool (isolait egress providers lists the sets).
+# Written when the profile was created; edit or empty the list.
+egress_providers = ["anthropic", "openrouter"]
+`
+
+// SeedText is the content of a newly created profile's profile.toml.
+func SeedText() []byte { return []byte(seedProfileToml) }
+
+// SeedNew writes the seeded profile.toml into a profile's declared directory, which must exist. The caller decides
+// that the profile is new; this never checks for an existing file.
+func SeedNew(globalDir, name string) error {
+	return WriteAtomic(ProfileToml(globalDir, name), SeedText(), 0o644)
 }

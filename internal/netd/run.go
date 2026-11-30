@@ -125,10 +125,11 @@ func Main(args []string, stdin io.Reader, stderr io.Writer) error {
 	stage2 := fs.Bool("stage2", false, "INTERNAL: the re-executed, capability-reduced stage")
 	tapFD := fs.Int("tap-fd", -1, "INTERNAL: the tap created by stage 1")
 	egress := fs.String("egress", string(DefaultLevel), "the sandbox's egress level: tool, safe, internet or lan")
-	var egressAllow, egressDeny, egressWildcardsOK repeated
+	var egressAllow, egressDeny, egressWildcardsOK, egressNames repeated
 	fs.Var(&egressAllow, "egress-allow", "an allow entry (repeatable)")
 	fs.Var(&egressDeny, "egress-deny", "a deny entry (repeatable)")
 	fs.Var(&egressWildcardsOK, "egress-wildcards-ok", "a user-content wildcard the user accepted (repeatable)")
+	fs.Var(&egressNames, "egress-name", "a host name of the tool set, from a provider (repeatable)")
 	testDNS := fs.String("test-dns", "", "TEST ONLY: resolve through this host:port")
 	testLoop := fs.Bool("test-permit-loopback", false, "TEST ONLY: let the engine dial loopback")
 	var routes routeFlags
@@ -136,7 +137,7 @@ func Main(args []string, stdin io.Reader, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	policy, err := NewSettings(*egress, egressAllow, egressDeny, egressWildcardsOK)
+	policy, err := NewSettings(*egress, egressAllow, egressDeny, egressWildcardsOK, egressNames)
 	if err != nil {
 		return fmt.Errorf("netd: the egress policy: %w", err)
 	}

@@ -336,6 +336,9 @@ M = [
      "./internal/netd", "TestRefusalTableIsBoundedAndDropsTheLeastRecentlySeen", False, 60),
     ("M158", "internal/netd/engine.go", "e.refusals.record(\"connect\", dst.String(), be.Why, connectFix(dst, be.Why))", "_ = be",
      "./internal/netd", "TestRefusalsFailFastAndAreRecorded", False, 60),
+    ("M160", "internal/config/load.go", "\tcase len(l.EgressToolProviders) > 0:\n\t\treturn Layer{}, fmt.Errorf(\"%s: key %q is accepted only in a profile or the global config",
+     "\tcase false && len(l.EgressToolProviders) > 0:\n\t\treturn Layer{}, fmt.Errorf(\"%s: key %q is accepted only in a profile or the global config",
+     "./internal/config", "TestProviderKeysByTier", False, 60),
     ("M159", "internal/netd/providers.go", "if u := userContentOf(r.Name); u != \"\" {", "if u := userContentOf(r.Name); u != \"\" && false {",
      "./internal/netd", "TestProviderRulesRefuseBadDefinitions", False, 60),
 ]

@@ -54,9 +54,9 @@ var blockedRanges = []struct {
 	{netip.MustParsePrefix("240.0.0.0/4"), "reserved or broadcast", classAlways},
 }
 
-// Settings is an egress policy as written: the level, the allow and deny entries, and the names of the tool set,
-// which the providers of the egress-providers change fill in. Names come from the caller; allow entries that name
-// hosts are allowed names too. The zero value is the default policy: level tool, nothing allowed.
+// Settings is an egress policy as written: the level, the allow and deny entries, and the names of the tool set (the
+// hosts of the selected providers and of introspected base URLs, computed by the CLI). Allow entries that name hosts
+// are allowed names too. The zero value is the default policy: level tool, nothing allowed.
 type Settings struct {
 	Level       Level
 	Allow       []Rule
@@ -67,7 +67,7 @@ type Settings struct {
 
 // NewSettings validates a policy's textual form (from the configuration or the command line) and returns it. The
 // level "" is the default. Every entry is checked here, in the engine, not only by the CLI that wrote it.
-func NewSettings(level string, allow, deny, wildcardsOK []string) (Settings, error) {
+func NewSettings(level string, allow, deny, wildcardsOK, names []string) (Settings, error) {
 	s := Settings{Level: DefaultLevel, WildcardsOK: wildcardsOK}
 	if level != "" {
 		l, err := ParseLevel(level)
@@ -92,6 +92,16 @@ func NewSettings(level string, allow, deny, wildcardsOK []string) (Settings, err
 			return Settings{}, err
 		}
 		s.Deny = append(s.Deny, r)
+	}
+	for _, e := range names {
+		r, err := ParseRule(e)
+		switch {
+		case err != nil:
+			return Settings{}, fmt.Errorf("the tool set: %w", err)
+		case !r.IsName():
+			return Settings{}, fmt.Errorf("the tool set holds host names; %q is an address", e)
+		}
+		s.Names = append(s.Names, r)
 	}
 	return s, nil
 }

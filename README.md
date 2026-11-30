@@ -67,7 +67,9 @@ agent detached and does not attach; in a terminal it attaches, see [Attach, deta
 ```console
 $ isolait start sh
 profile default (from default)
-egress: tool with no endpoints: the sandbox has no network (allow a host with --egress-allow NAME, or use --egress internet)
+egress: tool + 0 allowed, 0 denied
+egress: provider anthropic (from profile default)
+egress: provider openrouter (from profile default)
 started <sid> (detached)
 $ isolait list
 ID     STATE     PROFILE          WORKSPACES  AGE
@@ -107,6 +109,7 @@ before the agent command:
 | `--ephemeral` | Run in a throwaway home seeded from the profile's declared part; it is removed when the session ends and the profile's live home is never touched |
 | `--egress LEVEL` | Network level for this session: `tool` (the default: only what the tool needs), `safe`, `internet` or `lan` (see docs/config.md) |
 | `--egress-allow ENTRY` | Allow a host name (`example.com`, `*.example.com`), an address or a CIDR range for this session (repeatable) |
+| `--egress-provider NAME` | Select a named endpoint set (`isolait egress providers` lists them) for this session (repeatable) |
 | `--egress-deny ENTRY` | Deny a host name, address or CIDR range for this session; deny wins over every allow (repeatable) |
 
 `start` refuses `/`, your home directory and any directory that contains or sits inside isolait's own config,
@@ -433,11 +436,15 @@ $ isolait profile create personal --from work
 created profile personal
 $ isolait start --profile work sh
 profile work
-egress: tool with no endpoints: the sandbox has no network (allow a host with --egress-allow NAME, or use --egress internet)
+egress: tool + 0 allowed, 0 denied
+egress: provider anthropic (from profile work)
+egress: provider openrouter (from profile work)
 started <sid> (detached)
 $ isolait start --ephemeral --profile personal -d sh
 profile personal (ephemeral)
-egress: tool with no endpoints: the sandbox has no network (allow a host with --egress-allow NAME, or use --egress internet)
+egress: tool + 0 allowed, 0 denied
+egress: provider anthropic (from profile personal)
+egress: provider openrouter (from profile personal)
 started <sid> (detached)
 $ isolait stop <sid>
 stopped <sid>

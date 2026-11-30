@@ -165,6 +165,9 @@ func egressArgs(e config.EgressConfig) []string {
 	for _, w := range e.WildcardsOK {
 		args = append(args, "--egress-wildcards-ok", w)
 	}
+	for _, n := range e.Names {
+		args = append(args, "--egress-name", n)
+	}
 	return args
 }
 
