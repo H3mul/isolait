@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"text/tabwriter"
@@ -19,7 +20,7 @@ func egressCmd(d deps) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	cmd.AddCommand(egressProvidersCmd(d), egressStatusCmd(d))
+	cmd.AddCommand(egressProvidersCmd(d), egressStatusCmd(d), egressLogCmd(d))
 	return cmd
 }
 
@@ -100,4 +101,54 @@ func egressStatusCmd(d deps) *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// egressLogCmd prints a session's refusals (the denial table) or, with --learn, its learn-mode recording.
+func egressLogCmd(d deps) *cobra.Command {
+	var asJSON, learn bool
+	cmd := &cobra.Command{
+		Use: "log [SID]", Short: "Show a session's refusals, or with --learn the recording of a learn-mode session", Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			base, id, err := target(cmd, d, args)
+			if err != nil {
+				return err
+			}
+			w := cmd.OutOrStdout()
+			if learn {
+				recs, err := daemon.LearnLog(base, id)
+				if err != nil {
+					return fmt.Errorf("session %s: %w (learn mode is started with --egress learn)", id, err)
+				}
+				if asJSON {
+					return json.NewEncoder(w).Encode(recs)
+				}
+				tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+				fmt.Fprintln(tw, "KIND\tWHAT\tNAME/ADDRESSES\tCOUNT\tBYTES OUT/IN\tTOOL\tSAFE")
+				for _, r := range recs {
+					where := r.Name
+					if r.Kind == "dns" {
+						where = strings.Join(r.Addrs, ",")
+					}
+					bytes := ""
+					if r.Kind == "connect" {
+						bytes = fmt.Sprintf("%d/%d", r.BytesOut, r.BytesIn)
+					}
+					fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%s\n", r.Kind, r.What, where, r.Count, bytes, r.Tool, r.Safe)
+				}
+				return tw.Flush()
+			}
+			st, err := daemon.Query(base, id)
+			if err != nil {
+				return fmt.Errorf("session %s: %w", id, err)
+			}
+			if asJSON {
+				return json.NewEncoder(w).Encode(st.Refusals)
+			}
+			refusalLines(w, st.Refusals)
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON instead of the table")
+	cmd.Flags().BoolVar(&learn, "learn", false, "print the learn-mode recording (the session must run with --egress learn)")
+	return cmd
 }

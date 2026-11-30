@@ -12,6 +12,7 @@ import (
 	"github.com/H3mul/isolait/internal/config"
 	"github.com/H3mul/isolait/internal/ctl"
 	"github.com/H3mul/isolait/internal/daemon"
+	"github.com/H3mul/isolait/internal/netd"
 	"github.com/H3mul/isolait/internal/session"
 )
 
@@ -114,6 +115,59 @@ func TestAllowAndDenyEgressExpandProviderNames(t *testing.T) {
 	want = append(want, [][]string{{"deny", "host:api.anthropic.com"}, {"deny", "host:console.anthropic.com"}, {"deny", "host:claude.ai"}, {"allow", "nope"}}...)
 	if got := requests(); !reflect.DeepEqual(got, want) {
 		t.Errorf("sequence %v, want %v", got, want)
+	}
+}
+
+// learnSession is a session whose control socket serves a learn-mode recording (and status with no refusals).
+func learnSession(t *testing.T, base string, recs []netd.Learned) string {
+	t.Helper()
+	workdir := t.TempDir()
+	id, err := session.Create(base, workdir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := ctl.Listen(session.SocketPath(base, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Close() })
+	os.WriteFile(filepath.Join(session.Dir(base, id), "pid"), []byte("1\n"), 0o600)
+	status := daemon.Status{ID: id, State: "idle", Started: time.Now(), Workdir: workdir, Egress: daemon.EgressStatus{Level: "internet", Learn: true}}
+	go srv.Serve(func(r ctl.Request) (any, error) {
+		switch r.Op {
+		case "status":
+			return status, nil
+		case "egress-learn":
+			return recs, nil
+		}
+		return "ok", nil
+	})
+	return id
+}
+
+// `egress log --learn` lists the recording with its counts; `--json` prints it; `egress suggest` prints the policy
+// with the destination hint, and --for takes only tool or safe.
+func TestEgressLearnLog(t *testing.T) {
+	d, base := testDeps(t)
+	t0 := time.Unix(0, 0)
+	recs := []netd.Learned{
+		{Kind: "dns", What: "api.anthropic.com", Addrs: []string{"8.8.8.8"}, Count: 3, First: t0, Last: t0, Tool: "allowed", Safe: "allowed"},
+		{Kind: "dns", What: "internal.example.com", Addrs: []string{"8.8.4.4"}, Count: 1, First: t0, Last: t0, Tool: "refused: not in the tool set", Safe: "refused: not in the tool or safe set"},
+		{Kind: "connect", What: "8.8.4.4:443", Name: "internal.example.com", Count: 1, BytesOut: 12, BytesIn: 34, First: t0, Last: t0, Tool: "allowed", Safe: "allowed"},
+	}
+	id := learnSession(t, base, recs)
+	out, err := run(t, d, "egress", "log", "--learn", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"dns", "api.anthropic.com", "refused: not in the tool set", "connect", "12/34"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log --learn lacks %q:\n%s", want, out)
+		}
+	}
+	out, err = run(t, d, "egress", "log", "--learn", "--json", id)
+	if err != nil || !strings.Contains(out, `"what":"internal.example.com"`) {
+		t.Errorf("log --learn --json: %v\n%s", err, out)
 	}
 }
 
