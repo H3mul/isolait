@@ -90,3 +90,23 @@ func TestEphemeralStartThroughTheBinary(t *testing.T) {
 		t.Errorf("the ephemeral session's runtime directory survived stop: %v", err)
 	}
 }
+
+// 4.7: start prints the reminder to push to the caller, before the session, and never inside the agent's terminal.
+func TestReminderAtStartStaysOutOfTheAgentsTerminal(t *testing.T) {
+	e := newE2E(t)
+	declared := filepath.Join(profile.DeclaredHome(filepath.Join(filepath.Dir(e.proj), "cfg", "isolait"), "work"), ".bashrc")
+	for _, args := range [][]string{{"profile", "create", "work"}, {"profile", "push", "work", "--yes"}} {
+		if out, err := e.plain(args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	if err := os.WriteFile(declared, []byte("edited\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := e.onPTY("start", "--profile", "work", "sh", "-c", "echo FIRST-LINE; cat")
+	p.waitFor("FIRST-LINE")
+	before, inside, ok := strings.Cut(p.shown.String(), "\x1b[?2004h") // written when the session takes the terminal over
+	if !ok || strings.Count(before, "isolait profile push work") != 1 || strings.Contains(inside, "profile push") {
+		t.Errorf("want the reminder once, before the session's terminal starts:\n%q", p.shown.String())
+	}
+}

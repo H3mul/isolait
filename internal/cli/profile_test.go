@@ -175,6 +175,10 @@ func TestPushReminderAndHintsSwitch(t *testing.T) {
 	if err != nil || !strings.Contains(out, "isolait profile push work") {
 		t.Errorf("edit does not print the reminder: %v %q", err, out)
 	}
+	os.WriteFile(filepath.Join(profile.LiveHome(state, "work"), "notes"), []byte("x\n"), 0o644)
+	if out, err = run(t, d, "profile", "pull", "work", "notes"); err != nil || !strings.Contains(out, "isolait profile push work") {
+		t.Errorf("pull does not print the reminder: %v %q", err, out)
+	}
 	os.WriteFile(filepath.Join(cfg, "config"), []byte("hints = false\n"), 0o644)
 	if out, _ = run(t, d, "profile", "edit", "work"); strings.Contains(out, "push") {
 		t.Errorf("hints = false still reminds: %q", out)
