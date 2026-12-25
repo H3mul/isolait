@@ -33,9 +33,9 @@ var neutral = []string{"-c", "core.fsmonitor=false", "-c", "core.untrackedCache=
 const attributes = "* !text !eol !crlf !ident !filter !working-tree-encoding !diff !merge !export-subst\n"
 
 func (s *Store) command(env []string, stdin io.Reader, args ...string) ([]byte, string, error) {
-	cmd := exec.Command(s.git, append(append([]string{"--literal-pathspecs"}, neutral...), args...)...)
+	cmd := exec.Command(s.git, append(append([]string{}, neutral...), args...)...)
 	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=/nonexistent", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
-		"GIT_ATTR_NOSYSTEM=1", "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat"}, env...)
+		"GIT_ATTR_NOSYSTEM=1", "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat", "GIT_LITERAL_PATHSPECS=1"}, env...)
 	cmd.Dir, cmd.Stdin = "/", stdin
 	if s.state.Top != "" {
 		cmd.Dir = s.state.Top

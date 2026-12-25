@@ -24,7 +24,7 @@ is read: never sub-directories, never directories added later with `isolait moun
 | `inherit_env` | bool | `false` | Forward the whole host environment (opt-in, discouraged) |
 | `inherit_path` | bool | `false` | Add filtered host `PATH` entries to the sandbox `PATH` |
 | `guard_files` | list of paths | none | More files and directories of a project to make read-only in the sandbox, relative to its root (see the README, [Files your own tools run](../README.md#files-your-own-tools-run)) |
-| `guard_open` | list of paths | none | Guarded paths to leave writable, exactly as listed by `isolait status` but relative to the project's root. Wins over `guard_files`. Global config and policy file only |
+| `guard_open` | list of paths | none | Guarded paths to leave writable and held folders to let out, exactly as listed by `isolait status` but relative to the project's root. Wins over `guard_files`. Global config and policy file only |
 | `allow_userns` | bool | `false` | Allow nested user namespaces inside the sandbox (weakens isolation) |
 | `limits.pids` | int | `4096` | Most processes and threads in the whole session (16 to 4194304) |
 | `limits.memory` | string | unset | Memory cap for the whole session: a size such as `"8G"` or a percentage such as `"50%"` |
@@ -76,7 +76,7 @@ setting, put it in your own policy file for that project:
 
 ```
 isolait workspace edit [DIR]     # creates the file when missing and opens it in $EDITOR
-isolait workspace list           # every policy file, its project and whether that still exists
+isolait workspace list           # every policy file, its project and whether that still exists; also the size of what is kept per project
 ```
 
 ```toml policy

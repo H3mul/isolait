@@ -49,6 +49,23 @@ func recordProject(p config.Paths, dir string, files []string, egress config.Egr
 	return fmt.Sprintf("there is no record of %s from before the first session (%v): `isolait review` lists everything in it until you accept that with --done", dir, err)
 }
 
+// holdFolders finds the folders of dir that git ignores, which the session keeps to itself, and what it has to say about
+// others. Without git nothing is held; the line about the missing review says so.
+func holdFolders(p config.Paths, dir string, files []string) (daemon.Hold, []string) {
+	s, err := reviewStore(p, dir, files)
+	if err != nil {
+		return daemon.Hold{}, nil // no git: said by recordProject
+	}
+	folders, notes, err := s.Folders()
+	if errors.Is(err, review.ErrNoGit) {
+		return daemon.Hold{}, nil
+	}
+	if err != nil {
+		return daemon.Hold{}, []string{fmt.Sprintf("folders that git ignores in %s are not held, what the agent writes there reaches the host: %v", dir, err)}
+	}
+	return daemon.Hold{Dir: s.HeldDir(), Folders: folders}, notes
+}
+
 // reaches reports whether a session with this policy can connect to one of hosts.
 func reaches(e config.EgressConfig, hosts []string) bool {
 	if e.Level == string(netd.LevelInternet) || e.Level == string(netd.LevelLan) {

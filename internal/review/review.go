@@ -73,6 +73,9 @@ func (s *Store) lock() (func(), error) {
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return nil, err
 	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(s.dir), "path"), []byte(s.project), 0o600); err != nil { // for `isolait workspace list`
+		return nil, err
+	}
 	f, err := os.OpenFile(s.file("lock"), os.O_CREATE|os.O_RDWR|syscall.O_CLOEXEC, 0o600)
 	if err != nil {
 		return nil, err

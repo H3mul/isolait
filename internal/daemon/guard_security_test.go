@@ -256,11 +256,11 @@ func TestAllowAndDenyWrite(t *testing.T) {
 	})
 	set := func(allow bool, p, want string) {
 		t.Helper()
-		got, err := SetWrite(e.base, spec.ID, allow, p)
+		got, err := SetWrite(e.base, spec.ID, allow, p, "", false)
 		if want == "" && err != nil {
 			t.Errorf("allow=%v %s: %v", allow, p, err)
 		} else if want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
-			t.Errorf("allow=%v %s: got %q %v, want an error with %q", allow, p, got, err, want)
+			t.Errorf("allow=%v %s: got %+v %v, want an error with %q", allow, p, got, err, want)
 		}
 	}
 	try := `git config a.b c 2>/dev/null && echo cfg=ok || echo cfg=refused; (echo x > .git/hooks/x) 2>/dev/null && echo hook=ok || echo hook=refused`
@@ -304,7 +304,7 @@ func TestAllowAndDenyWrite(t *testing.T) {
 		allow bool
 		p     string
 	}{{true, ".git/config"}, {false, "a.txt"}} {
-		if _, err := SetWrite(e2.base, spec2.ID, c.allow, c.p); err == nil || !strings.Contains(err.Error(), "rolled back") {
+		if _, err := SetWrite(e2.base, spec2.ID, c.allow, c.p, "", false); err == nil || !strings.Contains(err.Error(), "rolled back") {
 			t.Errorf("%+v: %v", c, err)
 		}
 	}

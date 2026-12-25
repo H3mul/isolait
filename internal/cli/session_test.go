@@ -53,7 +53,7 @@ func fakeSession(t *testing.T, base, workdir string) string {
 			go session.Remove(base, id)
 		}
 		if r.Op == "allow-write" || r.Op == "deny-write" {
-			return "/workspaces/p/" + r.Args[0], nil
+			return daemon.WriteChange{Path: "/workspaces/p/" + r.Args[0]}, nil
 		}
 		return "ok", nil
 	})

@@ -13,6 +13,7 @@ import (
 
 	"github.com/H3mul/isolait/internal/config"
 	"github.com/H3mul/isolait/internal/ctl"
+	"github.com/H3mul/isolait/internal/held"
 	"github.com/H3mul/isolait/internal/mounts"
 	"github.com/H3mul/isolait/internal/netd"
 	"github.com/H3mul/isolait/internal/plan"
@@ -199,9 +200,11 @@ func Run(spec Spec) error {
 	if err := sandbox.AddBinaries(p, bins); err != nil {
 		return err
 	}
-	hm := &hotMounts{stage: stage, empty: empty, plan: p, deny: deny, opened: map[string]bool{},
+	hm := &hotMounts{stage: stage, empty: empty, plan: p, deny: deny, opened: map[string]bool{}, hold: map[string]*held.Set{}, folder: map[string]string{}, id: spec.ID,
 		guard: mounts.Guard{Files: spec.GuardFiles, Open: spec.GuardOpen, Git: spec.Git, Home: spec.HostHome}}
-	layers, err := mounts.MountWorkspace(stage, spec.Name, spec.Workdir, spec.RO, empty, deny, hm.guard)
+	defer hm.releaseHold()
+	hold, holdNotes := hm.takeHold(sandbox.Workspaces+"/"+spec.Name, spec.Workdir, spec.RO, spec.Hold)
+	layers, err := mounts.MountWorkspace(stage, spec.Name, spec.Workdir, spec.RO, empty, deny, hm.guard, hold...)
 	if err != nil {
 		return err
 	}
@@ -246,7 +249,7 @@ func Run(spec Spec) error {
 	}
 	defer attachSrv.Close()
 
-	st := &sessionState{state: tm.State, spec: spec, plan: p, bins: bins, seedWarn: append(seedWarn, layers.Notes...), guard: hm.status, links: profile.Links(manifest), net: func() string { return engine.status() }, netPID: func() int { return engine.pid() },
+	st := &sessionState{state: tm.State, spec: spec, plan: p, bins: bins, seedWarn: append(append(seedWarn, holdNotes...), layers.Notes...), guard: hm.status, links: profile.Links(manifest), net: func() string { return engine.status() }, netPID: func() int { return engine.pid() },
 		egress: newEgressStatus(spec.Egress), refusals: func() []netd.Refusal { return engine.refusals() },
 		ports: func() []int {
 			if p, err := openPorts(engine); err == nil {
@@ -291,13 +294,20 @@ func Run(spec Spec) error {
 			return "pong", nil
 		case "status":
 			return st.status(), nil
-		case "mount": // args: absolute source, name (may be empty), "ro" or "rw"
+		case "mount": // args: absolute source, name (may be empty), "ro" or "rw", and the folders to hold as JSON
+			var hold Hold
+			if len(r.Args) == 4 {
+				if err := json.Unmarshal([]byte(r.Args[3]), &hold); err != nil {
+					return nil, err
+				}
+				r.Args = r.Args[:3]
+			}
 			if len(r.Args) != 3 || !filepath.IsAbs(r.Args[0]) {
 				return nil, fmt.Errorf("mount needs an absolute source, a name and a mode")
 			}
 			st.mu.Lock()
 			defer st.mu.Unlock()
-			return hm.Add(r.Args[0], r.Args[1], r.Args[2] == "ro")
+			return hm.Add(r.Args[0], r.Args[1], r.Args[2] == "ro", hold)
 		case "unmount": // args: name, "force" or ""
 			if len(r.Args) != 2 {
 				return nil, fmt.Errorf("unmount needs a name")
@@ -306,15 +316,16 @@ func Run(spec Spec) error {
 			defer st.mu.Unlock()
 			return "unmounted", hm.Remove(r.Args[0], r.Args[1] == "force")
 		case "allow-write", "deny-write": // args: a path in the sandbox, or relative to the starting directory
-			if len(r.Args) != 1 {
-				return nil, fmt.Errorf("%s needs a path", r.Op)
+			// and, for a held folder, the plan the user agreed to and "force"
+			if len(r.Args) != 3 {
+				return nil, fmt.Errorf("%s needs a path, a plan and a mode", r.Op)
 			}
 			st.mu.Lock()
 			defer st.mu.Unlock()
 			if r.Op == "allow-write" {
-				return hm.OpenWrite(r.Args[0])
+				return hm.OpenWrite(r.Args[0], r.Args[1], r.Args[2] == "force")
 			}
-			return hm.CloseWrite(r.Args[0])
+			return hm.CloseWrite(r.Args[0], r.Args[2] == "force")
 		case "egress-learn": // the learn-mode recording
 			return engine.learned()
 		case "egress": // args: "allow" or "deny", then a level, host:NAME or cidr:RANGE
@@ -364,6 +375,7 @@ func Run(spec Spec) error {
 	srv.Close()
 	hm.close()
 	syscall.Unmount(stage, syscall.MNT_DETACH) // lazy: takes the workspace and mask mounts below it along
+	hm.releaseHold()                           // before the session counts as gone: the next one can take the layers
 	return session.Remove(spec.RuntimeBase, spec.ID)
 }
 

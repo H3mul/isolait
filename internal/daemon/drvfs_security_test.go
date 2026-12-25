@@ -30,6 +30,19 @@ func TestGuardOnAWindowsDrive(t *testing.T) {
 	}
 	out := run(`try() { (echo '#x' >> "$2") 2>/dev/null && echo $1=open || echo $1=refused; }
 		try exact .git/config; try file .git/CONFIG; try dir .GIT/config`)
+	heldDir := filepath.Join(dir, "held")
+	heldRepo(t, heldDir)
+	h, _ := hold(t, e, heldDir)
+	mi, err := AddMount(e.base, spec.ID, heldDir, "held", false, h)
+	if err != nil || !strings.Contains(strings.Join(mi.Notes, "\n"), "ignores case") {
+		t.Errorf("%+v %v", mi, err)
+	}
+	seen := run("echo agent > /workspaces/held/node_modules/a.js; echo a=$(cat /workspaces/held/node_modules/a.js); echo other > /workspaces/held/NODE_MODULES/b.js")
+	if b, _ := os.ReadFile(filepath.Join(heldDir, "node_modules/a.js")); line(seen, "a") != "agent" || string(b) != "host\n" {
+		t.Errorf("held folder: %s, host %q", seen, b)
+	}
+	b, _ := os.ReadFile(filepath.Join(heldDir, "node_modules/b.js"))
+	t.Logf("a write to NODE_MODULES/b.js: host has %q", b)
 	if line(out, "exact") != "refused" {
 		t.Errorf("the usual spelling is not guarded:\n%s", out)
 	}

@@ -39,6 +39,10 @@ type Guard struct {
 	Home  string   // what ~ in core.hooksPath means
 }
 
+// Hold is a folder of a workspace that gets a private layer: what is written into it goes to Layer/up and not to the
+// host.
+type Hold struct{ Rel, Layer string }
+
 // Mounted is what MountWorkspace layered over a workspace.
 type Mounted struct {
 	Layers []plan.Entry // in mounting order; Dst is relative to the workspace's root
@@ -89,6 +93,30 @@ func Cover(root int, rel string, ro bool) error {
 	return attachAt(fd, rel, fd, rel, ro)
 }
 
+// NotHeld says that writes into the folder rel of the project src reach the host.
+func NotHeld(src, rel, why string) string {
+	return fmt.Sprintf("%s is not held, what the agent writes there reaches the host: %s", filepath.Join(src, rel), why)
+}
+
+// Overlay covers the folder rel in the workspace open at root with the private layer in the directory layer.
+func Overlay(root int, rel, layer string) error {
+	t, err := OpenIn(root, rel, unix.O_PATH|unix.O_DIRECTORY)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(t)
+	opts := fmt.Sprintf("userxattr,lowerdir=/proc/self/fd/%d", t)
+	for _, d := range []string{"upper", "work"} {
+		fd, err := unix.Open(filepath.Join(layer, strings.TrimSuffix(d, "per")), unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return err
+		}
+		defer unix.Close(fd)
+		opts += fmt.Sprintf(",%sdir=/proc/self/fd/%d", d, fd) // descriptors, because a path may hold a ':' or ','
+	}
+	return unix.Mount("isolait-held", fmt.Sprintf("/proc/self/fd/%d", t), "overlay", unix.MS_NOSUID|unix.MS_NODEV, opts)
+}
+
 // CoverWith mounts the directory src read-only over rel in the workspace open at root.
 func CoverWith(root int, rel, src string) error {
 	d, err := OpenIn(root, rel, unix.O_PATH|unix.O_DIRECTORY)
@@ -134,7 +162,7 @@ func Under(rel string, set map[string]bool) string {
 }
 
 // layers decides what to guard in the workspace open at root; src is its host path.
-func (g Guard) layers(root int, src string) Mounted {
+func (g Guard) layers(root int, src string, hold []Hold) Mounted {
 	var m Mounted
 	open := map[string]bool{}
 	for _, p := range g.Open {
@@ -180,9 +208,16 @@ func (g Guard) layers(root int, src string) Mounted {
 			note(p, err.Error())
 		}
 	}
+	covered := make([]string, 0, len(guarded)+len(hold))
 	for p := range guarded {
+		covered = append(covered, p)
+	}
+	for _, h := range hold {
+		covered = append(covered, h.Rel)
+	}
+	for _, p := range covered {
 		if ignoresCase(root, p) { // seen on /mnt/c in WSL2: the layer covers one spelling, and the others reach the file
-			m.Notes = append(m.Notes, src+" is on a drive that ignores case: another spelling (.GIT for .git) gets around the guard; keep the project on a Linux filesystem")
+			m.Notes = append(m.Notes, src+" is on a drive that ignores case: another spelling (.GIT for .git) gets around the guard and the held folders; keep the project on a Linux filesystem")
 			break
 		}
 	}
@@ -194,6 +229,29 @@ func (g Guard) layers(root int, src string) Mounted {
 		layer[p] = true
 		for _, d := range Parents(p) {
 			layer[d] = false
+		}
+	}
+	for _, h := range hold {
+		why := ""
+		for p := range guarded { // a guarded file stays guarded, and the layer would cover it
+			if p == h.Rel || strings.HasPrefix(p, h.Rel+"/") || strings.HasPrefix(h.Rel, p+"/") {
+				why = "it is, contains or lies in the guarded " + p
+			}
+		}
+		if fd, err := OpenIn(root, h.Rel, unix.O_PATH|unix.O_DIRECTORY); err != nil {
+			why = err.Error()
+		} else {
+			unix.Close(fd)
+		}
+		if why != "" {
+			m.Notes = append(m.Notes, NotHeld(src, h.Rel, why))
+			continue
+		}
+		m.Layers = append(m.Layers, plan.Entry{Kind: plan.Held, Src: filepath.Join(src, h.Rel), Dst: h.Rel})
+		for _, d := range Parents(h.Rel) {
+			if _, ok := layer[d]; !ok {
+				layer[d] = false
+			}
 		}
 	}
 	for p, ro := range layer {

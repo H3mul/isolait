@@ -3,12 +3,15 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"text/tabwriter"
 	"unicode/utf8"
 
 	"github.com/H3mul/isolait/internal/config"
+	"github.com/H3mul/isolait/internal/daemon"
+	"github.com/H3mul/isolait/internal/held"
 	"github.com/H3mul/isolait/internal/profile"
 	toml "github.com/pelletier/go-toml/v2"
 	"github.com/spf13/cobra"
@@ -18,7 +21,7 @@ import (
 // repository nor a sandbox can write.
 func workspaceCmd(d deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "workspace", Short: "Manage your own settings for one project, kept outside the project", Args: cobra.NoArgs}
-	cmd.AddCommand(workspaceEditCmd(d), workspaceListCmd(d))
+	cmd.AddCommand(workspaceEditCmd(d), workspaceListCmd(d), workspaceForgetCmd(d))
 	return cmd
 }
 
@@ -75,7 +78,7 @@ func workspaceEditCmd(d deps) *cobra.Command {
 
 func workspaceListCmd(d deps) *cobra.Command {
 	return &cobra.Command{
-		Use: "list", Short: "List your policy files, the project each is for and whether it still exists", Args: cobra.NoArgs,
+		Use: "list", Short: "List your policy files, and what isolait keeps about each project", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p, err := d.paths()
 			if err != nil {
@@ -90,9 +93,100 @@ func workspaceListCmd(d deps) *cobra.Command {
 			for _, f := range files {
 				fmt.Fprintf(tw, "%s\t%s\t%s\n", orNone(nonEmpty(f.Path)), f.State, f.File)
 			}
+			dirs, _ := filepath.Glob(filepath.Join(p.StateDir, "workspaces", "*", "path"))
+			for i, f := range dirs {
+				if i == 0 {
+					fmt.Fprintln(tw, "\nPROJECT\tSTATE\tREVIEW RECORD\tHELD FOLDERS")
+				}
+				b, _ := os.ReadFile(f)
+				state := "ok"
+				if _, err := os.Stat(string(b)); errors.Is(err, os.ErrNotExist) {
+					state = "missing"
+				}
+				dir := filepath.Dir(f)
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", printable(string(b)), state, humanBytes(treeSize(filepath.Join(dir, "review"))), humanBytes(treeSize(filepath.Join(dir, "held"))))
+			}
 			return tw.Flush()
 		},
 	}
+}
+
+func treeSize(dir string) (n uint64) {
+	filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			if fi, err := d.Info(); err == nil {
+				n += uint64(fi.Size())
+			}
+		}
+		return nil
+	})
+	return n
+}
+
+func workspaceForgetCmd(d deps) *cobra.Command {
+	var yes bool
+	c := &cobra.Command{
+		Use: "forget DIR [--yes]", Short: "Delete what isolait keeps about a project: the review record and the held folders", Args: cobra.ExactArgs(1),
+		Long: "Deletes the review record of the project in DIR and what sessions wrote into its held folders. The project itself and\n" +
+			"your policy file for it stay. The next session records the project as it is then. DIR may be gone already.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p, err := d.paths()
+			if err != nil {
+				return err
+			}
+			base, err := d.runtime()
+			if err != nil {
+				return err
+			}
+			real, err := filepath.Abs(args[0])
+			if err != nil {
+				return err
+			}
+			if r, err := filepath.EvalSymlinks(real); err == nil {
+				real = r
+			}
+			dir := filepath.Join(p.StateDir, "workspaces", config.ProjectID(real))
+			if _, err := os.Stat(dir); err != nil {
+				return fmt.Errorf("isolait keeps nothing about %s", real)
+			}
+			es, err := daemon.List(base)
+			if err != nil {
+				return err
+			}
+			for _, e := range es {
+				if e.Status == nil {
+					return fmt.Errorf("session %s does not answer; stop it first", e.ID)
+				}
+				for _, m := range e.Status.Mounts {
+					if m.Src == real {
+						return fmt.Errorf("session %s is running in %s; stop it first", e.ID, real)
+					}
+				}
+			}
+			if held.Busy(filepath.Join(dir, "held")) {
+				return fmt.Errorf("a session still uses the held folders of %s", real)
+			}
+			w := cmd.OutOrStdout()
+			written, _ := held.Paths(filepath.Join(dir, "held"))
+			fmt.Fprintf(w, "review record  %s\nheld folders   %s  %s\n", humanBytes(treeSize(filepath.Join(dir, "review"))), humanBytes(treeSize(filepath.Join(dir, "held"))),
+				printable(orNone(written)))
+			if !yes {
+				if yes, err = ask(cmd, "delete this? Changes that were not reviewed are not listed afterwards."); err != nil {
+					return err
+				}
+				if !yes {
+					return errors.New("nothing was deleted")
+				}
+			}
+			if err := held.Remove(dir); err != nil {
+				return err
+			}
+			fmt.Fprintf(w, "forgot %s\n", real)
+			return nil
+		},
+	}
+	c.Flags().BoolVar(&yes, "yes", false, "delete without asking")
+	return c
 }
 
 func nonEmpty(s string) []string {

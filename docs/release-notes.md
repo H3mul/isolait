@@ -15,6 +15,9 @@
 - **`isolait review`** lists everything that changed in a project since you last reviewed it, from a record kept outside the
   sandbox, and `isolait review --done` accepts it (README, "Reviewing what the agent changed"). The first start in a git
   project makes the record and takes longer in a large one; `--no-review` leaves it out.
+- **Behaviour change: folders that git ignores are held in the sandbox** (README, "Build output and dependencies stay in the
+  sandbox"). What the agent writes into `node_modules` or `dist` no longer reaches the host until `isolait allow write dist`,
+  or always with `guard_open`. New: `workspace forget`; `workspace list` shows sizes.
 - **`max_port_range` is removed:** nothing read it. A config that still sets it is an error; delete the line. A port
   grant stays limited to 100 ports.
 - **Linked directories:** every file in one is checked against the credential locations, so a link to `~/.docker` no

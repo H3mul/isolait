@@ -34,6 +34,7 @@ type Spec struct {
 	Git                string              // path to git, to read core.hooksPath; empty when there is none
 	GuardFiles         []string            // more workspace paths to make read-only
 	GuardOpen          []string            // workspace paths to leave writable
+	Hold               Hold                // the starting workspace's folders that keep what is written in them
 	Egress             config.EgressConfig // the session's egress policy, validated by the CLI and again by the engine
 	AllowUserns        bool
 	HostHome           string
@@ -49,6 +50,12 @@ type Spec struct {
 	RogueMount         bool     // tests only: mount something unplanned during each hot mount, to exercise the rollback
 	NetTest            *NetTest // tests only: route the sandbox's traffic to local fixtures
 	Started            time.Time
+}
+
+// Hold names the folders of a workspace that git ignores: what is written into them stays in a private layer.
+type Hold struct {
+	Dir     string   `json:"dir"`     // where the layers are; empty: nothing is held
+	Folders []string `json:"folders"` // relative to the workspace
 }
 
 // MountInfo is one workspace mount for status output.

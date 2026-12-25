@@ -27,6 +27,9 @@ const (
 	Guard     Kind = "guard"     // a path in a workspace mounted over itself by the broker: RO, or read-write so that it cannot be renamed
 )
 
+// Held is a folder in a workspace that is covered with a private writable layer; Src is the host folder below it.
+const Held Kind = "held"
+
 // Entry is one planned filesystem element.
 type Entry struct {
 	Kind Kind
@@ -39,7 +42,9 @@ type Entry struct {
 func (e Entry) IsMount() bool { return e.Kind != Symlink && e.Kind != Dir }
 
 // BwrapManaged reports whether bwrap itself creates it (as opposed to the broker, after start).
-func (e Entry) BwrapManaged() bool { return e.Kind != Workspace && e.Kind != Mask && e.Kind != Guard }
+func (e Entry) BwrapManaged() bool {
+	return e.Kind != Workspace && e.Kind != Mask && e.Kind != Guard && e.Kind != Held
+}
 
 // Plan is an ordered list of entries. Order matters: bwrap applies arguments sequentially.
 type Plan struct{ entries []Entry }
@@ -51,7 +56,7 @@ func (p *Plan) Add(e Entry) error {
 		return fmt.Errorf("plan: destination %q must be a clean absolute path other than /", e.Dst)
 	}
 	switch e.Kind {
-	case RoBind, Bind, Workspace, Mask, Guard:
+	case RoBind, Bind, Workspace, Mask, Guard, Held:
 		if !clean(e.Src) {
 			return fmt.Errorf("plan: %s source %q must be a clean absolute path", e.Kind, e.Src)
 		}

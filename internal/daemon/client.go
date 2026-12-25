@@ -413,12 +413,20 @@ func age(d time.Duration) string {
 
 // AddMount mounts the host directory src into a running session as /workspaces/<name> (named after the
 // directory when name is empty). src must be absolute.
-func AddMount(base, id, src, name string, ro bool) (MountInfo, error) {
+func AddMount(base, id, src, name string, ro bool, hold ...Hold) (MountInfo, error) {
 	mode := "rw"
 	if ro {
 		mode = "ro"
 	}
-	resp, err := ctl.Call(session.SocketPath(base, id), ctl.Request{Op: "mount", Args: []string{src, name, mode}})
+	args := []string{src, name, mode}
+	for _, h := range hold {
+		b, err := json.Marshal(h)
+		if err != nil {
+			return MountInfo{}, err
+		}
+		args = append(args, string(b))
+	}
+	resp, err := ctl.Call(session.SocketPath(base, id), ctl.Request{Op: "mount", Args: args})
 	if err != nil {
 		return MountInfo{}, err
 	}

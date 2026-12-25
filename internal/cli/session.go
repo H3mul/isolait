@@ -171,6 +171,9 @@ func statusCmd(d deps) *cobra.Command {
 			if len(st.Guard.Guarded) > 0 {
 				fmt.Fprintf(w, "read-only   %s\n", printable(strings.Join(st.Guard.Guarded, ", ")))
 			}
+			if len(st.Guard.Held) > 0 {
+				fmt.Fprintf(w, "held        %s\n", printable(strings.Join(st.Guard.Held, ", ")))
+			}
 			if len(st.Guard.Opened) > 0 {
 				fmt.Fprintf(w, "opened      %s\n", printable(strings.Join(st.Guard.Opened, ", ")))
 			}
@@ -371,6 +374,13 @@ func startCmd(d deps) *cobra.Command {
 					fmt.Fprintln(cmd.ErrOrStderr(), "review:", review.Printable(note))
 				}
 			}
+			if !ro {
+				var notes []string
+				spec.Hold, notes = holdFolders(p, wd, spec.GuardFiles)
+				for _, n := range notes {
+					fmt.Fprintln(cmd.ErrOrStderr(), "warning:", printable(n))
+				}
+			}
 			if err := daemon.Launch(spec, exe); err != nil {
 				session.Remove(base, id)
 				return err
@@ -380,6 +390,9 @@ func startCmd(d deps) *cobra.Command {
 				for _, w := range st.Warnings {
 					fmt.Fprintln(cmd.ErrOrStderr(), "warning:", printable(w))
 				}
+			}
+			if err == nil && len(st.Guard.Held) > 0 {
+				fmt.Fprintf(cmd.ErrOrStderr(), "held in the sandbox, not on the host: %s (isolait allow write DIR lets one out)\n", printable(strings.Join(st.Guard.Held, ", ")))
 			}
 			if attached {
 				return attachTo(cmd, d, base, id, attach.HelloMsg{Mode: attach.ModeAgent})
@@ -606,6 +619,7 @@ func mountCmd(d deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			var hold daemon.Hold
 			if !ro {
 				p, err := d.paths()
 				if err != nil {
@@ -616,11 +630,17 @@ func mountCmd(d deps) *cobra.Command {
 					return err
 				}
 				egress := config.EgressConfig{Level: st.Egress.Level, Allow: st.Egress.Allow}
-				if note := recordProject(p, src, guardFiles(p, st.Workdir), egress, false, func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), s) }); note != "" {
+				files := guardFiles(p, st.Workdir)
+				if note := recordProject(p, src, files, egress, false, func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), s) }); note != "" {
 					fmt.Fprintln(cmd.ErrOrStderr(), "review:", review.Printable(note))
 				}
+				var notes []string
+				hold, notes = holdFolders(p, src, files)
+				for _, n := range notes {
+					fmt.Fprintln(cmd.ErrOrStderr(), "warning:", printable(n))
+				}
 			}
-			mi, err := daemon.AddMount(base, id, src, as, ro)
+			mi, err := daemon.AddMount(base, id, src, as, ro, hold)
 			if err != nil {
 				return err
 			}
@@ -686,13 +706,17 @@ func allowCmd(d deps) *cobra.Command {
 
 // writeCmd is `allow write` or `deny write`: one path of the workspace guard.
 func writeCmd(d deps, allow bool) *cobra.Command {
-	c := &cobra.Command{Use: "write <path>", Short: "Make one guarded file or directory writable for this session", Args: cobra.ExactArgs(1),
+	var yes, force bool
+	c := &cobra.Command{Use: "write <path>", Short: "Make one guarded file or directory writable for this session, or let a held folder out to the host", Args: cobra.ExactArgs(1),
 		Long: "Some files in a project are read-only in the sandbox because your own tools run or obey them outside it: git hooks\n" +
 			"and settings, editor tasks, agent settings (`isolait status` lists them). <path> is one of them, as the sandbox\n" +
-			"sees it or relative to the starting directory. To keep a path open for a project: guard_open in\n" +
-			"`isolait workspace edit`."}
+			"sees it or relative to the starting directory.\n\n" +
+			"Folders that git ignores (build output, dependencies) are held: what the agent writes there stays in the sandbox.\n" +
+			"With such a folder as <path>, the command shows what the agent added, replaced and deleted, asks, copies it to the\n" +
+			"host, and from then on the folder is the host's own.\n\n" +
+			"To keep a path or folder open for a project: guard_open in `isolait workspace edit`."}
 	if !allow {
-		c.Short = "Make a file or directory read-only for this session, or guard an opened one again"
+		c.Short = "Make a file or directory read-only for this session, or guard or hold an opened one again"
 		c.Long = "<path> must exist; it is a path as the sandbox sees it or relative to the starting directory. A program that has\n" +
 			"the file open already can still write to it. To guard a path in every session: guard_files in the configuration."
 	}
@@ -701,22 +725,68 @@ func writeCmd(d deps, allow bool) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		p, err := daemon.SetWrite(base, id, allow, args[0])
+		w := cmd.OutOrStdout()
+		c, err := daemon.SetWrite(base, id, allow, args[0], "", force)
+		if err == nil && c.Ask != nil {
+			a := c.Ask
+			fmt.Fprintf(w, "%s on the host: %d files added, %d replaced, %d deleted\n", printable(c.Path), a.Added, a.Replaced, a.Deleted)
+			for _, x := range a.Sample {
+				fmt.Fprintf(w, "  %s\n", printable(x))
+			}
+			if n := a.Added + a.Replaced + a.Deleted - len(a.Sample); n > 0 {
+				fmt.Fprintf(w, "  and %d more\n", n)
+			}
+			if a.Skipped > 0 {
+				fmt.Fprintf(w, "%d pipes, sockets or devices are not copied\n", a.Skipped)
+			}
+			if !yes {
+				if yes, err = ask(cmd, "copy this to the host and let later writes reach it directly?"); err != nil {
+					return err
+				}
+			}
+			if !yes {
+				return errors.New("nothing was copied; the folder is still held")
+			}
+			if c, err = daemon.SetWrite(base, id, allow, args[0], a.ID, force); err == nil && c.Ask != nil {
+				return errors.New("the folder changed since it was shown; nothing was copied: run the command again")
+			}
+		}
 		if err != nil {
 			return errors.New(printable(err.Error()))
 		}
-		w := cmd.OutOrStdout()
-		if !allow {
-			fmt.Fprintf(w, "%s is read-only in session %s\n", printable(p), id)
-			return nil
-		}
-		fmt.Fprintf(w, "%s is writable in session %s; guard it again with: isolait deny write %s\n", printable(p), id, printable(args[0]))
-		if strings.Contains(p, "/.git/") && strings.HasPrefix(filepath.Base(p), "config") {
-			fmt.Fprintln(w, "note: settings in it can make git run commands on the host; see what changed in it with `isolait review` before you use git there")
+		p := printable(c.Path)
+		switch {
+		case !allow && c.Held:
+			fmt.Fprintf(w, "%s is held in session %s: what is written there stays in the sandbox\n", p, id)
+		case !allow:
+			fmt.Fprintf(w, "%s is read-only in session %s\n", p, id)
+		case c.Held:
+			fmt.Fprintf(w, "%s is the host's own folder now in session %s; hold it again with: isolait deny write %s\n", p, id, printable(args[0]))
+		default:
+			fmt.Fprintf(w, "%s is writable in session %s; guard it again with: isolait deny write %s\n", p, id, printable(args[0]))
+			if strings.Contains(p, "/.git/") && strings.HasPrefix(filepath.Base(p), "config") {
+				fmt.Fprintln(w, "note: settings in it can make git run commands on the host; see what changed in it with `isolait review` before you use git there")
+			}
 		}
 		return nil
 	}
+	if allow {
+		c.Flags().BoolVar(&yes, "yes", false, "copy a held folder to the host without asking")
+	}
+	c.Flags().BoolVar(&force, "force", false, "go on although processes use the folder")
 	return c
+}
+
+// ask puts a yes-or-no question on the terminal. Without one it refuses, naming the flag that answers it.
+func ask(cmd *cobra.Command, question string) (bool, error) {
+	in, ok := cmd.InOrStdin().(*os.File)
+	if !ok || !pty.IsTerminal(int(in.Fd())) {
+		return false, errors.New("nothing was done: re-run with --yes")
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(), "%s [y/N] ", question)
+	var a string
+	fmt.Fscanln(in, &a)
+	return a == "y" || a == "Y" || a == "yes", nil
 }
 
 // printable replaces control characters: names in a project come from the agent and must not drive the terminal.

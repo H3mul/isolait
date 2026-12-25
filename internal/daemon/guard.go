@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/H3mul/isolait/internal/ctl"
+	"github.com/H3mul/isolait/internal/held"
 	"github.com/H3mul/isolait/internal/mountcheck"
 	"github.com/H3mul/isolait/internal/mounts"
 	"github.com/H3mul/isolait/internal/plan"
@@ -24,6 +25,7 @@ import (
 type GuardStatus struct {
 	Guarded []string `json:"guarded"`           // read-only
 	Opened  []string `json:"opened,omitempty"`  // left or made writable by the user
+	Held    []string `json:"held,omitempty"`    // folders whose content stays in the sandbox
 	Missing []string `json:"missing,omitempty"` // was guarded and is not now: gone, or it could not be mounted again
 }
 
@@ -35,12 +37,15 @@ func (h *hotMounts) status() GuardStatus {
 		if e.Kind == plan.Guard && e.RO {
 			st.Guarded = append(st.Guarded, e.Dst)
 		}
+		if e.Kind == plan.Held {
+			st.Held = append(st.Held, e.Dst)
+		}
 	}
 	for p := range h.opened {
 		st.Opened = append(st.Opened, p)
 	}
 	for _, e := range h.lost {
-		if e.RO {
+		if e.RO || e.Kind == plan.Held {
 			st.Missing = append(st.Missing, e.Dst)
 		}
 	}
@@ -74,6 +79,7 @@ func (h *hotMounts) forget(dst string) {
 		}
 	}
 	h.lost = keep
+	h.dropHold(dst)
 }
 
 // split returns the workspace entry that the sandbox path p lies in and p relative to it.
@@ -114,9 +120,16 @@ func (h *hotMounts) cover(e plan.Entry) error {
 		return err
 	}
 	defer unix.Close(root)
-	if e.Kind == plan.Mask {
+	switch e.Kind {
+	case plan.Mask:
 		err = mounts.CoverWith(root, rel, e.Src)
-	} else {
+	case plan.Held:
+		if set := h.hold[ws.Dst]; set == nil {
+			err = fmt.Errorf("%s has no layers", ws.Dst)
+		} else {
+			err = coverHeld(set, root, rel)
+		}
+	default:
 		err = mounts.Cover(root, rel, e.RO)
 	}
 	if err != nil {
@@ -151,15 +164,39 @@ func (h *hotMounts) guarded() map[string]bool {
 	return out
 }
 
-// OpenWrite makes one guarded path writable for the rest of the session.
-func (h *hotMounts) OpenWrite(p string) (string, error) {
+// WriteChange answers a request to open or guard a path.
+type WriteChange struct {
+	Path string     `json:"path"`           // as the sandbox sees it
+	Held bool       `json:"held,omitempty"` // a folder whose content was or is held
+	Ask  *held.Plan `json:"ask,omitempty"`  // nothing was done yet: what letting the folder out does to the host
+	Done *held.Plan `json:"done,omitempty"` // what was copied
+}
+
+// OpenWrite makes one guarded path writable for the rest of the session, or lets a held folder out: that needs the ID of
+// the plan the user agreed to, and is refused while a process uses the folder unless force is set.
+func (h *hotMounts) OpenWrite(p, agreed string, force bool) (WriteChange, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.restore()
 	ws, rel, err := h.find(p)
 	if err != nil {
-		return "", err
+		return WriteChange{}, err
 	}
+	dst := ws.Dst + "/" + rel
+	for _, e := range h.plan.Entries() {
+		if e.Kind == plan.Held && e.Dst == dst {
+			return h.letOut(ws, rel, e, agreed, force)
+		}
+		if e.Kind == plan.Held && strings.HasPrefix(dst, e.Dst+"/") {
+			return WriteChange{}, fmt.Errorf("%s is held as part of %s; let that out", dst, e.Dst)
+		}
+	}
+	dst, err = h.openGuarded(ws, rel)
+	return WriteChange{Path: dst}, err
+}
+
+// openGuarded removes the read-only layer on one guarded path.
+func (h *hotMounts) openGuarded(ws plan.Entry, rel string) (string, error) {
 	dst := ws.Dst + "/" + rel
 	g := h.guarded()
 	ro, layered := g[dst]
@@ -209,15 +246,30 @@ func (h *hotMounts) OpenWrite(p string) (string, error) {
 	return dst, nil
 }
 
-// CloseWrite makes one existing path read-only: an opened one again, or another one.
-func (h *hotMounts) CloseWrite(p string) (string, error) {
+// CloseWrite makes one existing path read-only: an opened one again, or another one. A folder that was let out is held
+// again.
+func (h *hotMounts) CloseWrite(p string, force bool) (WriteChange, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.restore()
 	ws, rel, err := h.find(p)
 	if err != nil {
-		return "", err
+		return WriteChange{}, err
 	}
+	if dst := ws.Dst + "/" + rel; h.folder[dst] != "" {
+		return h.holdAgain(ws, rel, force)
+	}
+	for _, e := range h.plan.Entries() {
+		if e.Kind == plan.Held && strings.HasPrefix(ws.Dst+"/"+rel, e.Dst+"/") {
+			return WriteChange{}, fmt.Errorf("%s lies in the held folder %s, which does not reach the host", rel, e.Dst)
+		}
+	}
+	dst, err := h.closeGuarded(ws, rel)
+	return WriteChange{Path: dst}, err
+}
+
+// closeGuarded puts a read-only layer on one path, with the layers above it that keep it in its place.
+func (h *hotMounts) closeGuarded(ws plan.Entry, rel string) (string, error) {
 	dst := ws.Dst + "/" + rel
 	if ws.RO {
 		return "", fmt.Errorf("%s is mounted read-only already", ws.Dst)
@@ -286,7 +338,7 @@ func (h *hotMounts) restore() {
 	planned := map[string]bool{}
 	for _, e := range h.plan.Entries() {
 		planned[e.Dst] = true
-		if (e.Kind == plan.Guard || e.Kind == plan.Mask) && !live[e.Dst] {
+		if (e.Kind == plan.Guard || e.Kind == plan.Mask || e.Kind == plan.Held) && !live[e.Dst] {
 			gone = append(gone, e)
 		}
 	}
@@ -308,6 +360,9 @@ func (h *hotMounts) restore() {
 	h.lost = nil
 	sort.Slice(want, func(i, j int) bool { return want[i].Dst < want[j].Dst })
 	for _, e := range want {
+		if e.Kind == plan.Held { // the folder was deleted on the host: without one, the agent's next would be the host's
+			h.remake(e.Dst)
+		}
 		if err := h.cover(e); err != nil {
 			h.lost = append(h.lost, e)
 		}
@@ -374,16 +429,20 @@ func (h *hotMounts) close() {
 	h.mu.Unlock()
 }
 
-// SetWrite opens (allow) or guards (deny) one path of a running session and returns it as the sandbox sees it.
-func SetWrite(base, id string, allow bool, p string) (string, error) {
-	op := "deny-write"
+// SetWrite opens (allow) or guards (deny) one path of a running session. Letting a held folder out needs agreed, the ID
+// of the plan that a first call returned.
+func SetWrite(base, id string, allow bool, p, agreed string, force bool) (WriteChange, error) {
+	op, mode := "deny-write", ""
 	if allow {
 		op = "allow-write"
 	}
-	resp, err := ctl.Call(session.SocketPath(base, id), ctl.Request{Op: op, Args: []string{p}})
-	if err != nil {
-		return "", err
+	if force {
+		mode = "force"
 	}
-	var dst string
-	return dst, json.Unmarshal(resp.Data, &dst)
+	var c WriteChange
+	resp, err := ctl.Call(session.SocketPath(base, id), ctl.Request{Op: op, Args: []string{p, agreed, mode}})
+	if err != nil {
+		return c, err
+	}
+	return c, json.Unmarshal(resp.Data, &c)
 }

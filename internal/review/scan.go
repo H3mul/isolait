@@ -8,8 +8,10 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/H3mul/isolait/internal/mounts"
@@ -72,7 +74,9 @@ func (s *Store) scan(base State, name string, first bool) (State, error) {
 		}
 		paths = split(tracked) // also what is tracked although it is ignored
 	} else {
-		s.run(idx, nil, "update-index", "-q", "--refresh") // fails when a file changed; that is asked next
+		if err := s.forgetTimes(idx, base.Taken); err != nil {
+			return now, err
+		}
 		out, _, err := s.run(idx, nil, "diff-files", "-z", "--name-only", "--ignore-submodules=all")
 		if err != nil {
 			return now, err
@@ -125,8 +129,44 @@ func (s *Store) scan(base State, name string, first bool) (State, error) {
 	if err := s.saveObjects(name, objects); err != nil {
 		return now, err
 	}
+	if err := s.noteHeld(&now); err != nil {
+		return now, err
+	}
 	now.Notes = compact(now.Notes)
 	return now, os.Rename(idx, s.file(name+".index"))
+}
+
+// forgetTimes makes git read every file again that may have changed since the scan at taken. Git alone compares sizes and
+// whole seconds, so it misses an edit in the second of the scan; the inode change time cannot be set back.
+func (s *Store) forgetTimes(idx string, taken time.Time) error {
+	out, _, err := s.run(idx, nil, "ls-files", "-s", "-z")
+	if err != nil {
+		return err
+	}
+	entries := split(out)
+	recent := make([]bool, len(entries))
+	var wg sync.WaitGroup
+	for n, i := runtime.NumCPU(), 0; i < n; i++ {
+		wg.Go(func() {
+			for j := i; j < len(entries); j += n {
+				_, p, _ := strings.Cut(entries[j], "\t")
+				var st unix.Stat_t
+				recent[j] = unix.Lstat(filepath.Join(s.state.Top, p), &st) == nil && st.Ctim.Sec >= taken.Unix()-2 // file systems round
+			}
+		})
+	}
+	wg.Wait()
+	var in bytes.Buffer
+	for j, e := range entries {
+		if recent[j] {
+			in.WriteString(e + "\x00") // an entry made from this line has no times
+		}
+	}
+	if in.Len() == 0 {
+		return nil
+	}
+	_, _, err = s.run(idx, &in, "update-index", "-z", "--index-info")
+	return err
 }
 
 // scoped limits a git command to the project when it is a part of the working tree.

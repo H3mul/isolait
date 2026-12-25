@@ -94,7 +94,13 @@ func (s *Store) report(base, now State, known, diff bool) (*Report, error) {
 		r.Notes = append(r.Notes, n+": "+what)
 	}
 	for _, p := range now.Ignored {
-		r.Notes = append(r.Notes, p+": ignored, not compared")
+		if p != "" {
+			what := ": ignored, not compared"
+			if strings.HasSuffix(p, "/") {
+				what = ": ignored and not held: what was written there is on the host and was not compared"
+			}
+			r.Notes = append(r.Notes, p+what)
+		}
 	}
 	r.Notes = append(r.Notes, now.Notes...)
 	if now.NoRefs != "" {

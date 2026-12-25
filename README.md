@@ -302,7 +302,7 @@ compares the files themselves and does not trust the project's git settings or i
 - branches and tags that were added to, rewritten or deleted, the new commits, and `origin/*` branches that moved although
   no session was started with access to the remote;
 - git objects whose content does not match their name, as a warning at the top;
-- what it did not compare: ignored files and folders, nested repositories and submodules, files over 1 MB that are not in git
+- what it did not compare: held folders (below), other ignored files and folders, nested repositories and submodules, files over 1 MB that are not in git
   (their change is listed without the difference).
 
 The record moves only with `--done`, so a review you skip loses nothing: the end of a session and `isolait status` say how
@@ -315,6 +315,37 @@ files that your repository does not have, uncommitted work for example.
 **Use git, and commit before a session.** Without git there is no review and no way back; the sandbox, the network policy
 and the guarded files work the same. The review makes hiding hard, but it does not judge code: a change that nobody reads
 still runs.
+
+### Build output and dependencies stay in the sandbox
+
+`git status` does not show what is in an ignored folder, so a changed file in `node_modules` would go unnoticed until one of
+your tools runs it. In a project that git tracks, the folders git ignores when the session starts are therefore *held*: the
+agent sees your files in them and can change everything, but its changes stay in a private layer outside the project. The
+layer is kept, so the next session sees them again. The start and `isolait status` name the held folders. To get a build out:
+
+```
+isolait allow write dist        # shows what is added, replaced and deleted, asks, and copies it to your dist
+isolait deny write dist         # hold it again from here on
+isolait workspace list          # how much space the records and layers of each project take
+isolait workspace forget DIR    # delete both for one project, after asking
+```
+
+After `allow write` the folder is your own one for the rest of the session: later writes reach it directly. For a project
+where you always want that, name the folder in `guard_open` in `isolait workspace edit`. `allow write` and `deny write` refuse
+while a program in the sandbox uses the folder; `--force` goes on anyway. `--yes` answers the question.
+
+The limits:
+
+- Which folders are held is decided at the start. Changing `.gitignore` during a session changes nothing; an ignored folder
+  that first appears later is written to the host, is named by `isolait review`, and is held from the next start.
+- A folder named plainly in the top `.gitignore` (`dist/`) that does not exist is created, empty, so that it can be held.
+- Not held: single ignored files (`.env`, `*.log`), symlinks, folders with a file that is guarded (`.claude`), and more than
+  64 folders. The start names each folder it leaves out.
+- One session at a time has the kept layer. A second one in the same project gets its own, deleted when it ends.
+- Do not change a held folder on the host while a session runs: what the session then sees in it is not defined. Restart
+  the session after an install or a build of your own.
+- On a Windows drive (`/mnt/c` in WSL2) another spelling (`DIST` for `dist`) gets around the layer. The start warns.
+- Without git nothing is held, and everything the agent writes reaches the host.
 
 ### Letting the agent reach a service on your machine
 
@@ -513,7 +544,7 @@ name means. When you want one of these for one project, set it in your own polic
 
 ```
 isolait workspace edit        # your file for the current directory, opened in $EDITOR
-isolait workspace list        # all of them, with the project each is for
+isolait workspace list        # all of them, with the project each is for, and what isolait keeps about each project
 ```
 
 The file lives in your config directory, where neither the repository nor the agent can write, and it wins over the

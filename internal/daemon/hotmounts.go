@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/H3mul/isolait/internal/held"
 	"github.com/H3mul/isolait/internal/mountcheck"
 	"github.com/H3mul/isolait/internal/mounts"
 	"github.com/H3mul/isolait/internal/plan"
@@ -28,9 +29,12 @@ type hotMounts struct {
 	box   *sandbox.Sandbox
 
 	guard  mounts.Guard
-	start  string          // the starting directory in the sandbox
-	opened map[string]bool // guarded paths the user made writable
-	lost   []plan.Entry    // layers that could not be put back yet, see restore
+	hold   map[string]*held.Set // layers for held folders, by workspace
+	folder map[string]string    // held folders and ones let out, by path in the sandbox: the path in the workspace
+	id     string               // the session
+	start  string               // the starting directory in the sandbox
+	opened map[string]bool      // guarded paths the user made writable
+	lost   []plan.Entry         // layers that could not be put back yet, see restore
 	closed bool
 
 	beforeVerify func() // tests only: runs between the mount and its verification
@@ -62,7 +66,7 @@ func (e *BusyError) Error() string {
 }
 
 // Add mounts src as /workspaces/<name> (named after the directory when name is empty).
-func (h *hotMounts) Add(src, name string, ro bool) (MountInfo, error) {
+func (h *hotMounts) Add(src, name string, ro bool, hold Hold) (MountInfo, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if name == "" {
@@ -78,26 +82,28 @@ func (h *hotMounts) Add(src, name string, ro bool) (MountInfo, error) {
 		}
 	}
 	h.restore()
-	m, err := mounts.MountWorkspace(h.stage, name, src, ro, h.empty, h.deny, h.guard)
+	layers, holdNotes := h.takeHold(dst, src, ro, hold)
+	m, err := mounts.MountWorkspace(h.stage, name, src, ro, h.empty, h.deny, h.guard, layers...)
 	if err != nil {
+		h.dropHold(dst)
 		return MountInfo{}, err
 	}
 	real, _ := filepath.EvalSymlinks(src)
 	if _, err := h.record(name, real, ro, m); err != nil {
-		h.forget(dst)
 		h.detach(name)
+		h.forget(dst)
 		return MountInfo{}, err
 	}
 	if err := h.verify(); err != nil {
-		h.forget(dst)
 		h.detach(name)
+		h.forget(dst)
 		return MountInfo{}, fmt.Errorf("the sandbox's mounts do not match the plan after mounting %s; rolled back: %w", name, err)
 	}
 	mode := "rw"
 	if ro {
 		mode = "ro"
 	}
-	return MountInfo{Path: dst, Src: real, Mode: mode, Notes: m.Notes}, nil
+	return MountInfo{Path: dst, Src: real, Mode: mode, Notes: append(holdNotes, m.Notes...)}, nil
 }
 
 // detach lazily unmounts stage/name (with anything stacked on it) and removes the directory.

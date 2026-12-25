@@ -231,6 +231,13 @@ func checkEntry(e plan.Entry, m Mount, host []Mount, bad func(string, ...any)) {
 		} else {
 			forbid("ro")
 		}
+	case plan.Held:
+		want("nosuid")
+		want("nodev")
+		forbid("ro")
+		if m.FSType != "overlay" {
+			bad("%s should be a private layer but is %s: writes would reach the host", e.Dst, m.FSType)
+		}
 	case plan.Mask:
 		want("ro")
 		checkSource(e, m, host, bad)

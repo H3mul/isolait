@@ -156,10 +156,12 @@ func TestGuardEntries(t *testing.T) {
 	const ws = "590 579 8:48 /srv/proj /workspaces/proj rw,nosuid,nodev,relatime - ext4 /dev/sdd rw\n"
 	const git = "591 590 8:48 /srv/proj/.git /workspaces/proj/.git rw,nosuid,nodev,relatime - ext4 /dev/sdd rw\n"
 	const cfg = "592 591 8:48 /srv/proj/.git/config /workspaces/proj/.git/config ro,nosuid,nodev,relatime - ext4 /dev/sdd rw\n"
+	const held = "593 590 0:90 / /workspaces/proj/dist rw,nosuid,nodev,relatime - overlay isolait-held rw\n"
 	p := basePlan(t)
 	for _, e := range []plan.Entry{{Kind: plan.Workspace, Src: "/srv/proj", Dst: "/workspaces/proj"},
 		{Kind: plan.Guard, Src: "/srv/proj/.git", Dst: "/workspaces/proj/.git"},
-		{Kind: plan.Guard, Src: "/srv/proj/.git/config", Dst: "/workspaces/proj/.git/config", RO: true}} {
+		{Kind: plan.Guard, Src: "/srv/proj/.git/config", Dst: "/workspaces/proj/.git/config", RO: true},
+		{Kind: plan.Held, Src: "/srv/proj/dist", Dst: "/workspaces/proj/dist"}} {
 		if err := p.Add(e); err != nil {
 			t.Fatal(err)
 		}
@@ -173,10 +175,14 @@ func TestGuardEntries(t *testing.T) {
 		"another device":    {ws + git + strings.Replace(cfg, "8:48", "0:12", 1), "is dev 0:12"},
 		"layer moved along": {ws + git + strings.ReplaceAll(cfg, ".git/config", ".git/old"), "unplanned mount /workspaces/proj/.git/old"},
 	} {
-		got := problems(t, sandboxTable+tc.table, p)
+		got := problems(t, sandboxTable+tc.table+held, p)
 		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
 			t.Errorf("%s: want %q, got:\n%s", name, tc.want, got)
 		}
+	}
+	host := strings.Replace(strings.Replace(held, "0:90 /", "8:48 /srv/proj/dist", 1), "overlay isolait-held", "ext4 /dev/sdd", 1)
+	if got := problems(t, sandboxTable+ws+git+cfg+host, p); !strings.Contains(got, "writes would reach the host") {
+		t.Errorf("the host's folder in place of a layer: %s", got)
 	}
 }
 

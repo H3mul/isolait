@@ -102,7 +102,7 @@ func Unmount(dst string) error { return syscall.Unmount(dst, syscall.MNT_DETACH)
 // mount is put together beside the stage and moved there complete: the agent never sees it without its layers, and so
 // cannot keep an unguarded directory open. On any failure nothing stays mounted. An existing stage/name is a collision
 // error.
-func MountWorkspace(stage, name, src string, ro bool, emptyDir string, deny *DenyList, guard Guard) (m Mounted, err error) {
+func MountWorkspace(stage, name, src string, ro bool, emptyDir string, deny *DenyList, guard Guard, hold ...Hold) (m Mounted, err error) {
 	if !ValidName(name) {
 		return m, fmt.Errorf("invalid workspace name %q", name)
 	}
@@ -160,12 +160,20 @@ func MountWorkspace(stage, name, src string, ro bool, emptyDir string, deny *Den
 	}
 	defer unix.Close(root)
 	if !ro {
-		m = guard.layers(root, real)
+		m = guard.layers(root, real, hold)
 	}
-	for _, l := range m.Layers {
-		if err := Cover(root, l.Dst, l.RO); err != nil {
+	layers := m.Layers
+	m.Layers = nil
+	for _, l := range layers {
+		if l.Kind == plan.Held {
+			if err := Overlay(root, l.Dst, layerOf(hold, l.Dst)); err != nil { // the session goes on, and says so
+				m.Notes = append(m.Notes, NotHeld(real, l.Dst, err.Error()))
+				continue
+			}
+		} else if err := Cover(root, l.Dst, l.RO); err != nil {
 			return m, fmt.Errorf("guarding %s: %w", l.Src, err)
 		}
+		m.Layers = append(m.Layers, l)
 	}
 	if hasIsolait {
 		if err := CoverWith(root, ".isolait", emptyDir); err != nil {
@@ -177,4 +185,13 @@ func MountWorkspace(stage, name, src string, ro bool, emptyDir string, deny *Den
 		return m, fmt.Errorf("moving %s into place: %w", src, err)
 	}
 	return m, nil
+}
+
+func layerOf(hold []Hold, rel string) string {
+	for _, h := range hold {
+		if h.Rel == rel {
+			return h.Layer
+		}
+	}
+	return ""
 }
