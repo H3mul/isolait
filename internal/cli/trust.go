@@ -27,6 +27,9 @@ func securityBlock(l config.Layer) string {
 	if len(l.EgressDeny) > 0 {
 		add("egress_deny", list(l.EgressDeny))
 	}
+	if len(l.EgressProviders) > 0 {
+		add("egress_providers", list(l.EgressProviders))
+	}
 	if l.Profile != nil {
 		add("profile", fmt.Sprintf("%q", *l.Profile))
 	}

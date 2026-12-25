@@ -20,8 +20,8 @@ type tier struct {
 }
 
 // tiersOf lists the layers in precedence order, lowest first: global config, profile chain (parent first), trusted
-// workspace config, flags. Only the layers that exist are listed.
-func tiersOf(global *Layer, gpath string, chain []ProfileFile, ws *Layer, wpath string, flags Layer, globalDir string) []tier {
+// workspace config, the user's policy file for the directory, flags. Only the layers that exist are listed.
+func tiersOf(global *Layer, gpath string, chain []ProfileFile, ws *Layer, wpath string, policy *Layer, policyFile string, flags Layer, globalDir string) []tier {
 	var ts []tier
 	if global != nil {
 		ts = append(ts, tier{"global config", gpath, *global})
@@ -31,6 +31,9 @@ func tiersOf(global *Layer, gpath string, chain []ProfileFile, ws *Layer, wpath 
 	}
 	if ws != nil {
 		ts = append(ts, tier{"workspace config", wpath, *ws})
+	}
+	if policy != nil {
+		ts = append(ts, tier{"workspace policy", policyFile, *policy})
 	}
 	return append(ts, tier{"command-line flags", flagsFile, flags})
 }
@@ -113,7 +116,7 @@ func sortedCommands(m map[string][]string) []string {
 }
 
 // toolMapping returns the providers a command name maps to and the source of the mapping. The nearest layer that
-// names the command wins (profile chain child first, then the global config), then the shipped table. A command with
+// names the command wins (the policy file, then the profile chain child first, then the global config), then the shipped table. A command with
 // no mapping returns false.
 func (r Result) toolMapping(command string) ([]string, string, bool) {
 	for i := len(r.tiers) - 1; i >= 0; i-- {

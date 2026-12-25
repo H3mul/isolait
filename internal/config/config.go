@@ -180,35 +180,43 @@ var (
 // file and the key.
 func Parse(src string, data []byte) (Layer, error) {
 	var l Layer
-	var top map[string]any
-	if toml.Unmarshal(data, &top) == nil { // a malformed file is reported by the strict decode below
-		for _, k := range []string{"link", "merge", "extends"} {
-			if _, ok := top[k]; ok {
-				return Layer{}, fmt.Errorf("%s: key %q: profiles are defined by the user in their profile.toml, never in %s", src, k, src)
-			}
-		}
-	}
-	dec := toml.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&l); err != nil {
-		var miss *toml.StrictMissingError
-		var de *toml.DecodeError
-		switch {
-		case errors.As(err, &miss):
-			return Layer{}, fmt.Errorf("%s: unknown key %q", src, strings.Join(miss.Errors[0].Key(), "."))
-		case errors.As(err, &de):
-			row, _ := de.Position()
-			if k := de.Key(); len(k) > 0 {
-				return Layer{}, fmt.Errorf("%s: key %q (line %d): %s", src, strings.Join(k, "."), row, de.String())
-			}
-			return Layer{}, fmt.Errorf("%s: line %d: %s", src, row, de.String())
-		}
-		return Layer{}, fmt.Errorf("%s: %w", src, err)
+	if err := decode(src, data, &l); err != nil {
+		return Layer{}, err
 	}
 	if err := l.validate(src); err != nil {
 		return Layer{}, err
 	}
 	return l, nil
+}
+
+// decode reads a config file into v strictly: an unknown key, and one that only a profile.toml may hold, is an error.
+func decode(src string, data []byte, v any) error {
+	var top map[string]any
+	if toml.Unmarshal(data, &top) == nil { // a malformed file is reported by the strict decode below
+		for _, k := range []string{"link", "merge", "extends"} {
+			if _, ok := top[k]; ok {
+				return fmt.Errorf("%s: key %q: profiles are defined by the user in their profile.toml, never in %s", src, k, src)
+			}
+		}
+	}
+	dec := toml.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(v)
+	var miss *toml.StrictMissingError
+	var de *toml.DecodeError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &miss):
+		return fmt.Errorf("%s: unknown key %q", src, strings.Join(miss.Errors[0].Key(), "."))
+	case errors.As(err, &de):
+		row, _ := de.Position()
+		if k := de.Key(); len(k) > 0 {
+			return fmt.Errorf("%s: key %q (line %d): %s", src, strings.Join(k, "."), row, de.String())
+		}
+		return fmt.Errorf("%s: line %d: %s", src, row, de.String())
+	}
+	return fmt.Errorf("%s: %w", src, err)
 }
 
 func (l Layer) validate(src string) error {

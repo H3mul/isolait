@@ -304,7 +304,7 @@ providers it selects, and nothing else outside `egress_allow`:
   profiles are not changed. A profile created `--from` another copies that list.
 - **The command you run:** the command's name picks providers too, and they are always added: `claude` reaches
   `anthropic`, `codex` `openai`, `gemini` `google-ai`, `opencode` `openrouter`. Override or extend the table per command
-  name with `[egress_tool_providers]` in a profile or the global config (`aider = ["openrouter"]`); a workspace config
+  name with `[egress_tool_providers]` in your policy file, a profile or the global config (`aider = ["openrouter"]`); a workspace config
   cannot change what a command name means.
 - **The safe set:** level `safe` adds the providers marked safe (package registries, GitHub, documentation, search).
 - **Base URLs:** a forwarded variable (`--env ANTHROPIC_BASE_URL`) whose value is an `https://` URL adds that URL's host,
@@ -356,11 +356,11 @@ treat the shipped sets as the design's starting point.
 
 **Choosing a policy.** Set it per session with `--egress LEVEL`, `--egress-allow ENTRY` and `--egress-deny ENTRY`, or
 persistently in a profile or the workspace config (see [docs/config.md](docs/config.md#egress)). A trusted workspace
-config may widen to any level except `lan`; `lan` comes only from flags, the global config or a profile.
+config may widen to any level except `lan`; `lan` comes only from flags and your own files.
 
 **One private address.** To reach a single machine on your network without `lan`, allow its address:
 `--egress-allow 192.168.1.50` for one session, `isolait allow egress cidr:192.168.1.50/32` while it runs, or
-`egress_allow` in a profile or the global config. The entry must lie wholly inside a private range, so `0.0.0.0/0` does
+`egress_allow` in your policy file for the project (`isolait workspace edit`), a profile or the global config. The entry must lie wholly inside a private range, so `0.0.0.0/0` does
 not open your LAN. A host name never opens a private address: an internal name needs two entries, the name and its
 address. A workspace config that lists a private address is an error. The start line and `isolait status` show what is open.
 
@@ -426,6 +426,22 @@ shows `limits: unavailable (<reason>)`. See [docs/config.md](docs/config.md#reso
 Global and per-workspace TOML config, and the trust model for a repository's own `.isolait/config`:
 [docs/config.md](docs/config.md).
 
+### A risky setting for one project
+
+A trusted `.isolait/config` can set the everyday things (tools, limits, public hosts, a profile). It cannot open private
+addresses, use the level `lan`, inherit your environment or `PATH`, allow nested user namespaces, or change what a command
+name means. When you want one of these for one project, set it in your own policy file:
+
+```
+isolait workspace edit        # your file for the current directory, opened in $EDITOR
+isolait workspace list        # all of them, with the project each is for
+```
+
+The file lives in your config directory, where neither the repository nor the agent can write, and it wins over the
+project's file. It applies to sessions started in exactly that directory. A git worktree is a directory of its own and
+needs its own file; a project you move no longer matches its file, so run `workspace edit` again in the new place.
+See [docs/config.md](docs/config.md#your-policy-for-one-project) for which key goes where.
+
 ### Profiles
 
 A **profile** is a named home directory for the sandbox. It does not depend on the command: any command runs in any
@@ -489,7 +505,7 @@ ln -s ~/.bashrc "$(isolait profile path work --declared)/home/.bashrc"
 **Credentials and profiles.** The default profile is one home shared by every command, as on a normal machine, so one
 agent can read another's login. For an agent that holds a token, give it its own profile (`--profile claude`), and do
 not link credential files into a profile. A repository's `.isolait/config` may select a profile; it can never define
-one, add links or merges, or change the global-only keys.
+one, add links or merges, or set a key that weakens isolation.
 
 #### Worked examples
 

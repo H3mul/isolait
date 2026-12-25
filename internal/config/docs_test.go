@@ -68,3 +68,18 @@ func tomlKeys(t reflect.Type, prefix string) []string {
 	}
 	return keys
 }
+
+// workspace-policy 1.5: the documented policy file loads for the path it names.
+func TestDocumentedPolicyFileLoads(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/config.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := regexp.MustCompile("(?s)```toml policy\n(.*?)```").FindStringSubmatch(string(raw))
+	if block == nil {
+		t.Fatal("no policy file example in docs/config.md")
+	}
+	if l, err := ParsePolicy("docs", "/home/me/work/api", []byte(block[1])); err != nil || len(l.EgressAllow) != 2 {
+		t.Errorf("%+v %v", l, err)
+	}
+}

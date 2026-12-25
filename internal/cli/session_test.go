@@ -180,6 +180,7 @@ func TestTokenize(t *testing.T) {
 }
 
 func TestPromptRunnerTargetsTheCurrentSessionAndRefusesAttaching(t *testing.T) {
+	t.Setenv("EDITOR", "") // a command that is wrongly accepted must not open an editor
 	d, base := testDeps(t)
 	id := fakeSession(t, base, "/work/p")
 	run := promptRunner(d, id)
@@ -190,7 +191,7 @@ func TestPromptRunnerTargetsTheCurrentSessionAndRefusesAttaching(t *testing.T) {
 	if out := run("isolait list"); !strings.Contains(out, id) {
 		t.Errorf("list: %q", out)
 	}
-	for _, cmd := range []string{"start sh", "attach", "exec -- sh", "daemon", "init", "preflight", "profile list", "isolait profile reset work --yes", "profile push work --yes"} {
+	for _, cmd := range []string{"start sh", "attach", "exec -- sh", "daemon", "init", "preflight", "profile list", "isolait profile reset work --yes", "profile push work --yes", "workspace edit", "workspace list"} {
 		if out := run(cmd); !strings.Contains(out, "not available in the prompt") {
 			t.Errorf("%q must be refused in the prompt: %q", cmd, out)
 		}

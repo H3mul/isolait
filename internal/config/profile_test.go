@@ -184,7 +184,7 @@ func TestWorkspaceMayNotSetGlobalOnlyKeys(t *testing.T) {
 		must(t, f.tr.Add(trust.Sum([]byte(body)), "x"))
 		key, _, _ := strings.Cut(body, " ")
 		_, err := f.load(t, Layer{})
-		if err == nil || !strings.Contains(err.Error(), WorkspaceDir+"/"+FileName) || !strings.Contains(err.Error(), `"`+key+`" is accepted only in the global config`) {
+		if err == nil || !strings.Contains(err.Error(), WorkspaceDir+"/"+FileName) || !strings.Contains(err.Error(), `key "`+key+`" is `) {
 			t.Errorf("%q: %v", body, err)
 		}
 	}

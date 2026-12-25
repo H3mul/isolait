@@ -48,7 +48,8 @@ type Result struct {
 	Config        Config
 	Warnings      []string
 	Profile       string // the profile the session uses
-	ProfileSource string // where the selection came from: --profile, .isolait/config, global config or default
+	ProfileSource string // where the selection came from: --profile, the policy file, .isolait/config, global config or default
+	PolicyFile    string // the user's policy file for the directory, or "" when there is none
 
 	tiers   []tier        // the layers, lowest precedence first (see Result.Egress)
 	catalog *netd.Catalog // the provider table in force
@@ -62,7 +63,7 @@ const (
 	SourceDefault   = "default"
 )
 
-// Load resolves flags > trusted workspace config > global config > defaults for a session starting in
+// Load resolves flags > the user's workspace policy file > trusted workspace config > profile > global config > defaults for a session starting in
 // workdir. Only workdir's own .isolait/config is ever read (never sub-directories or hot-added mounts).
 func Load(p Paths, workdir string, flags Layer, tr *trust.Store) (Result, error) {
 	var res Result
@@ -102,7 +103,13 @@ func Load(p Paths, workdir string, flags Layer, tr *trust.Store) (Result, error)
 		ws = &l
 	}
 
-	if err := selectProfile(&res, p, flags, global, ws); err != nil {
+	policy, policyFile, err := readPolicy(p.GlobalDir, workdir)
+	if err != nil {
+		return Result{}, err
+	}
+	res.PolicyFile = policyFile
+
+	if err := selectProfile(&res, p, flags, global, ws, policy); err != nil {
 		return Result{}, err
 	}
 	chain, err = ProfileChain(p.GlobalDir, res.Profile)
@@ -112,13 +119,14 @@ func Load(p Paths, workdir string, flags Layer, tr *trust.Store) (Result, error)
 	if err := flags.validateEgress("command-line flags"); err != nil {
 		return Result{}, err
 	}
-	// precedence, lowest first: global config, profile chain (parent first), trusted workspace config, flags
-	res.tiers = tiersOf(global, gpath, chain, ws, wpath, flags, p.GlobalDir)
+	// precedence, lowest first: global config, profile chain (parent first), trusted workspace config, the
+	// user's policy file for this directory, flags
+	res.tiers = tiersOf(global, gpath, chain, ws, wpath, policy, policyFile, flags, p.GlobalDir)
 	all := make([]Layer, len(res.tiers))
 	for i, t := range res.tiers {
 		all[i] = t.layer
 	}
-	if err := checkWildcards(all, global, chain, wpath, ws != nil, gpath, p.GlobalDir); err != nil {
+	if err := checkWildcards(res.tiers, global); err != nil {
 		return Result{}, err
 	}
 	if err := res.loadProviders(global, gpath); err != nil {
@@ -129,44 +137,28 @@ func Load(p Paths, workdir string, flags Layer, tr *trust.Store) (Result, error)
 }
 
 // checkWildcards refuses user-content wildcard allow entries that egress_allow_wildcards_ok (global config only) does
-// not name. Each refusal names the file that holds the entry: the global config, a profile.toml, the workspace config
-// or the command line.
-func checkWildcards(all []Layer, global *Layer, chain []ProfileFile, wpath string, hasWS bool, gpath, globalDir string) error {
+// not name. Each refusal names the file that holds the entry.
+func checkWildcards(tiers []tier, global *Layer) error {
 	var ok []string
 	if global != nil {
 		ok = global.EgressAllowWildcardsOK
 	}
-	srcs := []string{}
-	if global != nil {
-		srcs = append(srcs, gpath)
-	}
-	for _, pf := range chain {
-		srcs = append(srcs, profile.ProfileToml(globalDir, pf.Name))
-	}
-	if hasWS {
-		srcs = append(srcs, wpath)
-	}
-	srcs = append(srcs, "command-line flags")
-	if len(srcs) != len(all) {
-		return fmt.Errorf("internal: %d config layers for %d sources", len(all), len(srcs))
-	}
-	for i, l := range all {
-		for _, e := range l.EgressAllow {
+	for _, t := range tiers {
+		for _, e := range t.layer.EgressAllow {
 			r, err := netd.ParseRule(e)
 			if err != nil {
-				return fmt.Errorf("%s: %w", srcs[i], err)
+				return fmt.Errorf("%s: %w", t.file, err)
 			}
 			if err := netd.CheckAllowEntry(r, ok); err != nil {
-				return fmt.Errorf("%s: %w", srcs[i], err)
+				return fmt.Errorf("%s: %w", t.file, err)
 			}
 		}
 	}
 	return nil
 }
 
-// ParseWorkspace decodes a workspace config, which is held to more than a global one: it may not set a global-only
-// key, and it may not widen to the level lan or open a private address, which only the user's own choices
-// (flags, the global config or a profile) can do.
+// ParseWorkspace decodes a workspace config, which is held to more than the user's own files: it may not set a
+// key that weakens isolation or changes what a command means, widen to the level lan, or open a private address.
 func ParseWorkspace(src string, data []byte) (Layer, error) {
 	l, err := Parse(src, data)
 	if err != nil {
@@ -179,27 +171,30 @@ func ParseWorkspace(src string, data []byte) (Layer, error) {
 	if err := refuseGlobalOnly(src, top); err != nil {
 		return Layer{}, err
 	}
-	switch {
-	case len(l.EgressToolProviders) > 0:
-		return Layer{}, fmt.Errorf("%s: key %q is accepted only in a profile or the global config: a workspace config cannot change what a command name means", src, "egress_tool_providers")
-	case l.Egress != nil && *l.Egress == string(netd.LevelLan):
-		return Layer{}, fmt.Errorf("%s: key %q: the level lan is accepted only from flags, the global config or a profile, never from a workspace config", src, "egress")
+	const instead = "put it in your own policy for this directory (`isolait workspace edit`)"
+	if err := refuse(src, top, append([]string{"inherit_path", "egress_tool_providers"}, userOnly...), "is not accepted in a workspace config; "+instead); err != nil {
+		return Layer{}, err
+	}
+	if l.Egress != nil && *l.Egress == string(netd.LevelLan) {
+		return Layer{}, fmt.Errorf("%s: key %q: the level lan is not accepted in a workspace config; %s, a profile or the global config, or start with --egress lan", src, "egress", instead)
 	}
 	for _, e := range l.EgressAllow {
 		if r, err := netd.ParseRule(e); err == nil && r.OverlapsPrivate() { // Parse has refused a malformed entry
-			return Layer{}, fmt.Errorf("%s: key %q: %s covers private addresses, which a workspace config cannot open; put it in a profile or the global config, or start with --egress-allow", src, "egress_allow", e)
+			return Layer{}, fmt.Errorf("%s: key %q: %s covers private addresses, which a workspace config cannot open; %s, a profile or the global config, or start with --egress-allow", src, "egress_allow", e, instead)
 		}
 	}
 	return l, nil
 }
 
-// selectProfile sets res.Profile: --profile, else the trusted workspace config, else the global config, else
+// selectProfile sets res.Profile: --profile, else the policy file, else the trusted workspace config, else the global config, else
 // default. Only a profile that already exists may be selected; the default profile is created by its first use.
-func selectProfile(res *Result, p Paths, flags Layer, global, ws *Layer) error {
+func selectProfile(res *Result, p Paths, flags Layer, global, ws, policy *Layer) error {
 	name, source := profile.Default, SourceDefault
 	switch {
 	case flags.Profile != nil:
 		name, source = *flags.Profile, SourceFlag
+	case policy != nil && policy.Profile != nil:
+		name, source = *policy.Profile, "workspace policy "+res.PolicyFile
 	case ws != nil && ws.Profile != nil:
 		name, source = *ws.Profile, SourceWorkspace
 	case global != nil && global.Profile != nil:

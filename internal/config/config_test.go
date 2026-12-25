@@ -135,13 +135,13 @@ func TestUntrustedMalformedConfigIsIgnoredNotParsed(t *testing.T) {
 }
 
 func TestTrustAppliesAndModificationRevokes(t *testing.T) {
-	body := "limits = { pids = 77 }\ninherit_path = true\n"
+	body := "limits = { pids = 77 }\ntools = [\"/opt/x\"]\n"
 	f := newFixture(t, "", body)
 	must(t, f.tr.Add(trust.Sum([]byte(body)), "x"))
 
 	res, err := f.load(t, Layer{})
 	must(t, err)
-	if res.Config.Limits.Pids != 77 || !res.Config.InheritPath || len(res.Warnings) != 0 {
+	if res.Config.Limits.Pids != 77 || len(res.Config.Tools) != 1 || len(res.Warnings) != 0 {
 		t.Fatalf("trusted config not applied: %+v %v", res.Config, res.Warnings)
 	}
 

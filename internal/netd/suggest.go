@@ -101,7 +101,7 @@ func Suggest(recs []Learned, cat *Catalog, level, sid string) string {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "# suggested policy from the learn-mode recording of session %s (level %s)\n", sid, level)
-	b.WriteString("# paste into ~/.config/isolait/profiles/<name>/profile.toml (a profile) or .isolait/config (a trusted workspace config)\n")
+	b.WriteString("# paste into your own policy for the project (isolait workspace edit), ~/.config/isolait/profiles/<name>/profile.toml (a profile)\n# or .isolait/config (a trusted workspace config, which cannot open private addresses)\n")
 	fmt.Fprintf(&b, "egress = %q\n", level)
 	if len(providers) > 0 {
 		fmt.Fprintf(&b, "egress_providers = %s\n", quoteList(providers))

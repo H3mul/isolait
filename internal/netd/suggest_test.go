@@ -36,7 +36,7 @@ func TestSuggestPutsProvidersFirstAndNamesExactly(t *testing.T) {
 		"# seen but ambiguous (shares an address with a covered name): mirror.example",
 		"#   cidr:203.0.113.7/32",
 		"session abc-123",
-		"paste into ~/.config/isolait/profiles/<name>/profile.toml",
+		"paste into your own policy for the project (isolait workspace edit)", "~/.config/isolait/profiles/<name>/profile.toml",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("suggestion lacks %q:\n%s", want, out)

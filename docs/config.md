@@ -1,12 +1,13 @@
 # Configuration
 
-isolait reads TOML from two tiers. Precedence, highest first:
+isolait reads TOML from up to four files. Precedence, highest first:
 
 1. command-line flags
-2. `<workspace>/.isolait/config` (the directory you start the session in), **only if trusted**
-3. the profile's `profile.toml` (see [Profiles](#profiles)), with its parent profiles first
-4. `$XDG_CONFIG_HOME/isolait/config` (default `~/.config/isolait/config`)
-5. built-in defaults
+2. your own policy file for the directory you start the session in (see [Your policy for one project](#your-policy-for-one-project))
+3. `<workspace>/.isolait/config` (the project's file in that directory), **only if trusted**
+4. the profile's `profile.toml` (see [Profiles](#profiles)), with its parent profiles first
+5. `$XDG_CONFIG_HOME/isolait/config` (default `~/.config/isolait/config`)
+6. built-in defaults
 
 Scalars override; lists extend without duplicates. Unknown keys and malformed values are errors that name the
 file and key, and a session does not start on a config error. Only the starting workspace's `.isolait/config`
@@ -29,12 +30,12 @@ is read: never sub-directories, never directories added later with `isolait moun
 | `allow_sensitive_link` | list of paths | none | Exact host paths of single files a profile link may copy despite the credential rules; a folder is an error (global config only; see the profile docs) |
 | `hints` | bool | `true` | Print a one-line reminder at `start` (and after `profile edit` or `pull`) when a profile's declared part changed since its last push (global config only) |
 | `limits.required` | bool | `false` | Fail `start` instead of warning when limits cannot be applied |
-| `egress` | string | `tool` | Network level: `tool`, `safe`, `internet` or `lan` (see [Egress](#egress)); `lan` only from flags, the global config or a profile |
+| `egress` | string | `tool` | Network level: `tool`, `safe`, `internet` or `lan` (see [Egress](#egress)); `lan` not in a workspace config |
 | `egress_allow` | list of entries | none | Destinations allowed on top of the level: host names (`example.com`, `*.example.com`), IPv4 addresses and CIDR ranges (private ones not in a workspace config); no schemes, ports or paths |
 | `egress_deny` | list of entries | none | Denied destinations; deny wins over every allow. A denied address or range is refused at every level; a denied name is a barrier only at `tool` and `safe` (see [Egress](#egress)) |
 | `egress_allow_wildcards_ok` | list of entries | none | Wildcard entries under user-content platforms that the global config accepts (global config only) |
 | `egress_providers` | list of names | `[]` in a workspace or flags; `["anthropic", "openrouter"]` in a new profile | Named endpoint sets the session may reach at level `tool` (extends across tiers; `isolait egress providers` lists them) |
-| `egress_tool_providers` | table: command name to list of provider names | none | Overrides the command's provider mapping for that command name, e.g. `aider = ["openrouter"]` (profile and global config only; replaces the shipped entry for that name) |
+| `egress_tool_providers` | table: command name to list of provider names | none | Overrides the command's provider mapping for that command name, e.g. `aider = ["openrouter"]` (not in a workspace config; replaces the shipped entry for that name) |
 | `egress_provider` | table: provider name to `description` and `hosts` | none | Adds a provider, or extends a shipped one with more hosts (global config only; hosts follow the `egress_allow` grammar, no user-content platforms) |
 
 Example with every key:
@@ -64,10 +65,42 @@ cpu = "200%"
 required = false
 ```
 
+## Your policy for one project
+
+A repository's `.isolait/config` cannot set what weakens isolation, even when you trust it. When one project needs such a
+setting, put it in your own policy file for that project:
+
+```
+isolait workspace edit [DIR]     # creates the file when missing and opens it in $EDITOR
+isolait workspace list           # every policy file, its project and whether that still exists
+```
+
+```toml policy
+path = "/home/me/work/api"              # filled in by `workspace edit`
+egress_allow = ["db.corp.example", "192.168.1.50"]
+inherit_path = true
+```
+
+The file is `$XDG_CONFIG_HOME/isolait/workspaces/<name>-<hash>/config`. It lies outside the project and is never visible in a
+sandbox, so neither the repository nor the agent can change it, and it needs no `isolait trust`. It applies only to
+sessions started in exactly the directory `path` names (after following symlinks): not in sub-directories, and not in
+another git worktree, which needs its own file. A moved project no longer matches: run `workspace edit` in the new place.
+The start line names the file when one applies.
+
+| Keys | `.isolait/config` | Policy file | Profile | Global config |
+|---|---|---|---|---|
+| `env`, `tools`, `limits.*`, `egress` up to `internet`, public `egress_allow`, `egress_deny`, `egress_providers` | yes | yes | yes | yes |
+| the choice of a profile (`profile`) | yes | yes | no | yes |
+| `egress = "lan"`, private `egress_allow`, `inherit_path`, `egress_tool_providers` | no | yes | yes | yes |
+| `allow_userns`, `inherit_env` | no | yes | no | yes |
+| `leader`, `hints`, `allow_sensitive_link`, `egress_allow_wildcards_ok`, `egress_provider` | no | no | no | yes |
+
+A key in a file that does not accept it is an error naming the file and the key.
+
 ## Profiles
 
-The profile a session runs in is chosen, highest first, by `--profile NAME`, by `profile = "NAME"` in the trusted
-workspace config, by `profile = "NAME"` in the global config, and otherwise `default`. The profile must already exist
+The profile a session runs in is chosen, highest first, by `--profile NAME`, by `profile = "NAME"` in your
+policy file for the project, in the trusted workspace config, by `profile = "NAME"` in the global config, and otherwise `default`. The profile must already exist
 (`isolait profile create NAME`); the start line names it and where the choice came from.
 
 A profile's settings live in `$XDG_CONFIG_HOME/isolait/profiles/NAME/profile.toml` (optional). It is read from the
@@ -79,20 +112,14 @@ global config directory only, so a repository can never define one:
 - `[[link]]` with `src` (an absolute path, or `~/...`) and `dst` (relative to the home), and `[[merge]]` with `path`
   and `keys`: see the README's Profiles section for what they do and what they refuse.
 
-These keys are global-only, and a `profile.toml` or a workspace config that sets one is an error naming it: `leader`,
-`allow_userns`, `inherit_env`, `allow_sensitive_link`, `hints`, `egress_allow_wildcards_ok` and `egress_provider`. A profile
-cannot select a profile either. A profile may set `egress`, `egress_allow`, `egress_deny`, `egress_providers` and
-`egress_tool_providers` (any level, `lan` included).
-
-A trusted workspace config may select a profile (`profile = "work"`) but may not define profiles, `[[link]]` or
-`[[merge]]` entries, or `extends`; any of them is an error naming the key. A trusted workspace config may set
-`egress` to any level but `lan`, and may add `egress_allow`, `egress_deny` and `egress_providers` entries; a workspace
-config with `egress_tool_providers` is an error (a repository must not change what a command name means).
+Which file accepts which key is the table in [Your policy for one project](#your-policy-for-one-project). A profile cannot
+select a profile. A trusted workspace config may select a profile (`profile = "work"`) but may not define profiles,
+`[[link]]` or `[[merge]]` entries, or `extends`; any of them is an error naming the key.
 
 ## Egress
 
 The network level and its lists decide what the sandbox can reach. The level is a scalar and the lists extend across
-the tiers. The precedence is the same as for every key: flags, then the trusted workspace config, then the profile, then
+the tiers. The precedence is the same as for every key: flags, then your policy file for the project, then the trusted workspace config, then the profile, then
 the global config, then the default.
 
 - `tool` (default): the addresses handed out for names in the tool set, and the addresses you allow. Only names in the

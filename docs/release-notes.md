@@ -4,8 +4,11 @@
 
 ### Review fixes: profiles, committed configs and private addresses
 
-- **Behaviour change: a trusted `.isolait/config` cannot set `leader`, `allow_userns` or `inherit_env`.** They are
-  accepted only in the global config; a file that sets one is an error naming the key.
+- **Behaviour change: a trusted `.isolait/config` cannot set `leader`, `allow_userns`, `inherit_env` or `inherit_path`.** A
+  file that sets one is an error naming the key. All but `leader` can go into the new policy file:
+- **Your own policy for one project:** `isolait workspace edit` opens a file outside the project that applies to sessions
+  started there, needs no trust step and accepts what a committed config may not (docs/config.md, "Your policy for one
+  project"). `isolait workspace list` shows them all.
 - **`max_port_range` is removed:** nothing read it. A config that still sets it is an error; delete the line. A port
   grant stays limited to 100 ports.
 - **Linked directories:** every file in one is checked against the credential locations, so a link to `~/.docker` no
@@ -13,7 +16,7 @@
   `allow_sensitive_link` takes single files; a folder in it is an error.
 - **Private addresses:** a host name in `egress_allow` no longer opens a private address it resolves to, and a range
   opens private addresses only when it lies wholly inside a private range. **Behaviour change:** a private address in a
-  trusted `.isolait/config` is an error; put it in a profile or the global config, or use `--egress-allow`.
+  trusted `.isolait/config` is an error; put it in your policy file, a profile or the global config, or use `--egress-allow`.
 - **Live homes:** `profile diff`, `push`, `status` and `list` no longer hang on a pipe the agent left at a managed path;
   it is shown as `not comparable` and kept. `reset --keep` no longer overwrites the managed keys of a kept file.
 

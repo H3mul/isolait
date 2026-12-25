@@ -12,15 +12,22 @@ import (
 	toml "github.com/pelletier/go-toml/v2"
 )
 
-// globalOnly are the keys neither a profile.toml nor a workspace config may set: they weaken isolation or describe the host, so only the
-// user's global config may carry them.
-var globalOnly = []string{"leader", "allow_userns", "inherit_env", "allow_sensitive_link", "hints", "egress_allow_wildcards_ok", "egress_provider"}
+// globalOnly are the keys only the user's global config may carry: they describe the host or the user, not a project.
+var globalOnly = []string{"leader", "allow_sensitive_link", "hints", "egress_allow_wildcards_ok", "egress_provider"}
+
+// userOnly are the keys that weaken isolation for one project: the global config and the user's policy file for that
+// project may set them, a profile and a committed config never.
+var userOnly = []string{"allow_userns", "inherit_env"}
 
 // refuseGlobalOnly fails when top, a decoded file, sets a global-only key.
 func refuseGlobalOnly(src string, top map[string]any) error {
-	for _, k := range globalOnly {
+	return refuse(src, top, globalOnly, "is accepted only in the global config")
+}
+
+func refuse(src string, top map[string]any, keys []string, why string) error {
+	for _, k := range keys {
 		if _, ok := top[k]; ok {
-			return fmt.Errorf("%s: key %q is accepted only in the global config", src, k)
+			return fmt.Errorf("%s: key %q %s", src, k, why)
 		}
 	}
 	return nil
@@ -66,6 +73,9 @@ func ParseProfile(src string, data []byte) (ProfileFile, error) {
 	var top map[string]any
 	toml.Unmarshal(data, &top) // a malformed file is reported by the strict decode below
 	if err := refuseGlobalOnly(src, top); err != nil {
+		return ProfileFile{}, err
+	}
+	if err := refuse(src, top, userOnly, "is accepted only in the global config or a workspace policy file (`isolait workspace edit`)"); err != nil {
 		return ProfileFile{}, err
 	}
 	if _, ok := top["profile"]; ok {

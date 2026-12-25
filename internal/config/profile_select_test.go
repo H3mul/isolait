@@ -35,7 +35,7 @@ func TestProfileSelectionPrecedence(t *testing.T) {
 		{"flag beats workspace", "", "profile = \"work\"\n", flag("scratch"), "scratch", SourceFlag},
 		{"flag beats global", "profile = \"personal\"\n", "", flag("scratch"), "scratch", SourceFlag},
 		{"flag beats all", "profile = \"personal\"\n", "profile = \"work\"\n", flag("scratch"), "scratch", SourceFlag},
-		{"workspace without profile falls to global", "profile = \"personal\"\n", "inherit_path = true\n", Layer{}, "personal", SourceGlobal},
+		{"workspace without profile falls to global", "profile = \"personal\"\n", "env = [\"A\"]\n", Layer{}, "personal", SourceGlobal},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

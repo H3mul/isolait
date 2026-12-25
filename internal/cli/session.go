@@ -291,6 +291,9 @@ func startCmd(d deps) *cobra.Command {
 				line += " (ephemeral)"
 			}
 			fmt.Fprintln(cmd.ErrOrStderr(), line)
+			if res.PolicyFile != "" {
+				fmt.Fprintln(cmd.ErrOrStderr(), "workspace policy "+res.PolicyFile)
+			}
 			for _, l := range egressLines(res.Config.Egress, notices) {
 				fmt.Fprintln(cmd.ErrOrStderr(), l)
 			}
@@ -408,6 +411,9 @@ func refusalLines(w io.Writer, rs []netd.Refusal) {
 		fix := ""
 		if r.Suggest != "" {
 			fix = " -> " + r.Suggest
+			if entry, ok := strings.CutPrefix(r.Suggest, "isolait allow egress cidr:"); ok && privateMark(entry) != "" {
+				fix += " (this session only; to keep it for this project: isolait workspace edit)"
+			}
 		}
 		fmt.Fprintf(w, "egress denied  %s x%d (%s)%s\n", r.What, r.Count, r.Reason, fix)
 	}

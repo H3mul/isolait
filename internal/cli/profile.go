@@ -282,20 +282,25 @@ func profileEditCmd(d deps) *cobra.Command {
 				return fmt.Errorf("profile %q does not exist; create it with `isolait profile create %s`", name, name)
 			}
 			dir := profile.DeclaredDir(p.GlobalDir, name)
-			editor := os.Getenv("EDITOR")
-			if editor == "" {
-				fmt.Fprintln(cmd.OutOrStdout(), dir)
-			} else {
-				c := exec.Command("sh", "-c", editor+` "$0"`, dir)
-				c.Stdin, c.Stdout, c.Stderr = cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()
-				if err := c.Run(); err != nil {
-					return err
-				}
+			if err := openInEditor(cmd, dir); err != nil {
+				return err
 			}
 			printHint(cmd, d, name)
 			return nil
 		},
 	}
+}
+
+// openInEditor opens path in $EDITOR and waits for it, or prints path when $EDITOR is unset.
+func openInEditor(cmd *cobra.Command, path string) error {
+	editor := os.Getenv("EDITOR")
+	if editor == "" {
+		fmt.Fprintln(cmd.OutOrStdout(), path)
+		return nil
+	}
+	c := exec.Command("sh", "-c", editor+` "$0"`, path)
+	c.Stdin, c.Stdout, c.Stderr = cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()
+	return c.Run()
 }
 
 func profileDeleteCmd(d deps) *cobra.Command {
