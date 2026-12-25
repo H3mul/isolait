@@ -3,6 +3,7 @@ package netd
 import (
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 )
 
@@ -85,6 +86,47 @@ func (r Rule) MatchName(host string) bool {
 // MatchAddr reports whether addr is covered by an address rule.
 func (r Rule) MatchAddr(addr netip.Addr) bool {
 	return !r.IsName() && r.Prefix.Contains(addr.Unmap())
+}
+
+// Private reports whether the rule is an address or range that lies wholly inside one private range: the only kind of
+// entry that opens private addresses.
+func (r Rule) Private() bool {
+	return r.inside(classPrivate) != ""
+}
+
+// OverlapsPrivate reports whether an address rule covers any private address.
+func (r Rule) OverlapsPrivate() bool {
+	for _, b := range blockedRanges {
+		if !r.IsName() && b.class == classPrivate && b.prefix.Overlaps(r.Prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// inside returns the description of a range of class c that holds the whole address rule, or "".
+func (r Rule) inside(c rangeClass) string {
+	for _, b := range blockedRanges {
+		if !r.IsName() && b.class == c && b.prefix.Bits() <= r.Prefix.Bits() && b.prefix.Contains(r.Prefix.Addr()) {
+			return b.why
+		}
+	}
+	return ""
+}
+
+// AllowNote is what the user should know about an allow entry that opens less than it seems to, or "". host are the
+// host's own addresses.
+func (r Rule) AllowNote(host []netip.Addr) string {
+	if why := r.inside(classAlways); why != "" {
+		return "opens nothing: " + why + " is refused at every level"
+	}
+	if !r.IsName() && r.Prefix.IsSingleIP() && slices.Contains(host, r.Prefix.Addr()) {
+		return "opens nothing: it is an address of this machine; open a port of it with isolait allow port"
+	}
+	if r.OverlapsPrivate() && !r.Private() {
+		return "does not open the private addresses it covers; list a range that lies wholly inside a private one"
+	}
+	return ""
 }
 
 // ParseRule parses one list entry strictly: a lowercase host name (exact or *.suffix), an IPv4 address or an IPv4

@@ -374,6 +374,12 @@ M = [
      "./internal/profile", "TestResetKeepIsNotAConflict", False, 60),
     ("M176", "internal/config/load.go", "if err := refuseGlobalOnly(src, top); err != nil {", "delete(top, \"inherit_env\")\n\tif err := refuseGlobalOnly(src, top); err != nil {",
      "./internal/config", "TestWorkspaceMayNotSetGlobalOnlyKeys", False, 60),
+    ("M177", "internal/netd/policy.go", "if class == classPrivate && !r.Private() {", "if false && !r.Private() {",
+     "./internal/netd", "TestAnAllowedNameDoesNotOpenAPrivateAddress|TestOnlyAWhollyPrivateEntry", False, 60),
+    ("M178", "internal/config/load.go", "err == nil && r.OverlapsPrivate() {", "err == nil && r.OverlapsPrivate() && false {",
+     "./internal/config", "TestPrivateAddressesOpenOnlyFromWhatTheUserOwns", False, 60),
+    ("M179", "internal/netd/rules.go", 'return r.inside(classPrivate) != ""', "return r.OverlapsPrivate()",
+     "./internal/netd", "TestOnlyAWhollyPrivateEntryOpensPrivateAddresses", False, 60),
 ]
 
 

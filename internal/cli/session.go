@@ -151,7 +151,7 @@ func statusCmd(d deps) *cobra.Command {
 				fmt.Fprintf(w, "egress      %s + %d allowed, %d denied\n", st.Egress.Level, len(st.Egress.Allow), len(st.Egress.Deny))
 			}
 			for _, a := range st.Egress.Allow {
-				fmt.Fprintf(w, "  allow     %s\n", a)
+				fmt.Fprintf(w, "  allow     %s%s\n", a, privateMark(a))
 			}
 			for _, x := range st.Egress.Deny {
 				fmt.Fprintf(w, "  deny      %s\n", x)
@@ -417,9 +417,46 @@ func refusalLines(w io.Writer, rs []netd.Refusal) {
 // entry names it, the line says the sandbox has no network and how to give it one.
 func egressLine(e config.EgressConfig) string {
 	if (e.Level == string(netd.LevelTool) || e.Level == string(netd.LevelSafe)) && len(e.Allow) == 0 && len(e.Names) == 0 {
-		return fmt.Sprintf("egress: %s with no endpoints: the sandbox has no network (allow a host with --egress-allow NAME, or use --egress internet)", e.Level)
+		return fmt.Sprintf("egress: %s with no endpoints: the sandbox has no network (select a provider with --egress-provider NAME, or use --egress safe; --egress internet opens every public address)", e.Level)
 	}
 	return fmt.Sprintf("egress: %s + %d allowed, %d denied", e.Level, len(e.Allow), len(e.Deny))
+}
+
+// entryNotes says what single entries do beyond the counts of the policy line: the private addresses they open, the
+// allow entries that open less than they seem to, and denied names where a name is no barrier.
+func entryNotes(e config.EgressConfig) []string {
+	var lines, private []string
+	host := netd.HostAddresses()
+	for _, a := range e.Allow {
+		r, err := netd.ParseRule(a)
+		if err != nil {
+			continue // refused before a start gets here
+		}
+		if n := r.AllowNote(host); n != "" {
+			lines = append(lines, fmt.Sprintf("warning: egress_allow %s %s", a, n))
+		} else if r.Private() {
+			private = append(private, a)
+		}
+	}
+	if len(private) > 0 {
+		lines = append([]string{"egress: private addresses open: " + strings.Join(private, ", ")}, lines...)
+	}
+	if e.Level == string(netd.LevelInternet) || e.Level == string(netd.LevelLan) {
+		for _, x := range e.Deny {
+			if r, err := netd.ParseRule(x); err == nil && r.IsName() {
+				return append(lines, fmt.Sprintf("egress: a denied name stops only its lookup at %s, not a connection to its address; use --egress tool or safe to block a host", e.Level))
+			}
+		}
+	}
+	return lines
+}
+
+// privateMark labels a private allow entry in status.
+func privateMark(entry string) string {
+	if r, err := netd.ParseRule(entry); err == nil && r.Private() && r.AllowNote(nil) == "" {
+		return " (private)"
+	}
+	return ""
 }
 
 // egressLines is the egress part of the start output: the policy line, one line per selected provider with the
@@ -432,6 +469,7 @@ func egressLines(e config.EgressConfig, notices []string) []string {
 			lines[0] += " and written to " + e.Record + " at its end"
 		}
 	}
+	lines = append(lines, entryNotes(e)...)
 	for _, p := range e.Providers {
 		lines = append(lines, fmt.Sprintf("egress: provider %s (from %s)", p.Name, strings.Join(p.From, "; ")))
 	}
@@ -662,6 +700,11 @@ func egressChangeCmd(d deps, verb string) *cobra.Command {
 					return err
 				}
 				fmt.Fprintf(w, "%s egress %s in session %s: egress %s, %d allowed, %d denied\n", verb, a, id, st.Level, len(st.Allow), len(st.Deny))
+				if r, err := netd.ParseRule(strings.TrimPrefix(a, "cidr:")); verb == "allow" && err == nil {
+					if n := r.AllowNote(netd.HostAddresses()); n != "" {
+						fmt.Fprintf(w, "warning: %s %s\n", a, n)
+					}
+				}
 			}
 			return nil
 		},

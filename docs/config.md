@@ -30,7 +30,7 @@ is read: never sub-directories, never directories added later with `isolait moun
 | `hints` | bool | `true` | Print a one-line reminder at `start` (and after `profile edit` or `pull`) when a profile's declared part changed since its last push (global config only) |
 | `limits.required` | bool | `false` | Fail `start` instead of warning when limits cannot be applied |
 | `egress` | string | `tool` | Network level: `tool`, `safe`, `internet` or `lan` (see [Egress](#egress)); `lan` only from flags, the global config or a profile |
-| `egress_allow` | list of entries | none | Destinations allowed on top of the level: host names (`example.com`, `*.example.com`), IPv4 addresses and CIDR ranges; no schemes, ports or paths |
+| `egress_allow` | list of entries | none | Destinations allowed on top of the level: host names (`example.com`, `*.example.com`), IPv4 addresses and CIDR ranges (private ones not in a workspace config); no schemes, ports or paths |
 | `egress_deny` | list of entries | none | Denied destinations; deny wins over every allow. A denied address or range is refused at every level; a denied name is a barrier only at `tool` and `safe` (see [Egress](#egress)) |
 | `egress_allow_wildcards_ok` | list of entries | none | Wildcard entries under user-content platforms that the global config accepts (global config only) |
 | `egress_providers` | list of names | `[]` in a workspace or flags; `["anthropic", "openrouter"]` in a new profile | Named endpoint sets the session may reach at level `tool` (extends across tiers; `isolait egress providers` lists them) |
@@ -103,8 +103,11 @@ the global config, then the default.
 
 Always refused, at every level and whatever the lists say: the gateway, the host's own addresses (a host service is
 reached with `allow port`), loopback, cloud metadata endpoints, multicast, reserved ranges and IPv6. `lan` lifts only the
-private ranges, never the host, the metadata endpoints or loopback. An allow entry that names a private address is an
-explicit statement and reaches it at any level (except the always-refused addresses).
+private ranges, never the host, the metadata endpoints or loopback. An address or range in
+`egress_allow` that lies wholly inside a private range opens it at any level (except the always-refused addresses); a
+wider range such as `0.0.0.0/0` opens public addresses only, and a host name never opens a private address, whatever it
+resolves to. A workspace config cannot do this: an entry there that covers any private address is an error. The start
+line lists the private addresses that are open and warns about an entry that opens less than it seems to.
 
 **Entries.** `egress_allow` and `egress_deny` take host names (`example.com`), wildcards for subdomains
 (`*.example.com`, which does not match `example.com` itself), IPv4 addresses (`203.0.113.7`) and IPv4 CIDR ranges

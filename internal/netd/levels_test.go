@@ -160,3 +160,55 @@ func mustRules(t *testing.T, entries ...string) []Rule {
 	}
 	return out
 }
+
+// egress-policy 7.1: a name in egress_allow never opens a private address below lan, whatever it resolves to; the
+// address itself has to be listed.
+func TestAnAllowedNameDoesNotOpenAPrivateAddress(t *testing.T) {
+	db := netip.MustParseAddr("192.168.1.1")
+	for _, l := range []Level{LevelTool, LevelSafe, LevelInternet, LevelLan} {
+		p := mustPolicy(Settings{Level: l, Allow: mustRules(t, "db.corp.example", "*.corp.example")})
+		p.grants.add([]netip.Addr{db}, []string{"db.corp.example"}, 300)
+		err := p.Check(db)
+		if l == LevelLan && err != nil {
+			t.Errorf("lan: %v", err)
+		}
+		if l != LevelLan && (err == nil || !strings.Contains(err.Error(), "RFC 1918")) {
+			t.Errorf("%s: a name opened a private address: %v", l, err)
+		}
+		p.addAllow(mustRules(t, "192.168.1.1")[0])
+		if err := p.Check(db); err != nil {
+			t.Errorf("%s: the listed address is refused: %v", l, err)
+		}
+	}
+}
+
+// 7.4: an entry opens private addresses only when it lies wholly inside a private range, from the start's settings and
+// from the runtime verb alike.
+func TestOnlyAWhollyPrivateEntryOpensPrivateAddresses(t *testing.T) {
+	cases := []struct {
+		entry, addr string
+		open        bool
+	}{
+		{"0.0.0.0/0", "192.168.1.1", false},
+		{"0.0.0.0/0", "10.2.0.1", false},
+		{"192.0.0.0/8", "192.168.1.1", false},
+		{"0.0.0.0/0", "93.184.216.34", true}, // public addresses stay covered
+		{"10.2.0.0/16", "10.2.0.1", true},
+		{"10.2.0.0/16", "10.3.0.1", false},
+		{"192.168.0.0/16", "192.168.1.1", true},
+		{"100.64.0.0/10", "100.64.0.1", true},
+		{"169.254.0.0/16", "169.254.169.254", false}, // metadata stays closed
+	}
+	for _, c := range cases {
+		atStart := mustPolicy(Settings{Level: LevelTool, Allow: mustRules(t, c.entry)})
+		running := mustPolicy(Settings{Level: LevelTool})
+		if err := (&Engine{cfg: Config{Policy: running}}).EgressCommand("egress-allow", c.entry); err != nil {
+			t.Fatal(err)
+		}
+		for how, p := range map[string]*Policy{"at start": atStart, "at run time": running} {
+			if err := p.Check(netip.MustParseAddr(c.addr)); (err == nil) != c.open {
+				t.Errorf("%s %s: %s open=%v, want %v (%v)", c.entry, how, c.addr, err == nil, c.open, err)
+			}
+		}
+	}
+}

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/H3mul/isolait/internal/trust"
+
 	"github.com/H3mul/isolait/internal/profile"
 )
 
@@ -180,5 +182,38 @@ func TestFlagLevelIsValidatedLikeAFile(t *testing.T) {
 	}
 	if _, err := f.load(t, Layer{Egress: ptr("lan")}); err != nil {
 		t.Errorf("lan from a flag: %v", err)
+	}
+}
+
+// egress-policy 7.4: a committed config cannot open a private address: an entry that overlaps a private range is an
+// error naming the file, the key and where it may go. The user's own sources may.
+func TestPrivateAddressesOpenOnlyFromWhatTheUserOwns(t *testing.T) {
+	for _, entry := range []string{"192.168.1.50", "10.0.0.0/8", "0.0.0.0/0", "192.0.0.0/8", "100.64.0.1", "169.254.1.1"} {
+		body := "egress_allow = [\"" + entry + "\"]\n"
+		f := newFixture(t, "", body)
+		must(t, f.tr.Add(trust.Sum([]byte(body)), "x"))
+		_, err := f.load(t, Layer{})
+		if err == nil {
+			t.Errorf("a committed config opened %s", entry)
+			continue
+		}
+		for _, want := range []string{WorkspaceDir + "/" + FileName, `"egress_allow"`, entry, "--egress-allow", "profile", "global config"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: the error does not name %q: %v", entry, want, err)
+			}
+		}
+		if _, err := Parse("global", []byte(body)); err != nil {
+			t.Errorf("global config, %s: %v", entry, err)
+		}
+		if _, err := ParseProfile("profile.toml", []byte(body)); err != nil {
+			t.Errorf("profile, %s: %v", entry, err)
+		}
+		f = newFixture(t, "", "")
+		if _, err := f.load(t, Layer{EgressAllow: []string{entry}}); err != nil {
+			t.Errorf("flag, %s: %v", entry, err)
+		}
+	}
+	if _, err := ParseWorkspace("ws", []byte("egress_allow = [\"203.0.113.0/24\", \"8.8.8.8\", \"a.example\"]\negress_deny = [\"10.0.0.0/8\"]\n")); err != nil {
+		t.Errorf("public entries and denies are still accepted: %v", err)
 	}
 }

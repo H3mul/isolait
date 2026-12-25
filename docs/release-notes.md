@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### Review fixes: profiles and committed configs
+### Review fixes: profiles, committed configs and private addresses
 
 - **Behaviour change: a trusted `.isolait/config` cannot set `leader`, `allow_userns` or `inherit_env`.** They are
   accepted only in the global config; a file that sets one is an error naming the key.
@@ -11,6 +11,9 @@
 - **Linked directories:** every file in one is checked against the credential locations, so a link to `~/.docker` no
   longer copies `config.json`. `~/.config/gh` and files named `credentials` are refused too, also by `profile pull`.
   `allow_sensitive_link` takes single files; a folder in it is an error.
+- **Private addresses:** a host name in `egress_allow` no longer opens a private address it resolves to, and a range
+  opens private addresses only when it lies wholly inside a private range. **Behaviour change:** a private address in a
+  trusted `.isolait/config` is an error; put it in a profile or the global config, or use `--egress-allow`.
 - **Live homes:** `profile diff`, `push`, `status` and `list` no longer hang on a pipe the agent left at a managed path;
   it is shown as `not comparable` and kept. `reset --keep` no longer overwrites the managed keys of a kept file.
 

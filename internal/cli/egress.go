@@ -90,7 +90,7 @@ func egressStatusCmd(d deps) *cobra.Command {
 			}
 			fmt.Fprintf(w, "tool set   %d host names (isolait egress providers lists the sets)\n", len(e.Names))
 			for _, a := range e.Allow {
-				fmt.Fprintf(w, "  allow    %s\n", a)
+				fmt.Fprintf(w, "  allow    %s%s\n", a, privateMark(a))
 			}
 			for _, x := range e.Deny {
 				fmt.Fprintf(w, "  deny     %s\n", x)

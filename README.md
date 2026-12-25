@@ -290,7 +290,7 @@ egress: provider openrouter (from profile default)
 ```
 
 When nothing reaches anything, the line says so and names the fix:
-`egress: tool with no endpoints: the sandbox has no network (allow a host with --egress-allow NAME, or use --egress internet)`.
+`egress: tool with no endpoints: the sandbox has no network (select a provider with --egress-provider NAME, or use --egress safe; --egress internet opens every public address)`.
 
 **Providers.** A provider is a named set of hosts a tool needs: `anthropic`, `openai`, `openrouter`, `google-ai`
 (model APIs), `github`, `npm`, `pypi`, `crates`, `go-proxy`, `docs` and `search`. The sets ship with the binary
@@ -357,6 +357,12 @@ treat the shipped sets as the design's starting point.
 **Choosing a policy.** Set it per session with `--egress LEVEL`, `--egress-allow ENTRY` and `--egress-deny ENTRY`, or
 persistently in a profile or the workspace config (see [docs/config.md](docs/config.md#egress)). A trusted workspace
 config may widen to any level except `lan`; `lan` comes only from flags, the global config or a profile.
+
+**One private address.** To reach a single machine on your network without `lan`, allow its address:
+`--egress-allow 192.168.1.50` for one session, `isolait allow egress cidr:192.168.1.50/32` while it runs, or
+`egress_allow` in a profile or the global config. The entry must lie wholly inside a private range, so `0.0.0.0/0` does
+not open your LAN. A host name never opens a private address: an internal name needs two entries, the name and its
+address. A workspace config that lists a private address is an error. The start line and `isolait status` show what is open.
 
 **Allow and deny lists.** An entry is a host name (`example.com`, or `*.example.com` for its subdomains), an IPv4
 address or an IPv4 CIDR range. Schemes, ports and paths are refused, because the policy works on names and addresses,

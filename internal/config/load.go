@@ -165,8 +165,8 @@ func checkWildcards(all []Layer, global *Layer, chain []ProfileFile, wpath strin
 }
 
 // ParseWorkspace decodes a workspace config, which is held to more than a global one: it may not set a global-only
-// key, and it may not widen to the level lan, which only the user's own choices (flags, the global config or a
-// profile) can do.
+// key, and it may not widen to the level lan or open a private address, which only the user's own choices
+// (flags, the global config or a profile) can do.
 func ParseWorkspace(src string, data []byte) (Layer, error) {
 	l, err := Parse(src, data)
 	if err != nil {
@@ -184,6 +184,11 @@ func ParseWorkspace(src string, data []byte) (Layer, error) {
 		return Layer{}, fmt.Errorf("%s: key %q is accepted only in a profile or the global config: a workspace config cannot change what a command name means", src, "egress_tool_providers")
 	case l.Egress != nil && *l.Egress == string(netd.LevelLan):
 		return Layer{}, fmt.Errorf("%s: key %q: the level lan is accepted only from flags, the global config or a profile, never from a workspace config", src, "egress")
+	}
+	for _, e := range l.EgressAllow {
+		if r, err := netd.ParseRule(e); err == nil && r.OverlapsPrivate() { // Parse has refused a malformed entry
+			return Layer{}, fmt.Errorf("%s: key %q: %s covers private addresses, which a workspace config cannot open; put it in a profile or the global config, or start with --egress-allow", src, "egress_allow", e)
+		}
 	}
 	return l, nil
 }

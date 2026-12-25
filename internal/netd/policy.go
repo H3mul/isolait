@@ -14,8 +14,8 @@ import (
 )
 
 // rangeClass says how a range is blocked. Always-blocked ranges are refused at every level and no allow entry
-// reaches them. Private ranges are refused below level lan; an explicit allow entry (an address or CIDR the user
-// named) may still reach them, and level lan reaches them all.
+// reaches them. Private ranges are refused below level lan; an allow entry that lies wholly inside one (an address or
+// CIDR, see Rule.Private) may still reach them, a host name never does, and level lan reaches them all.
 type rangeClass int
 
 const (
@@ -126,7 +126,7 @@ func ParseNames(list []string) ([]Rule, error) {
 //  1. always-blocked infrastructure (gateway, the host's own addresses, loopback, metadata, multicast, reserved,
 //     IPv6): refused at every level;
 //  2. a deny entry matching A or N: refused; deny wins over everything after this point;
-//  3. an allow entry matching A or N: permitted;
+//  3. an allow entry matching A or N: permitted; for a private A only an address entry wholly inside a private range;
 //  4. the level: tool and safe permit an address handed out for an allowed name, outside the private ranges;
 //     internet permits any public address; lan permits the private ranges too.
 type Policy struct {
@@ -283,6 +283,10 @@ func (p *Policy) evaluate(l Level, a netip.Addr, names []string, live bool, clas
 		}
 	}
 	for _, r := range p.allow {
+		// whoever answers DNS for an allowed name chooses its addresses, so a name never opens a private one
+		if class == classPrivate && !r.Private() {
+			continue
+		}
 		if r.MatchAddr(a) || anyName(names, r.MatchName) {
 			return nil
 		}
