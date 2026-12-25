@@ -228,6 +228,11 @@ Residual risks to weigh before mounting:
 
 - A read-write mount lets the agent plant files that your own tools later run (git hooks, scripts, build
   files). Use `--ro` when it only needs to read.
+- **Work in projects that git tracks, and commit or push before you start.** isolait protects everything outside the
+  mounted directory, not the directory itself: the agent can change or delete anything in a read-write mount. Git shows
+  you most of what changed and gives you a way back; without git you have neither. Even with git, look further than the
+  last commit: ignored files are not shown, and an agent can rewrite commits you have not pushed. For a directory
+  without git, run `git init` and commit first, or mount it with `--ro`.
 - Unix sockets inside a mounted directory stay connectable from the sandbox, whatever the mount flags.
 - `unmount --force` detaches lazily: a process still using the mount keeps working with stale handles.
 - Mounts are made on your behalf by the session's broker; the sandbox itself can never mount anything.
