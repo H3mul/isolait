@@ -153,12 +153,12 @@ func helper() {
 	if w := j.Workspace; w != nil {
 		empty := filepath.Join(filepath.Dir(j.Spec.Stage), "empty")
 		os.MkdirAll(empty, 0o755)
-		masked, err := mounts.MountWorkspace(j.Spec.Stage, w.Name, w.Src, w.RO, empty, nil)
+		m, err := mounts.MountWorkspace(j.Spec.Stage, w.Name, w.Src, w.RO, empty, nil, mounts.Guard{})
 		if err != nil {
 			fail(err)
 			return
 		}
-		dst, err := AddWorkspace(p, w.Name, w.Src, w.RO, masked, empty)
+		dst, err := AddWorkspace(p, w.Name, w.Src, w.RO, m.Layers)
 		if err != nil {
 			fail(err)
 			return

@@ -151,6 +151,35 @@ func TestWorkspaceAndMaskEntries(t *testing.T) {
 	}
 }
 
+// workspace-guard 1.1: a guard layer must be the workspace's own file at the same path, with the planned flags.
+func TestGuardEntries(t *testing.T) {
+	const ws = "590 579 8:48 /srv/proj /workspaces/proj rw,nosuid,nodev,relatime - ext4 /dev/sdd rw\n"
+	const git = "591 590 8:48 /srv/proj/.git /workspaces/proj/.git rw,nosuid,nodev,relatime - ext4 /dev/sdd rw\n"
+	const cfg = "592 591 8:48 /srv/proj/.git/config /workspaces/proj/.git/config ro,nosuid,nodev,relatime - ext4 /dev/sdd rw\n"
+	p := basePlan(t)
+	for _, e := range []plan.Entry{{Kind: plan.Workspace, Src: "/srv/proj", Dst: "/workspaces/proj"},
+		{Kind: plan.Guard, Src: "/srv/proj/.git", Dst: "/workspaces/proj/.git"},
+		{Kind: plan.Guard, Src: "/srv/proj/.git/config", Dst: "/workspaces/proj/.git/config", RO: true}} {
+		if err := p.Add(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, tc := range map[string]struct{ table, want string }{
+		"healthy":           {ws + git + cfg, ""},
+		"layer missing":     {ws + git, "missing mount /workspaces/proj/.git/config"},
+		"layer writable":    {ws + git + strings.Replace(cfg, "ro,", "rw,", 1), "(guard) should be ro"},
+		"parent read-only":  {ws + strings.Replace(git, "rw,", "ro,", 1) + cfg, "(guard) must not be ro"},
+		"another file":      {ws + git + strings.Replace(cfg, "/srv/proj/.git/config ", "/srv/proj/other ", 1), "root /srv/proj/other, want"},
+		"another device":    {ws + git + strings.Replace(cfg, "8:48", "0:12", 1), "is dev 0:12"},
+		"layer moved along": {ws + git + strings.ReplaceAll(cfg, ".git/config", ".git/old"), "unplanned mount /workspaces/proj/.git/old"},
+	} {
+		got := problems(t, sandboxTable+tc.table, p)
+		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
+			t.Errorf("%s: want %q, got:\n%s", name, tc.want, got)
+		}
+	}
+}
+
 func TestParseUnescapesSpaces(t *testing.T) {
 	m := parse(t, `1 0 8:1 /my\040dir /mnt/a\040b rw,nosuid - ext4 /dev/x rw`)
 	if m[0].Root != "/my dir" || m[0].Point != "/mnt/a b" {

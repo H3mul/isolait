@@ -23,6 +23,8 @@ is read: never sub-directories, never directories added later with `isolait moun
 | `env` | list of names | none | Host environment variables forwarded into the sandbox |
 | `inherit_env` | bool | `false` | Forward the whole host environment (opt-in, discouraged) |
 | `inherit_path` | bool | `false` | Add filtered host `PATH` entries to the sandbox `PATH` |
+| `guard_files` | list of paths | none | More files and directories of a project to make read-only in the sandbox, relative to its root (see the README, [Files your own tools run](../README.md#files-your-own-tools-run)) |
+| `guard_open` | list of paths | none | Guarded paths to leave writable, exactly as listed by `isolait status` but relative to the project's root. Wins over `guard_files`. Global config and policy file only |
 | `allow_userns` | bool | `false` | Allow nested user namespaces inside the sandbox (weakens isolation) |
 | `limits.pids` | int | `4096` | Most processes and threads in the whole session (16 to 4194304) |
 | `limits.memory` | string | unset | Memory cap for the whole session: a size such as `"8G"` or a percentage such as `"50%"` |
@@ -47,6 +49,8 @@ tools = ["/opt/toolchain"]
 env = ["TERM", "LANG"]
 inherit_env = false
 inherit_path = false
+guard_files = ["scripts/release.sh"]
+guard_open = []
 allow_userns = false
 allow_sensitive_link = []
 hints = true
@@ -89,10 +93,10 @@ The start line names the file when one applies.
 
 | Keys | `.isolait/config` | Policy file | Profile | Global config |
 |---|---|---|---|---|
-| `env`, `tools`, `limits.*`, `egress` up to `internet`, public `egress_allow`, `egress_deny`, `egress_providers` | yes | yes | yes | yes |
+| `env`, `tools`, `limits.*`, `egress` up to `internet`, public `egress_allow`, `egress_deny`, `egress_providers`, `guard_files` | yes | yes | yes | yes |
 | the choice of a profile (`profile`) | yes | yes | no | yes |
 | `egress = "lan"`, private `egress_allow`, `inherit_path`, `egress_tool_providers` | no | yes | yes | yes |
-| `allow_userns`, `inherit_env` | no | yes | no | yes |
+| `allow_userns`, `inherit_env`, `guard_open` | no | yes | no | yes |
 | `leader`, `hints`, `allow_sensitive_link`, `egress_allow_wildcards_ok`, `egress_provider` | no | no | no | yes |
 
 A key in a file that does not accept it is an error naming the file and the key.

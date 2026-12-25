@@ -10,6 +10,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/H3mul/isolait/internal/attach"
 	"github.com/H3mul/isolait/internal/config"
@@ -166,11 +167,20 @@ func statusCmd(d deps) *cobra.Command {
 			if len(st.Masked) > 0 {
 				fmt.Fprintf(w, "masked      %s\n", strings.Join(st.Masked, ", "))
 			}
+			if len(st.Guard.Guarded) > 0 {
+				fmt.Fprintf(w, "read-only   %s\n", printable(strings.Join(st.Guard.Guarded, ", ")))
+			}
+			if len(st.Guard.Opened) > 0 {
+				fmt.Fprintf(w, "opened      %s\n", printable(strings.Join(st.Guard.Opened, ", ")))
+			}
+			for _, p := range st.Guard.Missing {
+				fmt.Fprintf(w, "warning  %s was guarded and is not now: it was removed on the host\n", printable(p))
+			}
 			for _, l := range st.Links {
 				fmt.Fprintf(w, "links       %s\n", l)
 			}
 			for _, warn := range st.Warnings {
-				fmt.Fprintf(w, "warning  %s\n", warn)
+				fmt.Fprintf(w, "warning  %s\n", printable(warn))
 			}
 			return nil
 		},
@@ -284,7 +294,7 @@ func startCmd(d deps) *cobra.Command {
 				return err
 			}
 			for _, w := range res.Warnings {
-				fmt.Fprintln(cmd.ErrOrStderr(), "warning:", w)
+				fmt.Fprintln(cmd.ErrOrStderr(), "warning:", printable(w))
 			}
 			line := profileLine(res)
 			if ephemeral {
@@ -342,6 +352,10 @@ func startCmd(d deps) *cobra.Command {
 			if sd, err := exec.LookPath("systemd-run"); err == nil {
 				spec.SystemdRun = sd
 			}
+			spec.GuardFiles, spec.GuardOpen = res.Config.GuardFiles, res.Config.GuardOpen
+			if git, err := exec.LookPath("git"); err == nil {
+				spec.Git = git
+			}
 			spec.Egress = res.Config.Egress
 			if err := daemon.Launch(spec, exe); err != nil {
 				session.Remove(base, id)
@@ -350,7 +364,7 @@ func startCmd(d deps) *cobra.Command {
 			st, err := daemon.Query(base, id)
 			if err == nil {
 				for _, w := range st.Warnings {
-					fmt.Fprintln(cmd.ErrOrStderr(), "warning:", w)
+					fmt.Fprintln(cmd.ErrOrStderr(), "warning:", printable(w))
 				}
 			}
 			if attached {
@@ -582,6 +596,9 @@ func mountCmd(d deps) *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "mounted %s at %s (%s) in session %s\n", mi.Src, mi.Path, mi.Mode, id)
+			for _, n := range mi.Notes {
+				fmt.Fprintln(cmd.ErrOrStderr(), "warning:", printable(n))
+			}
 			return nil
 		},
 	}
@@ -613,7 +630,7 @@ func unmountCmd(d deps) *cobra.Command {
 
 func allowCmd(d deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "allow", Short: "Grant the running session access to something on the host"}
-	cmd.AddCommand(egressChangeCmd(d, "allow"))
+	cmd.AddCommand(egressChangeCmd(d, "allow"), writeCmd(d, true))
 	cmd.AddCommand(&cobra.Command{
 		Use: "port <port|range>", Short: "Forward sandbox 127.0.0.1:<port> to the host's 127.0.0.1:<port> (TCP)", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -638,9 +655,54 @@ func allowCmd(d deps) *cobra.Command {
 	return cmd
 }
 
+// writeCmd is `allow write` or `deny write`: one path of the workspace guard.
+func writeCmd(d deps, allow bool) *cobra.Command {
+	c := &cobra.Command{Use: "write <path>", Short: "Make one guarded file or directory writable for this session", Args: cobra.ExactArgs(1),
+		Long: "Some files in a project are read-only in the sandbox because your own tools run or obey them outside it: git hooks\n" +
+			"and settings, editor tasks, agent settings (`isolait status` lists them). <path> is one of them, as the sandbox\n" +
+			"sees it or relative to the starting directory. To keep a path open for a project: guard_open in\n" +
+			"`isolait workspace edit`."}
+	if !allow {
+		c.Short = "Make a file or directory read-only for this session, or guard an opened one again"
+		c.Long = "<path> must exist; it is a path as the sandbox sees it or relative to the starting directory. A program that has\n" +
+			"the file open already can still write to it. To guard a path in every session: guard_files in the configuration."
+	}
+	c.RunE = func(cmd *cobra.Command, args []string) error {
+		base, id, err := target(cmd, d, nil)
+		if err != nil {
+			return err
+		}
+		p, err := daemon.SetWrite(base, id, allow, args[0])
+		if err != nil {
+			return errors.New(printable(err.Error()))
+		}
+		w := cmd.OutOrStdout()
+		if !allow {
+			fmt.Fprintf(w, "%s is read-only in session %s\n", printable(p), id)
+			return nil
+		}
+		fmt.Fprintf(w, "%s is writable in session %s; guard it again with: isolait deny write %s\n", printable(p), id, printable(args[0]))
+		if strings.Contains(p, "/.git/") && strings.HasPrefix(filepath.Base(p), "config") {
+			fmt.Fprintln(w, "note: settings in it can make git run commands on the host; look at it before you use git there")
+		}
+		return nil
+	}
+	return c
+}
+
+// printable replaces control characters: names in a project come from the agent and must not drive the terminal.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return '?'
+		}
+		return r
+	}, s)
+}
+
 func denyCmd(d deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "deny", Short: "Withdraw access granted with allow"}
-	cmd.AddCommand(egressChangeCmd(d, "deny"))
+	cmd.AddCommand(egressChangeCmd(d, "deny"), writeCmd(d, false))
 	cmd.AddCommand(&cobra.Command{
 		Use: "port <port|range>", Short: "Close open port grants and end their connections", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

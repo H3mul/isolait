@@ -31,6 +31,10 @@ type Layer struct {
 	AllowSensitiveLink []string `toml:"allow_sensitive_link"`
 	Hints              *bool    `toml:"hints"` // global only: false silences the reminder to push
 
+	// the workspace guard: more paths to make read-only (any file), paths to leave writable (global and policy file only)
+	GuardFiles []string `toml:"guard_files"`
+	GuardOpen  []string `toml:"guard_open"`
+
 	// egress policy: the level is a scalar (lan only from flags, the global config and a profile); the lists extend
 	Egress                 *string  `toml:"egress"`
 	EgressAllow            []string `toml:"egress_allow"`
@@ -77,9 +81,10 @@ type Config struct {
 	AllowUserns bool
 	Limits      Limits
 	// AllowSensitiveLink are the exact paths profile links may copy despite the credential rules
-	AllowSensitiveLink []string
-	Hints              bool // print the reminder to push when the declared part changed
-	Egress             EgressConfig
+	AllowSensitiveLink    []string
+	Hints                 bool     // print the reminder to push when the declared part changed
+	GuardFiles, GuardOpen []string // paths in a workspace to make read-only, and to leave writable
+	Egress                EgressConfig
 }
 
 // EgressConfig is the effective egress policy as written: the level's name and the entries, validated by netd when
@@ -149,6 +154,8 @@ func Resolve(layers ...Layer) Config {
 		c.Tools = extend(c.Tools, l.Tools)
 		c.Env = extend(c.Env, l.Env)
 		c.AllowSensitiveLink = extend(c.AllowSensitiveLink, l.AllowSensitiveLink)
+		c.GuardFiles = extend(c.GuardFiles, l.GuardFiles)
+		c.GuardOpen = extend(c.GuardOpen, l.GuardOpen)
 		c.Egress.Allow = extend(c.Egress.Allow, l.EgressAllow)
 		c.Egress.Deny = extend(c.Egress.Deny, l.EgressDeny)
 		c.Egress.WildcardsOK = extend(c.Egress.WildcardsOK, l.EgressAllowWildcardsOK)
@@ -244,6 +251,13 @@ func (l Layer) validate(src string) error {
 	for _, a := range l.AllowSensitiveLink {
 		if !filepath.IsAbs(a) || filepath.Clean(a) != a {
 			return bad("allow_sensitive_link", fmt.Sprintf("%q must be a clean absolute path", a))
+		}
+	}
+	for key, list := range map[string][]string{"guard_files": l.GuardFiles, "guard_open": l.GuardOpen} {
+		for _, g := range list {
+			if !filepath.IsLocal(g) || filepath.Clean(g) == "." || strings.ContainsRune(g, 0) {
+				return bad(key, fmt.Sprintf("%q must be a path inside the project, relative to its root", g))
+			}
 		}
 	}
 	for _, e := range l.Env {

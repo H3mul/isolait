@@ -237,6 +237,49 @@ Residual risks to weigh before mounting:
 - `unmount --force` detaches lazily: a process still using the mount keeps working with stale handles.
 - Mounts are made on your behalf by the session's broker; the sandbox itself can never mount anything.
 
+### Files your own tools run
+
+Some files in a project are run or obeyed by tools outside the sandbox: a git hook the agent plants would run as you at
+your next commit. isolait makes the ones that exist read-only in the sandbox, at the root of every read-write mount:
+
+| Files | Who runs or obeys them |
+|---|---|
+| `.git/hooks`, `.git/config`, `.git/config.worktree`, the directory `core.hooksPath` names, the same in submodules, the links of worktrees | git |
+| `.husky`, `.githooks`, `.pre-commit-config.yaml`, `lefthook.yml` | git hook managers |
+| `.vscode`, `.idea`, `.devcontainer` | editors |
+| `.mcp.json`, `.claude/settings.json`, `.claude/settings.local.json`, `.claude/hooks` | Claude Code |
+| `opencode.json`, `.codex/config.toml`, `.gemini/settings.json` | other agents |
+| `.envrc` | direnv |
+
+Editing, committing, branching, merging, rebasing and stashing work as before. What fails is a command that writes git's
+settings, for example `git push -u`, `git config` or `git submodule init`. Open the file for this session, then guard it again:
+
+```
+isolait allow write .git/config      # for this session
+isolait deny write .git/config       # read-only again; also guards any other file or directory you name
+isolait status                       # lists what is read-only and what is opened
+```
+
+Look at what the agent changed in `.git/config` before you use git outside: settings in it can run commands. To keep a
+path open in one project, set `guard_open` in `isolait workspace edit`; to guard more, set `guard_files` in any config file.
+You can change guarded files yourself at any time. The session sees the new content and, after a moment, cannot write it.
+
+The limits:
+
+- Only the root of a mount is guarded. A second repository further down is not: mount it by itself, or list its files in
+  `guard_files`.
+- A listed file that does not exist can be created by the agent. A listed file that is a symlink is not guarded; the start
+  names it.
+- The same file reached another way is not guarded: through a mount of a parent directory, or an existing hard link.
+- On a Windows drive (`/mnt/c` in WSL2) names ignore case, and `.GIT/config` gets around the guard. The start warns. Keep
+  projects on the Linux filesystem.
+- Build files and scripts stay writable, because editing them is the agent's work. Read the diff before you run them.
+
+**Do you still need a guard inside the agent?** Shell linters and permission prompts try to judge each command. At the
+level `tool`, without secrets passed in, the sandbox makes most of that unnecessary: what a command can reach is limited
+whatever the command is. One kind still helps: nothing here stops the agent from deleting work inside the project, so
+commit often or keep a rule against that.
+
 ### Letting the agent reach a service on your machine
 
 The sandbox cannot reach anything on your host, including `127.0.0.1`. To let it use a dev server, database or

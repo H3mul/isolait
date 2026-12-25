@@ -27,6 +27,12 @@ type hotMounts struct {
 	deny  *mounts.DenyList
 	box   *sandbox.Sandbox
 
+	guard  mounts.Guard
+	start  string          // the starting directory in the sandbox
+	opened map[string]bool // guarded paths the user made writable
+	lost   []plan.Entry    // layers that could not be put back yet, see restore
+	closed bool
+
 	beforeVerify func() // tests only: runs between the mount and its verification
 }
 
@@ -71,21 +77,19 @@ func (h *hotMounts) Add(src, name string, ro bool) (MountInfo, error) {
 			return MountInfo{}, fmt.Errorf("a mount named %q already exists (%s); choose another name with --as", name, e.Src)
 		}
 	}
-	masked, err := mounts.MountWorkspace(h.stage, name, src, ro, h.empty, h.deny)
+	h.restore()
+	m, err := mounts.MountWorkspace(h.stage, name, src, ro, h.empty, h.deny, h.guard)
 	if err != nil {
 		return MountInfo{}, err
 	}
 	real, _ := filepath.EvalSymlinks(src)
-	if _, err := sandbox.AddWorkspace(h.plan, name, real, ro, masked, h.empty); err != nil {
+	if _, err := h.record(name, real, ro, m); err != nil {
+		h.forget(dst)
 		h.detach(name)
 		return MountInfo{}, err
 	}
-	if h.beforeVerify != nil {
-		h.beforeVerify()
-	}
-	if err := mountcheck.Verify(h.box.ChildPID, h.plan); err != nil {
-		h.plan.Remove(dst + "/.isolait")
-		h.plan.Remove(dst)
+	if err := h.verify(); err != nil {
+		h.forget(dst)
 		h.detach(name)
 		return MountInfo{}, fmt.Errorf("the sandbox's mounts do not match the plan after mounting %s; rolled back: %w", name, err)
 	}
@@ -93,7 +97,7 @@ func (h *hotMounts) Add(src, name string, ro bool) (MountInfo, error) {
 	if ro {
 		mode = "ro"
 	}
-	return MountInfo{Path: dst, Src: real, Mode: mode}, nil
+	return MountInfo{Path: dst, Src: real, Mode: mode, Notes: m.Notes}, nil
 }
 
 // detach lazily unmounts stage/name (with anything stacked on it) and removes the directory.
@@ -122,9 +126,9 @@ func (h *hotMounts) Remove(name string, force bool) error {
 			return &BusyError{Name: name, Blockers: b}
 		}
 	}
+	h.restore()
 	h.detach(name)
-	h.plan.Remove(dst + "/.isolait")
-	h.plan.Remove(dst)
+	h.forget(dst)
 	if err := mountcheck.Verify(h.box.ChildPID, h.plan); err != nil {
 		return fmt.Errorf("unmounted %s but the sandbox's mounts do not match the plan: %w", name, err)
 	}

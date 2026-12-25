@@ -31,6 +31,9 @@ type Spec struct {
 	InheritEnv         bool
 	InheritPath        bool
 	Tools              []string
+	Git                string              // path to git, to read core.hooksPath; empty when there is none
+	GuardFiles         []string            // more workspace paths to make read-only
+	GuardOpen          []string            // workspace paths to leave writable
 	Egress             config.EgressConfig // the session's egress policy, validated by the CLI and again by the engine
 	AllowUserns        bool
 	HostHome           string
@@ -53,6 +56,8 @@ type MountInfo struct {
 	Path string `json:"path"` // inside the sandbox
 	Src  string `json:"src"`
 	Mode string `json:"mode"` // rw or ro
+
+	Notes []string `json:"notes,omitempty"` // answer to a mount: listed files in it that could not be guarded
 }
 
 // Status is what `isolait status` and `isolait list` show.
@@ -72,7 +77,8 @@ type Status struct {
 	Warnings      []string       `json:"warnings"`        // start-time warnings, e.g. dangling links
 	Links         []string       `json:"links,omitempty"` // linked files in the home: "path <- host path"
 	Limits        LimitsStatus   `json:"limits"`
-	Masked        []string       `json:"masked,omitempty"`   // host submounts under system directories hidden by an empty read-only directory
+	Masked        []string       `json:"masked,omitempty"` // host submounts under system directories hidden by an empty read-only directory
+	Guard         GuardStatus    `json:"guard"`
 	Egress        EgressStatus   `json:"egress"`             // the egress policy now, and the changes since start
 	Refusals      []netd.Refusal `json:"refusals,omitempty"` // the most recent names and addresses the policy refused
 	Network       string         `json:"network"`            // up, or down with the reason

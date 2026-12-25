@@ -52,6 +52,7 @@ type sessionState struct {
 	net      func() string // the network engine: up, or down with the reason
 	netPID   func() int
 	ports    func() []int // the open port grants
+	guard    func() GuardStatus
 	spec     Spec
 	plan     *plan.Plan
 	bins     sandbox.Binaries
@@ -66,6 +67,7 @@ func (s *sessionState) status() Status {
 	st := Status{ID: s.spec.ID, State: s.state(), Profile: s.spec.Profile, ProfileSource: s.spec.ProfileSource, Ephemeral: s.spec.Ephemeral, PID: os.Getpid(), Started: s.spec.Started, Workdir: s.spec.Workdir,
 		Roots: s.bins.Roots, Ports: []int{}, EnvNames: s.envNames, Warnings: append(append([]string{}, s.bins.Warnings...), s.seedWarn...), Links: s.links}
 	st.Network = s.net()
+	st.Guard = s.guard()
 	st.Egress = s.egress
 	if s.refusals != nil {
 		st.Refusals = s.refusals()
@@ -197,16 +199,18 @@ func Run(spec Spec) error {
 	if err := sandbox.AddBinaries(p, bins); err != nil {
 		return err
 	}
-	masked, err := mounts.MountWorkspace(stage, spec.Name, spec.Workdir, spec.RO, empty, deny)
+	hm := &hotMounts{stage: stage, empty: empty, plan: p, deny: deny, opened: map[string]bool{},
+		guard: mounts.Guard{Files: spec.GuardFiles, Open: spec.GuardOpen, Git: spec.Git, Home: spec.HostHome}}
+	layers, err := mounts.MountWorkspace(stage, spec.Name, spec.Workdir, spec.RO, empty, deny, hm.guard)
 	if err != nil {
 		return err
 	}
 	real, _ := filepath.EvalSymlinks(spec.Workdir)
-	dst, err := sandbox.AddWorkspace(p, spec.Name, real, spec.RO, masked, empty)
+	dst, err := hm.record(spec.Name, real, spec.RO, layers)
 	if err != nil {
 		return err
 	}
-	bs.Chdir = dst
+	bs.Chdir, hm.start = dst, dst
 	bs.OnNetns = func(pid int) error {
 		var err error
 		engine, err = startNetEngine(spec.InitExe, pid, spec.NetTest, spec.Egress, os.Stderr)
@@ -242,7 +246,7 @@ func Run(spec Spec) error {
 	}
 	defer attachSrv.Close()
 
-	st := &sessionState{state: tm.State, spec: spec, plan: p, bins: bins, seedWarn: seedWarn, links: profile.Links(manifest), net: func() string { return engine.status() }, netPID: func() int { return engine.pid() },
+	st := &sessionState{state: tm.State, spec: spec, plan: p, bins: bins, seedWarn: append(seedWarn, layers.Notes...), guard: hm.status, links: profile.Links(manifest), net: func() string { return engine.status() }, netPID: func() int { return engine.pid() },
 		egress: newEgressStatus(spec.Egress), refusals: func() []netd.Refusal { return engine.refusals() },
 		ports: func() []int {
 			if p, err := openPorts(engine); err == nil {
@@ -261,13 +265,14 @@ func Run(spec Spec) error {
 		box.Kill()
 		return err
 	}
-	hm := &hotMounts{stage: stage, empty: empty, plan: p, deny: deny, box: box}
+	hm.box = box
 	if spec.RogueMount {
 		hm.beforeVerify = func() {
 			os.Mkdir(filepath.Join(stage, "rogue"), 0o755)
 			syscall.Mount("tmpfs", filepath.Join(stage, "rogue"), "tmpfs", 0, "")
 		}
 	}
+	go hm.watch(&st.mu)
 	exited := make(chan struct{})
 	go func() { box.Wait(); close(exited) }()
 	stopping := make(chan struct{})
@@ -300,6 +305,16 @@ func Run(spec Spec) error {
 			st.mu.Lock()
 			defer st.mu.Unlock()
 			return "unmounted", hm.Remove(r.Args[0], r.Args[1] == "force")
+		case "allow-write", "deny-write": // args: a path in the sandbox, or relative to the starting directory
+			if len(r.Args) != 1 {
+				return nil, fmt.Errorf("%s needs a path", r.Op)
+			}
+			st.mu.Lock()
+			defer st.mu.Unlock()
+			if r.Op == "allow-write" {
+				return hm.OpenWrite(r.Args[0])
+			}
+			return hm.CloseWrite(r.Args[0])
 		case "egress-learn": // the learn-mode recording
 			return engine.learned()
 		case "egress": // args: "allow" or "deny", then a level, host:NAME or cidr:RANGE
@@ -347,6 +362,7 @@ func Run(spec Spec) error {
 	case <-exited: // init gone: the session ends with it
 	}
 	srv.Close()
+	hm.close()
 	syscall.Unmount(stage, syscall.MNT_DETACH) // lazy: takes the workspace and mask mounts below it along
 	return session.Remove(spec.RuntimeBase, spec.ID)
 }

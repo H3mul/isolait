@@ -17,7 +17,7 @@ var globalOnly = []string{"leader", "allow_sensitive_link", "hints", "egress_all
 
 // userOnly are the keys that weaken isolation for one project: the global config and the user's policy file for that
 // project may set them, a profile and a committed config never.
-var userOnly = []string{"allow_userns", "inherit_env"}
+var userOnly = []string{"allow_userns", "inherit_env", "guard_open"}
 
 // refuseGlobalOnly fails when top, a decoded file, sets a global-only key.
 func refuseGlobalOnly(src string, top map[string]any) error {
@@ -44,6 +44,7 @@ type profileToml struct {
 	Egress      *string      `toml:"egress"`
 	EgressAllow []string     `toml:"egress_allow"`
 	EgressDeny  []string     `toml:"egress_deny"`
+	GuardFiles  []string     `toml:"guard_files"`
 
 	EgressProviders     []string            `toml:"egress_providers"`
 	EgressToolProviders map[string][]string `toml:"egress_tool_providers"`
@@ -93,7 +94,7 @@ func ParseProfile(src string, data []byte) (ProfileFile, error) {
 	}
 	bad := func(key, why string) error { return fmt.Errorf("%s: key %q: %s", src, key, why) }
 	pf := ProfileFile{Settings: Layer{Env: t.Env, Tools: t.Tools, InheritPath: t.InheritPath, Limits: t.Limits,
-		Egress: t.Egress, EgressAllow: t.EgressAllow, EgressDeny: t.EgressDeny,
+		Egress: t.Egress, EgressAllow: t.EgressAllow, EgressDeny: t.EgressDeny, GuardFiles: t.GuardFiles,
 		EgressProviders: t.EgressProviders, EgressToolProviders: t.EgressToolProviders}}
 	if err := pf.Settings.validate(src); err != nil {
 		return ProfileFile{}, err

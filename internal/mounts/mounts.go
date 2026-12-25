@@ -13,26 +13,12 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
-	"unsafe"
+
+	"github.com/H3mul/isolait/internal/plan"
+	"golang.org/x/sys/unix"
 )
 
-const (
-	sysOpenTree     = 428
-	sysMoveMount    = 429
-	sysMountSetattr = 442
-
-	oPath           = 0x200000
-	openTreeClone   = 1
-	atEmptyPath     = 0x1000
-	atFDCWD         = -100
-	moveMountFEmpty = 0x4
-
-	attrRdonly = 0x1
-	attrNosuid = 0x2
-	attrNodev  = 0x4
-)
-
-type mountAttr struct{ set, clr, propagation, userns uint64 }
+const oPath = unix.O_PATH
 
 // Attach mounts a non-recursive clone of the directory src at dst (which must exist and be a directory,
 // not a symlink). Host submounts of src are not carried along. The mount is nosuid and nodev, and read-only
@@ -48,31 +34,34 @@ func Attach(src, dst string, ro bool) error {
 
 // attachFD is Attach for an already opened (and validated) source directory; name is for messages only.
 func attachFD(fd int, src, dst string, ro bool) error {
-	empty, _ := syscall.BytePtrFromString("")
-
-	tree, _, e := syscall.Syscall(sysOpenTree, uintptr(fd), uintptr(unsafe.Pointer(empty)), openTreeClone|syscall.O_CLOEXEC|atEmptyPath)
-	if e != 0 {
-		return fmt.Errorf("open_tree %s: %w", src, e)
-	}
-	defer syscall.Close(int(tree))
-
-	a := mountAttr{set: attrNosuid | attrNodev}
-	if ro {
-		a.set |= attrRdonly
-	}
-	if _, _, e := syscall.Syscall6(sysMountSetattr, tree, uintptr(unsafe.Pointer(empty)), atEmptyPath, uintptr(unsafe.Pointer(&a)), unsafe.Sizeof(a), 0); e != 0 {
-		return fmt.Errorf("mount_setattr %s: %w", src, e)
-	}
-	d, err := syscall.BytePtrFromString(dst)
+	tree, err := clone(fd, src, ro)
 	if err != nil {
 		return err
 	}
-	cwd := atFDCWD // a variable: a negative constant cannot convert to uintptr
+	defer syscall.Close(tree)
 	// No MOVE_MOUNT_T_SYMLINKS: a symlink at dst is not followed, so it cannot redirect the mount.
-	if _, _, e := syscall.Syscall6(sysMoveMount, tree, uintptr(unsafe.Pointer(empty)), uintptr(cwd), uintptr(unsafe.Pointer(d)), moveMountFEmpty, 0); e != 0 {
-		return fmt.Errorf("move_mount to %s: %w", dst, e)
+	if err := unix.MoveMount(tree, "", unix.AT_FDCWD, dst, unix.MOVE_MOUNT_F_EMPTY_PATH); err != nil {
+		return fmt.Errorf("move_mount to %s: %w", dst, err)
 	}
 	return nil
+}
+
+// clone returns a detached, non-recursive copy of the mount below the open file or directory fd, with its flags set. It
+// is private: a copy that shared its peer group would repeat every mount made on it in the place it was copied from.
+func clone(fd int, src string, ro bool) (int, error) {
+	tree, err := unix.OpenTree(fd, "", unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC|unix.AT_EMPTY_PATH)
+	if err != nil {
+		return -1, fmt.Errorf("open_tree %s: %w", src, err)
+	}
+	a := unix.MountAttr{Attr_set: unix.MOUNT_ATTR_NOSUID | unix.MOUNT_ATTR_NODEV, Propagation: unix.MS_PRIVATE}
+	if ro {
+		a.Attr_set |= unix.MOUNT_ATTR_RDONLY
+	}
+	if err := unix.MountSetattr(tree, "", unix.AT_EMPTY_PATH, &a); err != nil {
+		syscall.Close(tree)
+		return -1, fmt.Errorf("mount_setattr %s: %w", src, err)
+	}
+	return tree, nil
 }
 
 var nameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
@@ -109,50 +98,83 @@ func Unmount(dst string) error { return syscall.Unmount(dst, syscall.MNT_DETACH)
 
 // MountWorkspace mounts src at stage/name (stage is the broker's shared stage directory), read-only if ro,
 // and layers the empty read-only directory emptyDir over src/.isolait if there is one, so the sandbox never
-// sees the workspace's isolait config or state. It returns whether a mask was applied. On any failure
-// nothing stays mounted. An existing stage/name is a collision error.
-func MountWorkspace(stage, name, src string, ro bool, emptyDir string, deny *DenyList) (masked bool, err error) {
+// sees the workspace's isolait config or state. A read-write mount also gets the layers of the workspace guard. The
+// mount is put together beside the stage and moved there complete: the agent never sees it without its layers, and so
+// cannot keep an unguarded directory open. On any failure nothing stays mounted. An existing stage/name is a collision
+// error.
+func MountWorkspace(stage, name, src string, ro bool, emptyDir string, deny *DenyList, guard Guard) (m Mounted, err error) {
 	if !ValidName(name) {
-		return false, fmt.Errorf("invalid workspace name %q", name)
+		return m, fmt.Errorf("invalid workspace name %q", name)
 	}
 	fd, err := OpenSource(src)
 	if err != nil {
-		return false, err
+		return m, err
 	}
 	defer syscall.Close(fd)
 	if deny != nil {
 		if err := deny.Check(fd); err != nil {
-			return false, err
+			return m, err
 		}
 	}
 	// everything below goes through the descriptor, not the path
 	via := fmt.Sprintf("/proc/self/fd/%d", fd)
 	hasIsolait, err := HasIsolaitDir(via)
 	if err != nil {
-		return false, err
+		return m, err
 	}
 	if hasIsolait {
 		if fi, err := os.Lstat(filepath.Join(via, ".isolait")); err != nil || !fi.IsDir() {
-			return false, fmt.Errorf("%s/.isolait is not a plain directory; refusing to mount a workspace whose isolait config cannot be masked", src)
+			return m, fmt.Errorf("%s/.isolait is not a plain directory; refusing to mount a workspace whose isolait config cannot be masked", src)
 		}
+	}
+	real, err := os.Readlink(via)
+	if err != nil {
+		return m, err
 	}
 	dst := filepath.Join(stage, name)
 	if err := os.Mkdir(dst, 0o755); err != nil {
 		if os.IsExist(err) {
-			return false, fmt.Errorf("workspace name %q is already in use", name)
+			return m, fmt.Errorf("workspace name %q is already in use", name)
 		}
-		return false, err
+		return m, err
 	}
-	if err := attachFD(fd, src, dst, ro); err != nil {
+	build, err := os.MkdirTemp(filepath.Dir(stage), "build")
+	if err != nil {
 		os.Remove(dst)
-		return false, err
+		return m, err
+	}
+	defer os.Remove(build)
+	if err := attachFD(fd, src, build, ro); err != nil {
+		os.Remove(dst)
+		return m, err
+	}
+	defer func() {
+		if err != nil {
+			Unmount(build)
+			os.Remove(dst)
+		}
+	}()
+	root, err := unix.Open(build, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return m, err
+	}
+	defer unix.Close(root)
+	if !ro {
+		m = guard.layers(root, real)
+	}
+	for _, l := range m.Layers {
+		if err := Cover(root, l.Dst, l.RO); err != nil {
+			return m, fmt.Errorf("guarding %s: %w", l.Src, err)
+		}
 	}
 	if hasIsolait {
-		if err := Attach(emptyDir, filepath.Join(dst, ".isolait"), true); err != nil {
-			Unmount(dst)
-			os.Remove(dst)
-			return false, fmt.Errorf("masking .isolait: %w", err)
+		if err := CoverWith(root, ".isolait", emptyDir); err != nil {
+			return m, fmt.Errorf("masking .isolait: %w", err)
 		}
+		m.Layers = append(m.Layers, plan.Entry{Kind: plan.Mask, Src: emptyDir, Dst: ".isolait", RO: true})
 	}
-	return hasIsolait, nil
+	if err := unix.Mount(build, dst, "", unix.MS_MOVE, ""); err != nil {
+		return m, fmt.Errorf("moving %s into place: %w", src, err)
+	}
+	return m, nil
 }

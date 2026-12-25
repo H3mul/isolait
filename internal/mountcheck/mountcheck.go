@@ -133,6 +133,9 @@ func Compare(sandbox, host []Mount, p *plan.Plan) []string {
 			continue
 		}
 		checkEntry(e, m, host, bad)
+		if e.Kind == plan.Guard {
+			checkGuard(e, m, p, byPoint, bad)
+		}
 
 		// bwrap binds are recursive: host submounts under the source reappear under the destination
 		if e.Kind == plan.RoBind || e.Kind == plan.Bind {
@@ -220,6 +223,14 @@ func checkEntry(e plan.Entry, m Mount, host []Mount, bad func(string, ...any)) {
 			forbid("ro")
 		}
 		checkSource(e, m, host, bad)
+	case plan.Guard: // its source is checked against the workspace it lies in, see checkGuard
+		want("nosuid")
+		want("nodev")
+		if e.RO {
+			want("ro")
+		} else {
+			forbid("ro")
+		}
 	case plan.Mask:
 		want("ro")
 		checkSource(e, m, host, bad)
@@ -245,6 +256,22 @@ func checkEntry(e plan.Entry, m Mount, host []Mount, bad func(string, ...any)) {
 			bad("%s should be a tmpfs /dev but is %s", e.Dst, m.FSType)
 		}
 	}
+}
+
+// checkGuard verifies that a guard layer shows the same file it covers: the workspace's own, at the same path. The host
+// table does not decide this, because a host mount inside the project is not carried into the sandbox.
+func checkGuard(e plan.Entry, m Mount, p *plan.Plan, byPoint map[string]Mount, bad func(string, ...any)) {
+	for _, w := range p.Entries() {
+		if w.Kind != plan.Workspace || !strings.HasPrefix(e.Dst, w.Dst+"/") {
+			continue
+		}
+		ws := byPoint[w.Dst]
+		if want := filepath.Join(ws.Root, strings.TrimPrefix(e.Dst, w.Dst)); m.Dev != ws.Dev || m.Root != want {
+			bad("%s is dev %s root %s, want dev %s root %s", e.Dst, m.Dev, m.Root, ws.Dev, want)
+		}
+		return
+	}
+	bad("%s is not in a workspace", e.Dst)
 }
 
 // checkSource verifies the mount is the planned host path: same filesystem device and the same path within it.

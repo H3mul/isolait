@@ -119,6 +119,8 @@ func TestKeyPlacement(t *testing.T) {
 		"egress_providers":          {`["anthropic"]`, both},
 		"profile":                   {`"work"`, both},
 		"inherit_path":              {`true`, policyOnly},
+		"guard_files":               {`["scripts/run.sh"]`, both},
+		"guard_open":                {`[".git/hooks"]`, policyOnly},
 		"egress_tool_providers":     {`{ aider = ["openai"] }`, policyOnly},
 		"allow_userns":              {`true`, policyOnly},
 		"inherit_env":               {`true`, policyOnly},
@@ -181,5 +183,27 @@ func TestPolicyFileSelectsTheProfile(t *testing.T) {
 	f.writePolicy(t, f.workdir, "path = %q\nprofile = \"gone\"\n")
 	if _, err := f.load(t, Layer{}); err == nil || !strings.Contains(err.Error(), file) {
 		t.Errorf("a missing profile does not name the policy file: %v", err)
+	}
+}
+
+// workspace-guard 1.3: a guarded path lies inside the project.
+func TestGuardPaths(t *testing.T) {
+	for _, key := range []string{"guard_files", "guard_open"} {
+		for p, ok := range map[string]bool{"a/b": true, ".git/config": true, "a/../b": true, "/etc": false, "../x": false, ".git/../../x": false, ".": false, "": false, "a/..": false} {
+			_, err := Parse("f", []byte(fmt.Sprintf("%s = [%q]\n", key, p)))
+			if (err == nil) != ok || (err != nil && (!strings.Contains(err.Error(), key) || !strings.HasPrefix(err.Error(), "f:"))) {
+				t.Errorf("%s = %q: %v", key, p, err)
+			}
+		}
+	}
+	c := Resolve(Layer{GuardFiles: []string{"a"}, GuardOpen: []string{"x"}}, Layer{GuardFiles: []string{"b"}, GuardOpen: []string{"y"}})
+	if strings.Join(c.GuardFiles, "") != "ab" || strings.Join(c.GuardOpen, "") != "xy" {
+		t.Errorf("the lists do not extend: %v %v", c.GuardFiles, c.GuardOpen)
+	}
+	if pf, err := ParseProfile("p", []byte("guard_files = [\"a\"]\n")); err != nil || len(pf.Settings.GuardFiles) != 1 {
+		t.Errorf("%+v %v", pf, err)
+	}
+	if _, err := ParseProfile("p", []byte("guard_open = [\"a\"]\n")); err == nil || !strings.Contains(err.Error(), "guard_open") {
+		t.Errorf("guard_open in a profile: %v", err)
 	}
 }

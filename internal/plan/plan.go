@@ -24,6 +24,7 @@ const (
 	Workspace Kind = "workspace" // mounted later by the broker under /workspaces/<name>; Src is the host dir
 	RoTmpfs   Kind = "ro-tmpfs"  // bwrap --tmpfs Dst then --remount-ro Dst: an empty read-only directory hiding what is below
 	Mask      Kind = "mask"      // empty read-only layer the broker mounts over a workspace's .isolait
+	Guard     Kind = "guard"     // a path in a workspace mounted over itself by the broker: RO, or read-write so that it cannot be renamed
 )
 
 // Entry is one planned filesystem element.
@@ -31,14 +32,14 @@ type Entry struct {
 	Kind Kind
 	Src  string // host path (or link target for Symlink)
 	Dst  string // path inside the sandbox
-	RO   bool   // Workspace: mounted read-only (--ro)
+	RO   bool   // Workspace: mounted read-only (--ro); Guard: read-only, not only pinned
 }
 
 // IsMount reports whether the entry shows up in the sandbox's mountinfo.
 func (e Entry) IsMount() bool { return e.Kind != Symlink && e.Kind != Dir }
 
 // BwrapManaged reports whether bwrap itself creates it (as opposed to the broker, after start).
-func (e Entry) BwrapManaged() bool { return e.Kind != Workspace && e.Kind != Mask }
+func (e Entry) BwrapManaged() bool { return e.Kind != Workspace && e.Kind != Mask && e.Kind != Guard }
 
 // Plan is an ordered list of entries. Order matters: bwrap applies arguments sequentially.
 type Plan struct{ entries []Entry }
@@ -50,7 +51,7 @@ func (p *Plan) Add(e Entry) error {
 		return fmt.Errorf("plan: destination %q must be a clean absolute path other than /", e.Dst)
 	}
 	switch e.Kind {
-	case RoBind, Bind, Workspace, Mask:
+	case RoBind, Bind, Workspace, Mask, Guard:
 		if !clean(e.Src) {
 			return fmt.Errorf("plan: %s source %q must be a clean absolute path", e.Kind, e.Src)
 		}
@@ -83,6 +84,17 @@ func (p *Plan) Remove(dst string) bool {
 		}
 	}
 	return false
+}
+
+// RemoveTree deletes the entry for dst and every entry below it (a workspace with its layers).
+func (p *Plan) RemoveTree(dst string) {
+	var keep []Entry
+	for _, e := range p.entries {
+		if e.Dst != dst && !strings.HasPrefix(e.Dst, dst+"/") {
+			keep = append(keep, e)
+		}
+	}
+	p.entries = keep
 }
 
 // Entries returns a copy of the planned entries in order.

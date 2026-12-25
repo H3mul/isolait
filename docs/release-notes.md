@@ -9,6 +9,9 @@
 - **Your own policy for one project:** `isolait workspace edit` opens a file outside the project that applies to sessions
   started there, needs no trust step and accepts what a committed config may not (docs/config.md, "Your policy for one
   project"). `isolait workspace list` shows them all.
+- **Behaviour change: files your own tools run are read-only in the sandbox** (README, "Files your own tools run"): git
+  hooks and settings, hook managers, editor tasks, agent settings, `.envrc`. `git push -u` and `git config` fail inside until
+  `isolait allow write .git/config`. New: `allow write`, `deny write`, `guard_files`, `guard_open`.
 - **`max_port_range` is removed:** nothing read it. A config that still sets it is an error; delete the line. A port
   grant stays limited to 100 ports.
 - **Linked directories:** every file in one is checked against the credential locations, so a link to `~/.docker` no

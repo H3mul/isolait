@@ -43,13 +43,17 @@ func fakeSession(t *testing.T, base, workdir string) string {
 	t.Cleanup(func() { srv.Close() })
 	os.WriteFile(filepath.Join(session.Dir(base, id), "pid"), []byte("1\n"), 0o600)
 	st := daemon.Status{ID: id, State: "idle", Profile: "work", ProfileSource: ".isolait/config", Started: time.Now(), Workdir: workdir,
-		Mounts: []daemon.MountInfo{{Path: "/workspaces/p", Src: workdir, Mode: "ro"}}, Roots: []string{"/opt/tc"}, Ports: []int{8080}, EnvNames: []string{"HOME", "PATH"}, Warnings: []string{"a -> b will be a dangling link"}, Links: []string{".gitconfig <- /home/me/.gitconfig"}}
+		Mounts: []daemon.MountInfo{{Path: "/workspaces/p", Src: workdir, Mode: "ro"}}, Roots: []string{"/opt/tc"}, Ports: []int{8080}, EnvNames: []string{"HOME", "PATH"}, Warnings: []string{"a -> b will be a dangling link"}, Links: []string{".gitconfig <- /home/me/.gitconfig"},
+		Guard: daemon.GuardStatus{Guarded: []string{"/workspaces/p/.git/config", "/workspaces/p/e\x1bvil"}, Opened: []string{"/workspaces/p/.envrc"}, Missing: []string{"/workspaces/p/.mcp.json"}}}
 	go srv.Serve(func(r ctl.Request) (any, error) {
 		if r.Op == "status" {
 			return st, nil
 		}
 		if r.Op == "stop" {
 			go session.Remove(base, id)
+		}
+		if r.Op == "allow-write" || r.Op == "deny-write" {
+			return "/workspaces/p/" + r.Args[0], nil
 		}
 		return "ok", nil
 	})
@@ -289,5 +293,27 @@ func TestProfileStartLine(t *testing.T) {
 		if got := profileLine(c.r); got != c.want {
 			t.Errorf("got %q, want %q", got, c.want)
 		}
+	}
+}
+
+// workspace-guard 2.2: status lists guarded, opened and lost paths; names from the project cannot drive the terminal.
+func TestStatusListsGuardedPaths(t *testing.T) {
+	d, base := testDeps(t)
+	id := fakeSession(t, base, "/work/p")
+	out, err := run(t, d, "status", id)
+	for _, want := range []string{"read-only   /workspaces/p/.git/config, /workspaces/p/e?vil\n", "opened      /workspaces/p/.envrc\n", "warning  /workspaces/p/.mcp.json was guarded and is not now"} {
+		if err != nil || !strings.Contains(out, want) {
+			t.Errorf("status lacks %q: %v\n%s", want, err, out)
+		}
+	}
+	// 2.1: the commands, from a shell and in the prompt
+	if out, err := run(t, d, "allow", "write", ".git/config"); err != nil || !strings.Contains(out, "writable") || !strings.Contains(out, "isolait deny write .git/config") || !strings.Contains(out, "run commands on the host") {
+		t.Errorf("%v %q", err, out)
+	}
+	if out, err := run(t, d, "allow", "write", ".envrc"); err != nil || strings.Contains(out, "note:") {
+		t.Errorf("%v %q", err, out)
+	}
+	if out := promptRunner(d, id)("deny write .git/config"); !strings.Contains(out, "/workspaces/p/.git/config is read-only") {
+		t.Errorf("%q", out)
 	}
 }
