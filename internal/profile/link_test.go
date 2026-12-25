@@ -155,3 +155,42 @@ func TestChezmoiStyleTreeResolves(t *testing.T) {
 		t.Errorf("link source %q", out[".gitconfig"].LinkSrc)
 	}
 }
+
+// 7.1, 7.2: every file of a linked directory is checked by its location, not only the directory. One such file can be
+// allowed by its own path; a folder in allow_sensitive_link is an error, so a new secret in it is never copied unseen.
+func TestCredentialInsideALinkedDirectory(t *testing.T) {
+	e := newLinkEnv(t)
+	docker := filepath.Join(e.host, ".docker")
+	secret := filepath.Join(docker, "config.json")
+	put(t, secret, `{"auths":{}}`, 0o600)
+	put(t, filepath.Join(docker, "daemon.json"), "{}", 0o644)
+	e.declare(t, ".docker", docker)
+	declared := func(allow ...string) (map[string]Entry, error) {
+		p := e.policy()
+		p.Allow = allow
+		out, _, err := Declared([]Source{e.decl}, p)
+		return out, err
+	}
+	if _, err := declared(); err == nil || !strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "allow_sensitive_link") {
+		t.Errorf("want a refusal naming %s, got %v", secret, err)
+	}
+	if out, err := declared(secret); err != nil || string(out[".docker/config.json"].Data) != `{"auths":{}}` {
+		t.Errorf("a file allowed by its own path: %v %v", out, err)
+	}
+	if _, err := declared(docker); err == nil || !strings.Contains(err.Error(), docker) || !strings.Contains(err.Error(), "folder") {
+		t.Errorf("want an error naming the folder in allow_sensitive_link, got %v", err)
+	}
+}
+
+// 7.5: ~/.config/gh and files named credentials are refused, as a link and inside a linked directory.
+func TestGhAndCredentialsFilesAreRefused(t *testing.T) {
+	for _, target := range []string{".config/gh", ".config/gh/hosts.yml", "tool/credentials", "tool"} {
+		e := newLinkEnv(t)
+		put(t, filepath.Join(e.host, ".config/gh/hosts.yml"), "oauth_token: x\n", 0o600)
+		put(t, filepath.Join(e.host, "tool/credentials"), "x\n", 0o600)
+		e.declare(t, ".x", filepath.Join(e.host, target))
+		if _, _, err := Declared([]Source{e.decl}, e.policy()); err == nil || !strings.Contains(err.Error(), "link .x") {
+			t.Errorf("%s: want a refusal, got %v", target, err)
+		}
+	}
+}

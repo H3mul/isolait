@@ -204,3 +204,20 @@ func stateSnapshot(t *testing.T, dir string) map[string]string {
 	})
 	return out
 }
+
+// home-profiles 7.1: a credential file inside a linked directory refuses the start, naming the file.
+func TestCredentialInsideALinkedDirectoryRefusesTheStart(t *testing.T) {
+	e := newEnv(t)
+	hh := filepath.Join(filepath.Dir(e.base), "home")
+	os.MkdirAll(filepath.Join(hh, ".docker"), 0o700)
+	os.WriteFile(filepath.Join(hh, ".docker", "config.json"), []byte("{}"), 0o600)
+	decl := profile.DeclaredHome(e.cfg, profile.Default)
+	os.MkdirAll(decl, 0o755)
+	os.Symlink(filepath.Join(hh, ".docker"), filepath.Join(decl, ".docker"))
+	spec := e.spec(t, "sh")
+	spec.HostHome = hh
+	spec.Agent = []string{"sh", "-c", "true"}
+	if err := Launch(spec, os.Args[0]); err == nil || !strings.Contains(err.Error(), ".docker/config.json") {
+		t.Fatalf("the credential file was not refused by name: %v", err)
+	}
+}

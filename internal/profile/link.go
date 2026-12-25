@@ -19,10 +19,10 @@ type Policy struct {
 }
 
 // credentialDirs are relative to the host home; anything under them is refused too.
-var credentialDirs = []string{".ssh", ".aws", ".gnupg", ".config/gcloud", ".kube", ".docker/config.json", ".netrc", ".git-credentials"}
+var credentialDirs = []string{".ssh", ".aws", ".gnupg", ".config/gcloud", ".config/gh", ".kube", ".docker/config.json", ".netrc", ".git-credentials"}
 
 // credentialNames are file names (any directory) that look like credentials.
-var credentialNames = []string{".credentials.json", ".claude.json", "auth.json", ".netrc", ".git-credentials", "id_*", "*.pem", "*.key"}
+var credentialNames = []string{".credentials.json", ".claude.json", "auth.json", "credentials", ".netrc", ".git-credentials", "id_*", "*.pem", "*.key"}
 
 // LooksLikeCredential reports whether a file name is one of the credential-looking names.
 func LooksLikeCredential(name string) bool {
@@ -32,6 +32,27 @@ func LooksLikeCredential(name string) bool {
 		}
 	}
 	return false
+}
+
+// credentialLocation returns the credential location that rel (a clean path relative to a home) is or lies under, or "".
+func credentialLocation(rel string) string {
+	for _, d := range credentialDirs {
+		if rel == d || strings.HasPrefix(rel, d+"/") {
+			return d
+		}
+	}
+	return ""
+}
+
+// checkAllow refuses a folder in Allow: only single files may be listed, so that a secret that appears in the folder
+// later is never copied unseen.
+func (p Policy) checkAllow() error {
+	for _, a := range p.Allow {
+		if fi, err := os.Stat(a); err == nil && fi.IsDir() {
+			return fmt.Errorf("allow_sensitive_link: %s is a folder; list each file by its exact path", a)
+		}
+	}
+	return nil
 }
 
 // Check vets a resolved host path before anything is copied from it.
@@ -50,10 +71,9 @@ func (p Policy) Check(real string) error {
 		if real == p.HostHome || strings.HasPrefix(p.HostHome, real+"/") {
 			return fmt.Errorf("%s contains the host home directory", real)
 		}
-		for _, d := range credentialDirs {
-			loc := filepath.Join(p.HostHome, d)
-			if real == loc || strings.HasPrefix(real, loc+"/") {
-				return fmt.Errorf("%s is a credential location (~/%s); to link it anyway, list this exact path in allow_sensitive_link in the global config", real, d)
+		if rel, err := filepath.Rel(p.HostHome, real); err == nil {
+			if d := credentialLocation(rel); d != "" {
+				return fmt.Errorf("%s is a credential location (~/%s); to link a single file of it anyway, list the file's exact path in allow_sensitive_link in the global config", real, d)
 			}
 		}
 	}
@@ -112,8 +132,8 @@ func (r *reader) resolve(dst, src string, out map[string]Entry) error {
 				r.warn = append(r.warn, fmt.Sprintf("link %s: skipped %s (only regular files are copied from a linked directory)", dst, filepath.Join(real, rel)))
 				return nil
 			}
-			if LooksLikeCredential(d.Name()) {
-				return fmt.Errorf("link %s: %s has a credential-looking name; to link it anyway, list the link's exact path in allow_sensitive_link", dst, filepath.Join(real, rel))
+			if err := r.pol.Check(p); err != nil { // each file, not only the directory
+				return fmt.Errorf("link %s: %w", dst, err)
 			}
 			fi, err := d.Info()
 			if err != nil {

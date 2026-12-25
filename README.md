@@ -461,9 +461,10 @@ trusted that file (`isolait trust`). `--profile` wins over it, and the start lin
 - **link**: a symlink in `home/`, or a `[[link]]` entry in `profile.toml`, names a file or directory of your main home
   (a dotfile manager's source, for example). `push` copies its content into the live home: the sandbox never sees your
   host file, and a host change reaches the sandbox only on the next push. Credential locations (`~/.ssh`, `~/.aws`,
-  `~/.gnupg`, `~/.config/gcloud`, `~/.kube`, `~/.docker/config.json`, `~/.netrc`, `~/.git-credentials`) and
-  credential-looking names (`.credentials.json`, `.claude.json`, `auth.json`, `id_*`, `*.pem`, `*.key`) are refused; list
-  an exact path in `allow_sensitive_link` in the global config to link it anyway.
+  `~/.gnupg`, `~/.config/gcloud`, `~/.config/gh`, `~/.kube`, `~/.docker/config.json`, `~/.netrc`, `~/.git-credentials`)
+  and credential-looking names (`.credentials.json`, `.claude.json`, `auth.json`, `credentials`, `id_*`, `*.pem`,
+  `*.key`) are refused, also for a file inside a linked directory: one such file fails the push. List the file's exact
+  path in `allow_sensitive_link` in the global config to link it anyway; a folder in that list is an error.
 - **merge**: `[[merge]]` with `path` and `keys` in `profile.toml` manages only those top-level keys of a JSON file, such
   as an agent's settings. The rest of that file belongs to the live home.
 

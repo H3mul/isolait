@@ -12,7 +12,7 @@ const maxPull = 1 << 20
 
 // Pull promotes live paths (relative to the home) into the declared tree: a file is copied, a merge-json file
 // contributes its managed keys, and the manifest records them as applied, so push then reads them as in sync.
-// A credential-looking name or a file over maxPull is refused unless force. A declared path that is a symlink is
+// A credential-looking name, a credential location or a file over maxPull is refused unless force. A declared path that is a symlink is
 // refused: writing through it would change the host file it points to.
 func Pull(declaredHome, home, manifestPath string, merges []Merge, paths []string, force bool) ([]string, error) {
 	m, err := LoadManifest(manifestPath)
@@ -50,7 +50,7 @@ func pullOne(declaredHome, home, rel string, merges []Merge, force bool, m *Mani
 		return fmt.Errorf("%s is not a regular file in the live home", rel)
 	}
 	if !force {
-		if LooksLikeCredential(filepath.Base(rel)) {
+		if LooksLikeCredential(filepath.Base(rel)) || credentialLocation(rel) != "" {
 			return fmt.Errorf("%s looks like a credential file; pull it with --force if it is not one", rel)
 		}
 		if fi.Size() > maxPull {

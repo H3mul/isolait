@@ -27,7 +27,7 @@ is read: never sub-directories, never directories added later with `isolait moun
 | `limits.pids` | int | `4096` | Most processes and threads in the whole session (16 to 4194304) |
 | `limits.memory` | string | unset | Memory cap for the whole session: a size such as `"8G"` or a percentage such as `"50%"` |
 | `limits.cpu` | string | unset | CPU quota for the whole session, e.g. `"200%"` (two cores) |
-| `allow_sensitive_link` | list of paths | none | Exact host paths a profile link may copy despite the credential rules (global config only; see the profile docs) |
+| `allow_sensitive_link` | list of paths | none | Exact host paths of single files a profile link may copy despite the credential rules; a folder is an error (global config only; see the profile docs) |
 | `hints` | bool | `true` | Print a one-line reminder at `start` (and after `profile edit` or `pull`) when a profile's declared part changed since its last push (global config only) |
 | `limits.required` | bool | `false` | Fail `start` instead of warning when limits cannot be applied |
 | `egress` | string | `tool` | Network level: `tool`, `safe`, `internet` or `lan` (see [Egress](#egress)); `lan` only from flags, the global config or a profile |

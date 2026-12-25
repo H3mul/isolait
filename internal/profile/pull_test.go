@@ -96,3 +96,17 @@ func TestPullContributesOnlyManagedKeys(t *testing.T) {
 		t.Errorf("declared file got %v", got)
 	}
 }
+
+// 7.5: pull knows the credential locations too, relative to the live home, not only the file names.
+func TestPullRefusesCredentialLocations(t *testing.T) {
+	declHome, home, manifest, merges := pullEnv(t)
+	for _, rel := range []string{".docker/config.json", ".config/gh/hosts.yml", ".ssh/config", "tool/credentials"} {
+		put(t, filepath.Join(home, rel), "secret\n", 0o600)
+		if _, err := Pull(declHome, home, manifest, merges, []string{rel}, false); err == nil || !strings.Contains(err.Error(), rel) {
+			t.Errorf("%s: pulled without --force: %v", rel, err)
+		}
+		if _, err := Pull(declHome, home, manifest, merges, []string{rel}, true); err != nil {
+			t.Errorf("%s: --force refused: %v", rel, err)
+		}
+	}
+}

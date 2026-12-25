@@ -46,6 +46,9 @@ type Manifest struct {
 // [[link]] entries (resolved). Symlinks are followed only through Policy: a link is resolved here, which is what
 // push does; a seeded home never reads it again.
 func Declared(chain []Source, pol Policy) (map[string]Entry, []string, error) {
+	if err := pol.checkAllow(); err != nil {
+		return nil, nil, err
+	}
 	out := map[string]Entry{}
 	r := &reader{pol: pol}
 	for _, src := range chain {

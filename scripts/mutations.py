@@ -279,7 +279,7 @@ M = [
     ("M126", "internal/cli/profile.go", 'if len(ids) > 0 {\n\t\t\t\treturn fmt.Errorf("profile %q is in use by session(s) %s; stop them first", name, strings.Join(ids, ", "))\n\t\t\t}\n\t\t\tif !yes {\n\t\t\t\treturn fmt.Errorf("reset rebuilds',
      'if false {\n\t\t\t\treturn fmt.Errorf("profile %q is in use by session(s) %s; stop them first", name, strings.Join(ids, ", "))\n\t\t\t}\n\t\t\tif !yes {\n\t\t\t\treturn fmt.Errorf("reset rebuilds',
      "./internal/cli", "TestProfileResetGuards", False, 60),
-    ("M127", "internal/profile/pull.go", "if LooksLikeCredential(filepath.Base(rel)) {", "if false {",
+    ("M127", "internal/profile/pull.go", "if LooksLikeCredential(filepath.Base(rel)) || credentialLocation(rel) != \"\" {", "if false {",
      "./internal/profile", "TestPullRefusesCredentialLookingFiles", False, 60),
     ("M128", "internal/cli/prompt.go", '"preflight": true, "profile": true}', '"preflight": true}',
      "./internal/cli", "TestPromptRunnerTargetsTheCurrentSessionAndRefusesAttaching", False, 60),
@@ -358,6 +358,10 @@ M = [
      "./internal/netd", "TestCaptureCheckReportsUncoveredNames", False, 60),
     ("M159", "internal/netd/providers.go", "if u := userContentOf(r.Name); u != \"\" {", "if u := userContentOf(r.Name); u != \"\" && false {",
      "./internal/netd", "TestProviderRulesRefuseBadDefinitions", False, 60),
+    ("M169", "internal/profile/link.go", "if err := r.pol.Check(p); err != nil {", "if err := r.pol.Check(p); err != nil && false {",
+     "./internal/profile", "TestCredentialInsideALinkedDirectory", False, 60),
+    ("M170", "internal/profile/pull.go", ' || credentialLocation(rel) != ""', "",
+     "./internal/profile", "TestPullRefusesCredentialLocations", False, 60),
 ]
 
 
