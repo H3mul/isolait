@@ -341,7 +341,7 @@ M = [
      "./internal/config", "TestProviderKeysByTier", False, 60),
     ("M161", "internal/config/egress_providers.go", "\tfor _, n := range r.Config.Env {", "\tfor _, n := range append(append([]string{}, r.Config.Env...), \"OPENAI_BASE_URL\") {",
      "./internal/config", "TestVariablesNotForwardedAreNotRead", False, 60),
-    ("M162", "internal/config/load.go", "\tcase len(l.EgressProvider) > 0:", "\tcase false && len(l.EgressProvider) > 0:",
+    ("M162", "internal/config/load.go", "if err := refuseGlobalOnly(src, top); err != nil {", "delete(top, \"egress_provider\")\n\tif err := refuseGlobalOnly(src, top); err != nil {",
      "./internal/config", "TestProviderKeysByTier", False, 60),
     ("M163", "internal/netd/providers.go", "\t\tcase hostRefusal(r) != \"\":", "\t\tcase false:",
      "./internal/netd", "TestBaseURLAcceptedForms|TestBaseURLHosts", False, 60),
