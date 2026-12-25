@@ -171,6 +171,20 @@ func TestLeaderDetaches(t *testing.T) {
 	}
 }
 
+// The daemon hangs up as soon as it reads the detach; that must not be reported as a lost connection (seen in CI).
+func TestDetachWinsOverTheDaemonHangingUp(t *testing.T) {
+	for i := 0; i < 300; i++ {
+		d, c := startDaemon(t, attach.Reply{OK: true})
+		r := runRelay(t, c, nil)
+		r.inW.Write([]byte(leader + "d"))
+		d.frame(attach.Detach)
+		d.raw.Close()
+		if res, err := r.wait(t); err != nil || !res.Detached {
+			t.Fatalf("round %d: result %+v err %v", i, res, err)
+		}
+	}
+}
+
 func TestExitFrameEndsTheRelayWithTheCode(t *testing.T) {
 	d, c := startDaemon(t, attach.Reply{OK: true})
 	r := runRelay(t, c, nil)

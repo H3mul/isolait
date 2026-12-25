@@ -123,11 +123,16 @@ type state struct {
 	timer  *time.Timer
 }
 
-func (s *state) finish(r Result, err error) {
+// finish settles the result; the first caller wins. The last frames are sent after that, so that the daemon hanging up in
+// answer to one cannot change the result.
+func (s *state) finish(r Result, err error, last ...attach.Frame) {
 	s.once.Do(func() {
 		s.mu.Lock()
 		s.result, s.err = r, err
 		s.mu.Unlock()
+		for _, f := range last {
+			s.conn.Send(f)
+		}
 		close(s.done)
 	})
 }
@@ -238,8 +243,7 @@ func (s *state) apply(evs []term.Event) bool {
 		case term.EvData:
 			s.conn.Send(attach.Frame{Type: attach.Data, Payload: e.Data})
 		case term.EvDetach:
-			s.conn.Send(attach.Frame{Type: attach.Detach})
-			s.finish(Result{Detached: true}, nil)
+			s.finish(Result{Detached: true}, nil, attach.Frame{Type: attach.Detach})
 			return true
 		case term.EvPrompt:
 			s.openPrompt()

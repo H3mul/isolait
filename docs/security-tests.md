@@ -171,6 +171,7 @@ Each mutation is applied by `scripts/mutations.py` to a scratch copy; the named 
 | M44 | Window-size changes are not forwarded | `relay.TestRealTerminalRawModePasteModeSizeAndRestore` |
 | M45 | A held lone Escape is never released | `relay.TestLoneEscapeReachesTheAgent` |
 | M46 | Detach is not sent to the daemon | `relay.TestLeaderDetaches` |
+| M213 | The daemon hanging up after a detach is reported as a lost connection | `relay.TestDetachWinsOverTheDaemonHangingUp` |
 | M47 | Attach is not recorded as use (the session's recency is not updated) | `daemon.TestAttachAndDetachRecordUseButExecDoesNot` |
 | M104 | Sessions are not ordered by recency (targeting and `list` ignore it) | `daemon.TestResolveTargetFollowsTmuxSequence`, `daemon.TestListOrdersByRecency` |
 | M105 | `attach` does not prefer an unattached session | `daemon.TestAttachPrefersTheNewestUnattachedSession` |

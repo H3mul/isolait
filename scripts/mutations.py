@@ -118,7 +118,7 @@ M = [
      "./internal/relay", "TestRealTerminalRawModePasteModeSizeAndRestore", False, 60),
     ("M45", "internal/relay/relay.go", "if pending { // maybe the start of a paste marker", "if false && pending { // maybe the start of a paste marker",
      "./internal/relay", "TestLoneEscapeReachesTheAgent", False, 60),
-    ("M46", "internal/relay/relay.go", "s.conn.Send(attach.Frame{Type: attach.Detach})\n\t\t\ts.finish(Result{Detached: true}, nil)", "s.finish(Result{Detached: true}, nil)",
+    ("M46", "internal/relay/relay.go", "s.finish(Result{Detached: true}, nil, attach.Frame{Type: attach.Detach})", "s.finish(Result{Detached: true}, nil)",
      "./internal/relay", "TestLeaderDetaches", False, 60),
     ("M47", "internal/daemon/terminals.go", "	t.attached = c\n	t.mu.Unlock()\n	t.used()\n", "	t.attached = c\n	t.mu.Unlock()\n",
      "./internal/daemon", "TestAttachAndDetachRecordUseButExecDoesNot", False, 90),
@@ -445,6 +445,8 @@ M = [
      "./internal/daemon", "TestLettingAHeldFolderOut", True, 90),
     ("M212", "internal/daemon/held.go", "\tif !force {\n", "\tif false {\n",
      "./internal/daemon", "TestLettingAHeldFolderOut", True, 90),
+    ("M213", "internal/relay/relay.go", "s.finish(Result{Detached: true}, nil, attach.Frame{Type: attach.Detach})", "s.conn.Send(attach.Frame{Type: attach.Detach})\n\t\t\ttime.Sleep(time.Millisecond)\n\t\t\ts.finish(Result{Detached: true}, nil)",
+     "./internal/relay", "TestDetachWinsOverTheDaemonHangingUp", False, 60),
 ]
 
 
