@@ -59,6 +59,6 @@ func Reset(home, manifestPath string, keep []string, base map[string][]byte, cha
 	if err := os.Remove(manifestPath); err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
-	warn, err := Seed(home, manifestPath, base, chain, pol)
+	warn, err := seed(home, manifestPath, base, chain, pol, kept)
 	return warn, err
 }

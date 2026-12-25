@@ -96,6 +96,12 @@ func Declared(chain []Source, pol Policy) (map[string]Entry, []string, error) {
 // written last and records the declared files it created. A home with a manifest is never seeded again: the
 // declared part is read here and nowhere else. It returns warnings (for example skipped nested symlinks).
 func Seed(home, manifestPath string, base map[string][]byte, chain []Source, pol Policy) ([]string, error) {
+	return seed(home, manifestPath, base, chain, pol, nil)
+}
+
+// seed is Seed; what exists at or below the kept paths (reset --keep) is left alone and recorded as if the declared
+// content had been applied, so that it reads as a live edit afterwards, not as a conflict.
+func seed(home, manifestPath string, base map[string][]byte, chain []Source, pol Policy, kept []string) ([]string, error) {
 	if _, err := os.Lstat(manifestPath); err == nil {
 		return nil, nil
 	}
@@ -126,7 +132,7 @@ func Seed(home, manifestPath string, base map[string][]byte, chain []Source, pol
 		if err != nil {
 			return nil, err
 		}
-		if created {
+		if created || under(rel, kept) {
 			m.Files[rel] = Applied{SHA256: Sum(e.Data), LinkSrc: e.LinkSrc}
 		}
 	}
@@ -140,7 +146,19 @@ func Seed(home, manifestPath string, base map[string][]byte, chain []Source, pol
 			if err != nil {
 				return nil, err
 			}
+			if _, err := os.Lstat(filepath.Join(home, mg.Path)); err == nil && under(mg.Path, kept) {
+				a := Applied{Keys: map[string]string{}}
+				for k, v := range managed {
+					a.Keys[k] = canonHash(v)
+				}
+				m.Files[mg.Path] = a
+				continue
+			}
 			a, err := applyMerge(home, mg, managed)
+			if errors.Is(err, errNotComparable) {
+				warn = append(warn, fmt.Sprintf("merge %s: kept as it is: %v", mg.Path, err))
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}

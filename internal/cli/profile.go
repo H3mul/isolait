@@ -551,7 +551,7 @@ func profilePullCmd(d deps) *cobra.Command {
 				merges = append(merges, pf.Source.Merges...)
 			}
 			done, err := profile.Pull(profile.DeclaredHome(p.GlobalDir, name), profile.LiveHome(p.StateDir, name),
-				profile.ManifestPath(p.StateDir, name), merges, args[1:], force)
+				profile.ManifestPath(p.StateDir, name), merges, chain[len(chain)-1].Source.Links, args[1:], force)
 			for _, r := range done {
 				fmt.Fprintf(cmd.OutOrStdout(), "pulled %s into the declared part of %s\n", r, name)
 			}

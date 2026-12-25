@@ -1,7 +1,6 @@
 package profile
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -26,21 +25,9 @@ func mergedKeys(m Merge, declared []byte) (map[string]json.RawMessage, error) {
 // applyMerge writes the managed keys into the live file home/m.Path. A missing live file is created with only
 // those keys; an existing one keeps its other keys. It returns the per-key hashes the manifest records.
 func applyMerge(home string, m Merge, managed map[string]json.RawMessage) (Applied, error) {
-	if err := CheckNoLinks(home, m.Path); err != nil {
-		return Applied{}, err
-	}
 	path := filepath.Join(home, m.Path)
-	obj := map[string]json.RawMessage{}
-	b, err := os.ReadFile(path)
-	switch {
-	case err == nil:
-		if len(bytes.TrimSpace(b)) > 0 {
-			if err := json.Unmarshal(b, &obj); err != nil {
-				return Applied{}, fmt.Errorf("merge %s: the live file is not a JSON object: %w", m.Path, err)
-			}
-		}
-	case os.IsNotExist(err):
-	default:
+	obj, err := liveObject(home, m.Path, maxFile)
+	if err != nil {
 		return Applied{}, err
 	}
 	a := Applied{Keys: map[string]string{}}

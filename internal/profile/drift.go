@@ -3,7 +3,9 @@ package profile
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -20,6 +22,7 @@ const (
 	StateRestored = "restored"
 	StateNew      = "new"
 	StateUndecl   = "undeclared"
+	StateNotComp  = "not comparable" // the live path is not a readable regular file within the size limit
 	ActNone       = "none"
 	ActRecord     = "record" // the manifest records the declared content as applied; the live file is already right
 	ActCreate     = "create"
@@ -138,7 +141,8 @@ func seededAt(manifestPath string) bool {
 	return err == nil
 }
 
-// firstPush seeds an unseeded home (when applying) and reports what it creates.
+// firstPush seeds an unseeded home (when applying) and reports what Seed does: it creates what is missing, sets the
+// managed keys of a merge-json file, and keeps every other file that already exists.
 func firstPush(chain []Source, declared map[string]Entry, home, manifestPath string, pol Policy, o Options) ([]Row, error) {
 	var rows []Row
 	merged := map[string]bool{}
@@ -149,15 +153,43 @@ func firstPush(chain []Source, declared map[string]Entry, home, manifestPath str
 			if err != nil {
 				return nil, err
 			}
+			live, err := liveObject(home, mg.Path, maxFile)
+			if errors.Is(err, errNotComparable) {
+				rows = append(rows, Row{Path: mg.Path, State: StateNotComp, Action: ActKeep})
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
 			for _, k := range sortedSet(keyset(want)) {
-				rows = append(rows, Row{Path: mg.Path + "#" + k, State: StateNew, Action: ActCreate})
+				r := Row{Path: mg.Path + "#" + k, State: StateNew, Action: ActCreate}
+				if lv, ok := live[k]; ok {
+					r.State, r.Action = StateBehind, ActUpdate
+					if canonHash(lv) == canonHash(want[k]) {
+						r.State, r.Action = StateInSync, ActNone
+					}
+				}
+				rows = append(rows, r)
 			}
 		}
 	}
 	for _, rel := range sortedPaths(entryKeys(declared)) {
-		if !merged[rel] {
-			rows = append(rows, Row{Path: rel, State: StateNew, Action: ActCreate})
+		if merged[rel] {
+			continue
 		}
+		r := Row{Path: rel, State: StateNew, Action: ActCreate}
+		live, err := readLive(home, rel, maxFile)
+		switch {
+		case errors.Is(err, errNotComparable):
+			r.State, r.Action = StateNotComp, ActKeep
+		case err != nil && !errors.Is(err, fs.ErrNotExist):
+			return nil, err
+		case err == nil && bytes.Equal(live, declared[rel].Data):
+			r.State, r.Action = StateInSync, ActNone
+		case err == nil:
+			r.State, r.Action, r.Diff = StateConflict, ActKeep, lineDiff(live, declared[rel].Data)
+		}
+		rows = append(rows, r)
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Path < rows[j].Path })
 	if o.Apply {
@@ -169,20 +201,27 @@ func firstPush(chain []Source, declared map[string]Entry, home, manifestPath str
 }
 
 func copyRow(home, rel string, d Entry, present bool, m *Manifest, o Options) (Row, error) {
-	if err := CheckNoLinks(home, rel); err != nil {
+	live, err := readLive(home, rel, maxFile)
+	notComparable := errors.Is(err, errNotComparable)
+	if err != nil && !notComparable && !errors.Is(err, fs.ErrNotExist) {
 		return Row{}, err
 	}
-	live, _ := os.ReadFile(filepath.Join(home, rel))
 	dh := ""
 	if present {
 		dh = Sum(d.Data)
 	}
 	lh := ""
-	if _, err := os.Lstat(filepath.Join(home, rel)); err == nil {
+	if err == nil {
 		lh = Sum(live)
 	}
 	a := m.Files[rel].SHA256
 	state, action := Decide(lh, a, dh, d.LinkSrc != "")
+	if notComparable && present {
+		state, action = StateNotComp, ActKeep
+		if replaceable(home, rel, o) {
+			action = ActUpdate
+		}
+	}
 	r := Row{Path: rel, State: state, Action: action}
 	if state == StateConflict {
 		r.Diff = lineDiff(live, d.Data)
@@ -231,7 +270,14 @@ func mergeRows(home string, merged map[string]Merge, declared map[string]Entry, 
 				return nil, err
 			}
 		}
-		live, err := liveObject(home, p)
+		live, err := liveObject(home, p, maxFile)
+		if errors.Is(err, errNotComparable) {
+			if len(want) == 0 || !replaceable(home, p, o) {
+				rows = append(rows, Row{Path: p, State: StateNotComp, Action: ActKeep})
+				continue
+			}
+			live, err = nil, os.Remove(filepath.Join(home, p)) // created again below, with the managed keys
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -299,14 +345,11 @@ func mergeRows(home string, merged map[string]Merge, declared map[string]Entry, 
 	return rows, nil
 }
 
-// liveObject parses a live merge-json file; a missing one is empty.
-func liveObject(home, rel string) (map[string]json.RawMessage, error) {
-	if err := CheckNoLinks(home, rel); err != nil {
-		return nil, err
-	}
+// liveObject parses a live merge-json file of at most limit bytes; a missing one is empty.
+func liveObject(home, rel string, limit int64) (map[string]json.RawMessage, error) {
 	obj := map[string]json.RawMessage{}
-	b, err := os.ReadFile(filepath.Join(home, rel))
-	if os.IsNotExist(err) {
+	b, err := readLive(home, rel, limit)
+	if errors.Is(err, fs.ErrNotExist) {
 		return obj, nil
 	}
 	if err != nil {

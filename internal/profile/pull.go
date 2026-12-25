@@ -13,8 +13,9 @@ const maxPull = 1 << 20
 // Pull promotes live paths (relative to the home) into the declared tree: a file is copied, a merge-json file
 // contributes its managed keys, and the manifest records them as applied, so push then reads them as in sync.
 // A credential-looking name, a credential location or a file over maxPull is refused unless force. A declared path that is a symlink is
-// refused: writing through it would change the host file it points to.
-func Pull(declaredHome, home, manifestPath string, merges []Merge, paths []string, force bool) ([]string, error) {
+// refused: writing through it would change the host file it points to. So is a path that one of the profile's own
+// links manages: the link wins over home/, so the next push would overwrite the agent's edit with the host file.
+func Pull(declaredHome, home, manifestPath string, merges []Merge, links []Link, paths []string, force bool) ([]string, error) {
 	m, err := LoadManifest(manifestPath)
 	if err != nil {
 		return nil, err
@@ -25,7 +26,7 @@ func Pull(declaredHome, home, manifestPath string, merges []Merge, paths []strin
 		if err != nil {
 			return done, err
 		}
-		if err := pullOne(declaredHome, home, rel, merges, force, &m); err != nil {
+		if err := pullOne(declaredHome, home, rel, merges, links, force, &m); err != nil {
 			return done, err
 		}
 		done = append(done, rel)
@@ -33,11 +34,16 @@ func Pull(declaredHome, home, manifestPath string, merges []Merge, paths []strin
 	return done, WriteManifest(manifestPath, m)
 }
 
-func pullOne(declaredHome, home, rel string, merges []Merge, force bool, m *Manifest) error {
+func pullOne(declaredHome, home, rel string, merges []Merge, links []Link, force bool, m *Manifest) error {
 	live := filepath.Join(home, rel)
 	dst := filepath.Join(declaredHome, rel)
 	if err := CheckNoLinks(declaredHome, rel); err != nil {
 		return fmt.Errorf("%s: %w; remove the link first (pull would write through it)", rel, err)
+	}
+	for _, l := range links {
+		if under(rel, []string{l.Dst}) {
+			return fmt.Errorf("%s comes from the [[link]] %s <- %s, which would hide the pulled file; change the source or remove the link first", rel, l.Dst, l.Src)
+		}
 	}
 	if err := CheckNoLinks(home, rel); err != nil {
 		return fmt.Errorf("%s: %w; the live home is the agent's, and a link there points at something else", rel, err)
@@ -59,10 +65,10 @@ func pullOne(declaredHome, home, rel string, merges []Merge, force bool, m *Mani
 	}
 	for _, mg := range merges {
 		if mg.Path == rel {
-			return pullKeys(declaredHome, home, mg, m)
+			return pullKeys(declaredHome, home, mg, fi.Size(), m)
 		}
 	}
-	b, err := os.ReadFile(live)
+	b, err := readLive(home, rel, fi.Size())
 	if err != nil {
 		return err
 	}
@@ -77,11 +83,11 @@ func pullOne(declaredHome, home, rel string, merges []Merge, force bool, m *Mani
 }
 
 // pullKeys writes the managed keys of the live merge-json file into the declared one (creating it if needed).
-func pullKeys(declaredHome, home string, mg Merge, m *Manifest) error {
+func pullKeys(declaredHome, home string, mg Merge, limit int64, m *Manifest) error {
 	if err := CheckNoLinks(declaredHome, mg.Path); err != nil {
 		return err
 	}
-	liveObj, err := liveObject(home, mg.Path)
+	liveObj, err := liveObject(home, mg.Path, limit)
 	if err != nil {
 		return err
 	}

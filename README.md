@@ -447,6 +447,8 @@ trusted that file (`isolait trust`). `--profile` wins over it, and the start lin
 
 - A file the agent edited in the sandbox, while the declared file did not change, is kept and shown as *live-only*.
   `isolait profile pull NAME PATH` copies it into the declared part.
+- A path where the agent left something push cannot compare (a directory, a pipe, a file over 1 MiB) is *not
+  comparable* and kept; `--prefer declared` replaces a file, never a directory.
 - A file changed on both sides is a *conflict*: push shows the difference and keeps the live copy, unless you pass
   `--prefer declared` or `--prefer live`.
 - `isolait profile reset NAME --yes` rebuilds the live home from the declared part; `--keep PATH` keeps a login across

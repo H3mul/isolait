@@ -25,7 +25,7 @@ func TestAgentPlantedLinksAreNeverFollowed(t *testing.T) {
 	if _, _, err := Sync(srcs, Policy{}, home, manifest, Options{}); err == nil || !strings.Contains(err.Error(), "notes") {
 		t.Errorf("push/diff followed a planted link: %v", err)
 	}
-	if _, err := Pull(filepath.Join(decl, "home"), home, manifest, nil, []string{"notes"}, true); err == nil || !strings.Contains(err.Error(), "symbolic link") {
+	if _, err := Pull(filepath.Join(decl, "home"), home, manifest, nil, nil, []string{"notes"}, true); err == nil || !strings.Contains(err.Error(), "symbolic link") {
 		t.Errorf("pull followed a planted link: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(decl, "home", "notes")); err != nil || read(t, filepath.Join(decl, "home", "notes")) != "declared\n" {
@@ -36,7 +36,7 @@ func TestAgentPlantedLinksAreNeverFollowed(t *testing.T) {
 	dirOut := filepath.Join(outside, "dir")
 	os.MkdirAll(dirOut, 0o755)
 	os.Symlink(dirOut, filepath.Join(home, "sub"))
-	if _, err := Pull(filepath.Join(decl, "home"), home, manifest, nil, []string{"sub/x"}, true); err == nil {
+	if _, err := Pull(filepath.Join(decl, "home"), home, manifest, nil, nil, []string{"sub/x"}, true); err == nil {
 		t.Error("pull accepted a path through a planted directory link")
 	}
 	if _, err := Reset(home, manifest, []string{"notes"}, nil, srcs, Policy{}); err == nil || !strings.Contains(err.Error(), "notes") {

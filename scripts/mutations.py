@@ -362,6 +362,16 @@ M = [
      "./internal/profile", "TestCredentialInsideALinkedDirectory", False, 60),
     ("M170", "internal/profile/pull.go", ' || credentialLocation(rel) != ""', "",
      "./internal/profile", "TestPullRefusesCredentialLocations", False, 60),
+    ("M171", "internal/profile/live.go", "os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW", "os.O_RDONLY|syscall.O_NOFOLLOW",
+     "./internal/profile", "TestLivePathsThatAreNotComparable", False, 60),
+    ("M172", "internal/profile/live.go", "return o.Apply && o.Prefer == \"declared\" && err == nil && !fi.IsDir()", "return o.Apply && o.Prefer == \"declared\" && err == nil && fi != nil",
+     "./internal/profile", "TestLivePathsThatAreNotComparable", False, 60),
+    ("M173", "internal/profile/fingerprint.go", "err == nil && fi.IsDir() {", "err == nil && real == \"\" {",
+     "./internal/profile", "TestFingerprintSeesInsideLinkedDirectories", False, 60),
+    ("M174", "internal/profile/pull.go", "if under(rel, []string{l.Dst}) {", "if false && under(rel, []string{l.Dst}) {",
+     "./internal/profile", "TestPullRefusesAPathALinkManages", False, 60),
+    ("M175", "internal/profile/reset.go", "chain, pol, kept)", "chain, pol, nil)",
+     "./internal/profile", "TestResetKeepIsNotAConflict", False, 60),
 ]
 
 

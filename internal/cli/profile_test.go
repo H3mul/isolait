@@ -154,6 +154,7 @@ func TestProfileResetGuards(t *testing.T) {
 // 4.7 through the command tree: the reminder appears after a declared edit, not after a push, and hints = false
 // silences it.
 func TestPushReminderAndHintsSwitch(t *testing.T) {
+	t.Setenv("EDITOR", "") // profile edit prints the path instead of opening the caller's editor
 	d, base := testDeps(t)
 	cfg, state := base+"/cfg", base+"/state"
 	run(t, d, "profile", "create", "work")
@@ -177,5 +178,19 @@ func TestPushReminderAndHintsSwitch(t *testing.T) {
 	os.WriteFile(filepath.Join(cfg, "config"), []byte("hints = false\n"), 0o644)
 	if out, _ = run(t, d, "profile", "edit", "work"); strings.Contains(out, "push") {
 		t.Errorf("hints = false still reminds: %q", out)
+	}
+}
+
+// 7.10: the word in `list` never says in sync where `status` shows a difference.
+func TestHomeWordMatchesTheSummary(t *testing.T) {
+	for _, st := range []string{profile.StateInSync, profile.StateBehind, profile.StateLinkSrc, profile.StateLiveOnly, profile.StateConflict,
+		profile.StateRestored, profile.StateNew, profile.StateUndecl, "not comparable"} {
+		rows := []profile.Row{{Path: "x", State: st}}
+		if word, sum := homeWord(rows), homeSummary(rows); (word == "in sync") != (sum == "in sync") {
+			t.Errorf("%s: list says %q, status says %q", st, word, sum)
+		}
+	}
+	if w := homeWord([]profile.Row{{State: profile.StateUndecl}}); w != "live-only" {
+		t.Errorf("undeclared: %q", w)
 	}
 }
