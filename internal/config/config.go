@@ -19,15 +19,14 @@ import (
 // Layer is one tier as written: scalars are pointers so "unset" differs from the zero value, which is
 // what lets a higher tier override only what it sets. Flags are a Layer too.
 type Layer struct {
-	Profile      *string      `toml:"profile"`
-	Leader       *string      `toml:"leader"`
-	Tools        []string     `toml:"tools"`
-	Env          []string     `toml:"env"`
-	InheritEnv   *bool        `toml:"inherit_env"`
-	InheritPath  *bool        `toml:"inherit_path"`
-	AllowUserns  *bool        `toml:"allow_userns"`
-	MaxPortRange *int         `toml:"max_port_range"`
-	Limits       *LimitsLayer `toml:"limits"`
+	Profile     *string      `toml:"profile"`
+	Leader      *string      `toml:"leader"`
+	Tools       []string     `toml:"tools"`
+	Env         []string     `toml:"env"`
+	InheritEnv  *bool        `toml:"inherit_env"`
+	InheritPath *bool        `toml:"inherit_path"`
+	AllowUserns *bool        `toml:"allow_userns"`
+	Limits      *LimitsLayer `toml:"limits"`
 	// AllowSensitiveLink lists exact host paths a profile link may copy despite the credential rules (global only)
 	AllowSensitiveLink []string `toml:"allow_sensitive_link"`
 	Hints              *bool    `toml:"hints"` // global only: false silences the reminder to push
@@ -70,14 +69,13 @@ type Limits struct {
 
 // Config is the effective result.
 type Config struct {
-	Leader       string
-	Tools        []string
-	Env          []string
-	InheritEnv   bool
-	InheritPath  bool
-	AllowUserns  bool
-	MaxPortRange int
-	Limits       Limits
+	Leader      string
+	Tools       []string
+	Env         []string
+	InheritEnv  bool
+	InheritPath bool
+	AllowUserns bool
+	Limits      Limits
 	// AllowSensitiveLink are the exact paths profile links may copy despite the credential rules
 	AllowSensitiveLink []string
 	Hints              bool // print the reminder to push when the declared part changed
@@ -108,7 +106,7 @@ type ProviderUse struct {
 // Defaults returns the built-in configuration. Memory and CPU stay unset: a default cap would kill
 // legitimate builds, so it is the user's decision.
 func Defaults() Config {
-	return Config{Leader: `ctrl-\`, MaxPortRange: 1024, Limits: Limits{Pids: 4096}, Hints: true, Egress: EgressConfig{Level: string(netd.DefaultLevel)}}
+	return Config{Leader: `ctrl-\`, Limits: Limits{Pids: 4096}, Hints: true, Egress: EgressConfig{Level: string(netd.DefaultLevel)}}
 }
 
 // Resolve applies layers in order (lowest precedence first) on top of the defaults: a set scalar replaces
@@ -127,9 +125,6 @@ func Resolve(layers ...Layer) Config {
 		}
 		if l.AllowUserns != nil {
 			c.AllowUserns = *l.AllowUserns
-		}
-		if l.MaxPortRange != nil {
-			c.MaxPortRange = *l.MaxPortRange
 		}
 		if l.Hints != nil {
 			c.Hints = *l.Hints
@@ -247,9 +242,6 @@ func (l Layer) validate(src string) error {
 		if !envRe.MatchString(e) {
 			return bad("env", fmt.Sprintf("%q is not a valid variable name", e))
 		}
-	}
-	if l.MaxPortRange != nil && (*l.MaxPortRange < 1 || *l.MaxPortRange > 65535) {
-		return bad("max_port_range", "must be between 1 and 65535")
 	}
 	if err := l.validateEgress(src); err != nil {
 		return err

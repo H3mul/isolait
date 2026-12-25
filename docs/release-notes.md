@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Review fixes: profiles and committed configs
+
+- **Behaviour change: a trusted `.isolait/config` cannot set `leader`, `allow_userns` or `inherit_env`.** They are
+  accepted only in the global config; a file that sets one is an error naming the key.
+- **`max_port_range` is removed:** nothing read it. A config that still sets it is an error; delete the line. A port
+  grant stays limited to 100 ports.
+- **Linked directories:** every file in one is checked against the credential locations, so a link to `~/.docker` no
+  longer copies `config.json`. `~/.config/gh` and files named `credentials` are refused too, also by `profile pull`.
+  `allow_sensitive_link` takes single files; a folder in it is an error.
+- **Live homes:** `profile diff`, `push`, `status` and `list` no longer hang on a pipe the agent left at a managed path;
+  it is shown as `not comparable` and kept. `reset --keep` no longer overwrites the managed keys of a kept file.
+
 ### Feature: egress providers and learn mode (egress-providers)
 
 - **Providers** are named endpoint sets (`anthropic`, `openai`, `openrouter`, `google-ai`, `github`, `npm`, `pypi`,

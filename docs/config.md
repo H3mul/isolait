@@ -23,7 +23,6 @@ is read: never sub-directories, never directories added later with `isolait moun
 | `inherit_env` | bool | `false` | Forward the whole host environment (opt-in, discouraged) |
 | `inherit_path` | bool | `false` | Add filtered host `PATH` entries to the sandbox `PATH` |
 | `allow_userns` | bool | `false` | Allow nested user namespaces inside the sandbox (weakens isolation) |
-| `max_port_range` | int | `1024` | Largest port range one `allow port` may open (1 to 65535) |
 | `limits.pids` | int | `4096` | Most processes and threads in the whole session (16 to 4194304) |
 | `limits.memory` | string | unset | Memory cap for the whole session: a size such as `"8G"` or a percentage such as `"50%"` |
 | `limits.cpu` | string | unset | CPU quota for the whole session, e.g. `"200%"` (two cores) |
@@ -48,7 +47,6 @@ env = ["TERM", "LANG"]
 inherit_env = false
 inherit_path = false
 allow_userns = false
-max_port_range = 1024
 allow_sensitive_link = []
 hints = true
 egress = "tool"
@@ -81,14 +79,13 @@ global config directory only, so a repository can never define one:
 - `[[link]]` with `src` (an absolute path, or `~/...`) and `dst` (relative to the home), and `[[merge]]` with `path`
   and `keys`: see the README's Profiles section for what they do and what they refuse.
 
-These keys are global-only, and a `profile.toml` that sets one is an error naming it: `leader`, `allow_userns`,
-`inherit_env`, `max_port_range`, `allow_sensitive_link`, `hints`, `egress_allow_wildcards_ok` and `egress_provider`. A profile
+These keys are global-only, and a `profile.toml` or a workspace config that sets one is an error naming it: `leader`,
+`allow_userns`, `inherit_env`, `allow_sensitive_link`, `hints`, `egress_allow_wildcards_ok` and `egress_provider`. A profile
 cannot select a profile either. A profile may set `egress`, `egress_allow`, `egress_deny`, `egress_providers` and
 `egress_tool_providers` (any level, `lan` included).
 
 A trusted workspace config may select a profile (`profile = "work"`) but may not define profiles, `[[link]]` or
-`[[merge]]` entries, or `extends`; any of them is an error naming the key. `allow_sensitive_link`, `hints` and
-`egress_allow_wildcards_ok` and `egress_provider` are accepted only in the global config. A trusted workspace config may set
+`[[merge]]` entries, or `extends`; any of them is an error naming the key. A trusted workspace config may set
 `egress` to any level but `lan`, and may add `egress_allow`, `egress_deny` and `egress_providers` entries; a workspace
 config with `egress_tool_providers` is an error (a repository must not change what a command name means).
 

@@ -13,24 +13,23 @@ import (
 func ptr[T any](v T) *T { return &v }
 
 func TestResolvePrecedenceAndLists(t *testing.T) {
-	global := Layer{Leader: ptr("ctrl-a"), MaxPortRange: ptr(100), Tools: []string{"/opt/a", "/opt/b"}, Env: []string{"A"}}
-	local := Layer{MaxPortRange: ptr(200), Tools: []string{"/opt/b", "/opt/c"}, InheritPath: ptr(true)}
-	flags := Layer{MaxPortRange: ptr(300), Env: []string{"B"}}
+	global := Layer{Leader: ptr("ctrl-a"), Limits: &LimitsLayer{Pids: ptr(100)}, Tools: []string{"/opt/a", "/opt/b"}, Env: []string{"A"}}
+	local := Layer{Limits: &LimitsLayer{Pids: ptr(200)}, Tools: []string{"/opt/b", "/opt/c"}, InheritPath: ptr(true)}
+	flags := Layer{Limits: &LimitsLayer{Pids: ptr(300)}, Env: []string{"B"}}
 	got := Resolve(global, local, flags)
 	want := Config{
-		Leader:       "ctrl-a",
-		Tools:        []string{"/opt/a", "/opt/b", "/opt/c"},
-		Env:          []string{"A", "B"},
-		InheritPath:  true,
-		MaxPortRange: 300,
-		Limits:       Limits{Pids: 4096},
-		Hints:        true,
-		Egress:       EgressConfig{Level: "tool"},
+		Leader:      "ctrl-a",
+		Tools:       []string{"/opt/a", "/opt/b", "/opt/c"},
+		Env:         []string{"A", "B"},
+		InheritPath: true,
+		Limits:      Limits{Pids: 300},
+		Hints:       true,
+		Egress:      EgressConfig{Level: "tool"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v want %+v", got, want)
 	}
-	if d := Resolve(); d.Leader != `ctrl-\` || d.MaxPortRange != 1024 || d.InheritEnv || d.AllowUserns {
+	if d := Resolve(); d.Leader != `ctrl-\` || d.Limits.Pids != 4096 || d.InheritEnv || d.AllowUserns {
 		t.Fatalf("bad defaults %+v", d)
 	}
 }
@@ -38,8 +37,8 @@ func TestResolvePrecedenceAndLists(t *testing.T) {
 func TestParseErrorsNameFileAndKey(t *testing.T) {
 	tests := []struct{ name, body, want string }{
 		{"unknown key", "bogus = 1\n", `cfg: unknown key "bogus"`},
-		{"wrong type", "max_port_range = \"many\"\n", `cfg: key "max_port_range"`},
-		{"range", "max_port_range = 0\n", `cfg: key "max_port_range"`},
+		{"wrong type", "limits = { pids = \"many\" }\n", `cfg: key "limits"`},
+		{"range", "limits = { pids = 0 }\n", `cfg: key "limits.pids"`},
 		{"leader", "leader = \"F5\"\n", `cfg: key "leader"`},
 		{"leader without a control byte", "leader = \"ctrl-1\"\n", `cfg: key "leader"`},
 		{"leader that is Escape", "leader = \"ctrl-[\"\n", `cfg: key "leader"`},
@@ -59,11 +58,11 @@ func TestParseErrorsNameFileAndKey(t *testing.T) {
 }
 
 func TestParseValid(t *testing.T) {
-	l, err := Parse("cfg", []byte("leader = \"ctrl-\\\\\"\ntools = [\"/opt/x\"]\nenv = [\"HOME_X\"]\ninherit_env = false\nallow_userns = true\nmax_port_range = 64\n"))
+	l, err := Parse("cfg", []byte("leader = \"ctrl-\\\\\"\ntools = [\"/opt/x\"]\nenv = [\"HOME_X\"]\ninherit_env = false\nallow_userns = true\nlimits = { pids = 64 }\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if *l.Leader != `ctrl-\` || !*l.AllowUserns || *l.MaxPortRange != 64 || l.Tools[0] != "/opt/x" {
+	if *l.Leader != `ctrl-\` || !*l.AllowUserns || *l.Limits.Pids != 64 || l.Tools[0] != "/opt/x" {
 		t.Fatalf("%+v", l)
 	}
 }
@@ -113,13 +112,13 @@ func must(t *testing.T, err error) {
 }
 
 // A freshly cloned repository ships a hostile config: nothing from it may apply until it is trusted.
-const hostile = "allow_userns = true\ninherit_env = true\ninherit_path = true\ntools = [\"/\"]\nmax_port_range = 65535\n"
+const hostile = "allow_userns = true\ninherit_env = true\ninherit_path = true\ntools = [\"/\"]\nlimits = { pids = 65535 }\n"
 
 func TestUntrustedWorkspaceConfigIgnoredEntirely(t *testing.T) {
-	f := newFixture(t, "max_port_range = 50\n", hostile)
+	f := newFixture(t, "limits = { pids = 50 }\n", hostile)
 	res, err := f.load(t, Layer{})
 	must(t, err)
-	if want := Resolve(Layer{MaxPortRange: ptr(50)}); !reflect.DeepEqual(res.Config, want) {
+	if want := Resolve(Layer{Limits: &LimitsLayer{Pids: ptr(50)}}); !reflect.DeepEqual(res.Config, want) {
 		t.Fatalf("untrusted config leaked: %+v", res.Config)
 	}
 	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "not trusted") {
@@ -136,20 +135,20 @@ func TestUntrustedMalformedConfigIsIgnoredNotParsed(t *testing.T) {
 }
 
 func TestTrustAppliesAndModificationRevokes(t *testing.T) {
-	body := "max_port_range = 77\ninherit_path = true\n"
+	body := "limits = { pids = 77 }\ninherit_path = true\n"
 	f := newFixture(t, "", body)
 	must(t, f.tr.Add(trust.Sum([]byte(body)), "x"))
 
 	res, err := f.load(t, Layer{})
 	must(t, err)
-	if res.Config.MaxPortRange != 77 || !res.Config.InheritPath || len(res.Warnings) != 0 {
+	if res.Config.Limits.Pids != 77 || !res.Config.InheritPath || len(res.Warnings) != 0 {
 		t.Fatalf("trusted config not applied: %+v %v", res.Config, res.Warnings)
 	}
 
 	f.writeWorkspace(t, body+"allow_userns = true\n") // same path, different content
 	res, err = f.load(t, Layer{})
 	must(t, err)
-	if res.Config.AllowUserns || res.Config.MaxPortRange != 1024 || len(res.Warnings) != 1 {
+	if res.Config.AllowUserns || res.Config.Limits.Pids != 4096 || len(res.Warnings) != 1 {
 		t.Fatalf("modified file still trusted: %+v %v", res.Config, res.Warnings)
 	}
 }
@@ -164,12 +163,12 @@ func TestTrustedConfigStillValidated(t *testing.T) {
 }
 
 func TestFlagsBeatTrustedLocal(t *testing.T) {
-	body := "max_port_range = 77\n"
-	f := newFixture(t, "max_port_range = 10\n", body)
+	body := "limits = { pids = 77 }\n"
+	f := newFixture(t, "limits = { pids = 20 }\n", body)
 	must(t, f.tr.Add(trust.Sum([]byte(body)), "x"))
-	res, err := f.load(t, Layer{MaxPortRange: ptr(5)})
+	res, err := f.load(t, Layer{Limits: &LimitsLayer{Pids: ptr(30)}})
 	must(t, err)
-	if res.Config.MaxPortRange != 5 {
+	if res.Config.Limits.Pids != 30 {
 		t.Fatalf("%+v", res.Config)
 	}
 }
@@ -185,7 +184,7 @@ func TestGlobalConfigErrorNamesFile(t *testing.T) {
 func TestWorkspaceSymlinksRefused(t *testing.T) {
 	f := newFixture(t, "", "")
 	secret := filepath.Join(t.TempDir(), "secret")
-	must(t, os.WriteFile(secret, []byte("max_port_range = 9\n"), 0o600))
+	must(t, os.WriteFile(secret, []byte("limits = { pids = 9 }\n"), 0o600))
 
 	// config file is a symlink
 	must(t, os.MkdirAll(filepath.Join(f.workdir, WorkspaceDir), 0o755))
@@ -197,7 +196,7 @@ func TestWorkspaceSymlinksRefused(t *testing.T) {
 	// .isolait itself is a symlink
 	f2 := newFixture(t, "", "")
 	other := t.TempDir()
-	must(t, os.WriteFile(filepath.Join(other, FileName), []byte("max_port_range = 9\n"), 0o600))
+	must(t, os.WriteFile(filepath.Join(other, FileName), []byte("limits = { pids = 9 }\n"), 0o600))
 	must(t, os.Symlink(other, filepath.Join(f2.workdir, WorkspaceDir)))
 	if _, err := f2.load(t, Layer{}); err == nil || !strings.Contains(err.Error(), "real directory") {
 		t.Fatalf("symlinked .isolait accepted: %v", err)
@@ -214,7 +213,7 @@ func TestNoConfigAnywhereGivesDefaults(t *testing.T) {
 }
 
 func TestCorruptTrustStoreFailsLoudly(t *testing.T) {
-	f := newFixture(t, "", "max_port_range = 1\n")
+	f := newFixture(t, "", "limits = { pids = 1 }\n")
 	must(t, os.MkdirAll(f.paths.StateDir, 0o700))
 	must(t, os.WriteFile(filepath.Join(f.paths.StateDir, "trust.json"), []byte("{broken"), 0o600))
 	if _, err := f.load(t, Layer{}); err == nil || !strings.Contains(err.Error(), "corrupt") {

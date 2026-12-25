@@ -26,7 +26,7 @@ func workspaceWith(t *testing.T, body string) (config.Paths, string) {
 // The reviewer sees the security-relevant keys in a block after the file and before the trust is recorded; a key
 // that cannot change what the sandbox reaches is not listed.
 func TestTrustPrintsTheSecurityKeysBeforeTrusting(t *testing.T) {
-	body := "max_port_range = 33\negress = \"safe\"\negress_allow = [\"api.example\"]\negress_deny = [\"bad.example\"]\n" +
+	body := "limits = { pids = 33 }\negress = \"safe\"\negress_allow = [\"api.example\"]\negress_deny = [\"bad.example\"]\n" +
 		"profile = \"work\"\ntools = [\"/opt/x\"]\nenv = [\"HOME_X\"]\n"
 	p, ws := workspaceWith(t, body)
 	out, err := runTrust(t, p, ws)
@@ -38,7 +38,7 @@ func TestTrustPrintsTheSecurityKeysBeforeTrusting(t *testing.T) {
 			t.Errorf("the security block lacks %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "> max_port_range") {
+	if strings.Contains(out, "> limits") {
 		t.Errorf("a key that is not security-relevant is in the block:\n%s", out)
 	}
 	block := strings.Index(out, "> security-relevant")
@@ -51,7 +51,7 @@ func TestTrustPrintsTheSecurityKeysBeforeTrusting(t *testing.T) {
 }
 
 func TestTrustSaysWhenNoSecurityKeyIsSet(t *testing.T) {
-	p, ws := workspaceWith(t, "max_port_range = 33\n")
+	p, ws := workspaceWith(t, "limits = { pids = 33 }\n")
 	out, err := runTrust(t, p, ws)
 	if err != nil || !strings.Contains(out, "none set") {
 		t.Errorf("%v: %s", err, out)

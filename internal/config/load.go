@@ -11,6 +11,7 @@ import (
 	"github.com/H3mul/isolait/internal/netd"
 	"github.com/H3mul/isolait/internal/profile"
 	"github.com/H3mul/isolait/internal/trust"
+	toml "github.com/pelletier/go-toml/v2"
 )
 
 const (
@@ -171,17 +172,16 @@ func ParseWorkspace(src string, data []byte) (Layer, error) {
 	if err != nil {
 		return Layer{}, err
 	}
+	var top map[string]any
+	if err := toml.Unmarshal(data, &top); err != nil {
+		return Layer{}, fmt.Errorf("%s: %w", src, err)
+	}
+	if err := refuseGlobalOnly(src, top); err != nil {
+		return Layer{}, err
+	}
 	switch {
-	case l.Hints != nil:
-		return Layer{}, fmt.Errorf("%s: key %q is accepted only in the global config", src, "hints")
-	case len(l.AllowSensitiveLink) > 0:
-		return Layer{}, fmt.Errorf("%s: key %q is accepted only in the global config", src, "allow_sensitive_link")
-	case len(l.EgressAllowWildcardsOK) > 0:
-		return Layer{}, fmt.Errorf("%s: key %q is accepted only in the global config", src, "egress_allow_wildcards_ok")
 	case len(l.EgressToolProviders) > 0:
 		return Layer{}, fmt.Errorf("%s: key %q is accepted only in a profile or the global config: a workspace config cannot change what a command name means", src, "egress_tool_providers")
-	case len(l.EgressProvider) > 0:
-		return Layer{}, fmt.Errorf("%s: key %q is accepted only in the global config: provider definitions are global-only", src, "egress_provider")
 	case l.Egress != nil && *l.Egress == string(netd.LevelLan):
 		return Layer{}, fmt.Errorf("%s: key %q: the level lan is accepted only from flags, the global config or a profile, never from a workspace config", src, "egress")
 	}

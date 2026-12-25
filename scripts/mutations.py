@@ -372,6 +372,8 @@ M = [
      "./internal/profile", "TestPullRefusesAPathALinkManages", False, 60),
     ("M175", "internal/profile/reset.go", "chain, pol, kept)", "chain, pol, nil)",
      "./internal/profile", "TestResetKeepIsNotAConflict", False, 60),
+    ("M176", "internal/config/load.go", "if err := refuseGlobalOnly(src, top); err != nil {", "delete(top, \"inherit_env\")\n\tif err := refuseGlobalOnly(src, top); err != nil {",
+     "./internal/config", "TestWorkspaceMayNotSetGlobalOnlyKeys", False, 60),
 ]
 
 

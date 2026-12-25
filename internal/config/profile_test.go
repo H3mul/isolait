@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/H3mul/isolait/internal/profile"
+	"github.com/H3mul/isolait/internal/trust"
 )
 
 // 2.1: every key a profile.toml must refuse, with the reason the error has to carry.
@@ -16,7 +17,7 @@ func TestProfileTomlRejectsKeysItMayNotSet(t *testing.T) {
 		"leader = \"ctrl-@\"\n":                             `"leader" is accepted only in the global config`,
 		"allow_userns = true\n":                             `"allow_userns" is accepted only in the global config`,
 		"inherit_env = true\n":                              `"inherit_env" is accepted only in the global config`,
-		"max_port_range = 64\n":                             `"max_port_range" is accepted only in the global config`,
+		"max_port_range = 64\n":                             `unknown key "max_port_range"`,
 		"allow_sensitive_link = [\"/x\"]\n":                 `"allow_sensitive_link" is accepted only in the global config`,
 		"hints = false\n":                                   `"hints" is accepted only in the global config`,
 		"profile = \"work\"\n":                              `a profile cannot select a profile`,
@@ -172,5 +173,26 @@ func TestEditingTrustedWorkspaceRevokesTrust(t *testing.T) {
 	must(t, err)
 	if res.Profile != "default" || len(res.Warnings) != 1 {
 		t.Errorf("edited config still trusted: %q %v", res.Profile, res.Warnings)
+	}
+}
+
+// 7.8: a trusted workspace config cannot set a global-only key either, whatever its value.
+func TestWorkspaceMayNotSetGlobalOnlyKeys(t *testing.T) {
+	for _, body := range []string{"allow_userns = true\n", "allow_userns = false\n", "inherit_env = true\n", "leader = \"ctrl-a\"\n", "hints = false\n",
+		"allow_sensitive_link = [\"/x\"]\n"} {
+		f := newFixture(t, "", body)
+		must(t, f.tr.Add(trust.Sum([]byte(body)), "x"))
+		key, _, _ := strings.Cut(body, " ")
+		_, err := f.load(t, Layer{})
+		if err == nil || !strings.Contains(err.Error(), WorkspaceDir+"/"+FileName) || !strings.Contains(err.Error(), `"`+key+`" is accepted only in the global config`) {
+			t.Errorf("%q: %v", body, err)
+		}
+	}
+}
+
+// 7.7: max_port_range is gone: nothing read it.
+func TestMaxPortRangeIsUnknown(t *testing.T) {
+	if _, err := Parse("cfg", []byte("max_port_range = 64\n")); err == nil || !strings.Contains(err.Error(), `unknown key "max_port_range"`) {
+		t.Errorf("%v", err)
 	}
 }

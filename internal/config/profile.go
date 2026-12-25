@@ -12,9 +12,19 @@ import (
 	toml "github.com/pelletier/go-toml/v2"
 )
 
-// globalOnly are the keys a profile.toml may not set: they weaken isolation or describe the host, so only the
+// globalOnly are the keys neither a profile.toml nor a workspace config may set: they weaken isolation or describe the host, so only the
 // user's global config may carry them.
-var globalOnly = []string{"leader", "allow_userns", "inherit_env", "max_port_range", "allow_sensitive_link", "hints", "egress_allow_wildcards_ok", "egress_provider"}
+var globalOnly = []string{"leader", "allow_userns", "inherit_env", "allow_sensitive_link", "hints", "egress_allow_wildcards_ok", "egress_provider"}
+
+// refuseGlobalOnly fails when top, a decoded file, sets a global-only key.
+func refuseGlobalOnly(src string, top map[string]any) error {
+	for _, k := range globalOnly {
+		if _, ok := top[k]; ok {
+			return fmt.Errorf("%s: key %q is accepted only in the global config", src, k)
+		}
+	}
+	return nil
+}
 
 type profileToml struct {
 	Extends     *string      `toml:"extends"`
@@ -54,15 +64,12 @@ type ProfileFile struct {
 // ParseProfile decodes and validates a profile.toml. src is used in error messages, which name the file and key.
 func ParseProfile(src string, data []byte) (ProfileFile, error) {
 	var top map[string]any
-	if toml.Unmarshal(data, &top) == nil { // a malformed file is reported by the strict decode below
-		for _, k := range globalOnly {
-			if _, ok := top[k]; ok {
-				return ProfileFile{}, fmt.Errorf("%s: key %q is accepted only in the global config", src, k)
-			}
-		}
-		if _, ok := top["profile"]; ok {
-			return ProfileFile{}, fmt.Errorf("%s: key %q: a profile cannot select a profile", src, "profile")
-		}
+	toml.Unmarshal(data, &top) // a malformed file is reported by the strict decode below
+	if err := refuseGlobalOnly(src, top); err != nil {
+		return ProfileFile{}, err
+	}
+	if _, ok := top["profile"]; ok {
+		return ProfileFile{}, fmt.Errorf("%s: key %q: a profile cannot select a profile", src, "profile")
 	}
 	var t profileToml
 	dec := toml.NewDecoder(bytes.NewReader(data))

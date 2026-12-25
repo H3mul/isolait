@@ -26,7 +26,7 @@ func TestTrustThenLoadApplies(t *testing.T) {
 	root := t.TempDir()
 	p := config.Paths{GlobalDir: filepath.Join(root, "cfg"), StateDir: filepath.Join(root, "state")}
 	ws := filepath.Join(root, "ws")
-	body := "max_port_range = 33\n"
+	body := "limits = { pids = 33 }\n"
 	if err := os.MkdirAll(filepath.Join(ws, ".isolait"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestTrustThenLoadApplies(t *testing.T) {
 	tr := trust.Open(p.StateDir)
 
 	res, err := config.Load(p, ws, config.Layer{}, tr)
-	if err != nil || res.Config.MaxPortRange == 33 || len(res.Warnings) != 1 {
+	if err != nil || res.Config.Limits.Pids == 33 || len(res.Warnings) != 1 {
 		t.Fatalf("before trust: %v %+v", err, res)
 	}
 	out, err := runTrust(t, p, ws)
@@ -44,7 +44,7 @@ func TestTrustThenLoadApplies(t *testing.T) {
 		t.Fatalf("trust: %v %q", err, out)
 	}
 	res, err = config.Load(p, ws, config.Layer{}, tr)
-	if err != nil || res.Config.MaxPortRange != 33 || len(res.Warnings) != 0 {
+	if err != nil || res.Config.Limits.Pids != 33 || len(res.Warnings) != 0 {
 		t.Fatalf("after trust: %v %+v", err, res)
 	}
 }
