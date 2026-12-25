@@ -21,22 +21,23 @@ func TestLearnRoundTrip(t *testing.T) {
 	e, spec, run := netSessionAt(t, config.EgressConfig{Level: "internet", Learn: true})
 	run(`getent hosts api.test >/dev/null; exec 3<>/dev/tcp/` + fixtureIP + `/80 && { echo ping >&3; read -t 5 reply <&3; echo tcp=$reply; }; exec 3>&-`)
 
-	recs, err := LearnLog(e.base, spec.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var sawName, sawConnect bool
-	for _, r := range recs {
-		switch {
-		case r.Kind == "dns" && r.What == "api.test" && len(r.Addrs) == 1 && r.Addrs[0] == fixtureIP:
-			sawName = true
-		case r.Kind == "connect" && r.Name == "api.test" && r.BytesOut > 0 && r.BytesIn > 0:
-			sawConnect = true
+	var recs []netd.Learned
+	eventually(t, "the recording of the name and the connect", func() bool { // bytes are added once the connection has ended
+		var err error
+		if recs, err = LearnLog(e.base, spec.ID); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if !sawName || !sawConnect {
-		t.Fatalf("the recording misses the traffic (name %v, connect %v): %+v", sawName, sawConnect, recs)
-	}
+		var sawName, sawConnect bool
+		for _, r := range recs {
+			switch {
+			case r.Kind == "dns" && r.What == "api.test" && len(r.Addrs) == 1 && r.Addrs[0] == fixtureIP:
+				sawName = true
+			case r.Kind == "connect" && r.Name == "api.test" && r.BytesOut > 0 && r.BytesIn > 0:
+				sawConnect = true
+			}
+		}
+		return sawName && sawConnect
+	})
 
 	cat, err := config.LoadCatalog(config.Paths{GlobalDir: e.cfg})
 	if err != nil {
