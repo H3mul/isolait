@@ -32,7 +32,7 @@ is read: never sub-directories, never directories added later with `isolait moun
 | `limits.required` | bool | `false` | Fail `start` instead of warning when limits cannot be applied |
 | `egress` | string | `tool` | Network level: `tool`, `safe`, `internet` or `lan` (see [Egress](#egress)); `lan` only from flags, the global config or a profile |
 | `egress_allow` | list of entries | none | Destinations allowed on top of the level: host names (`example.com`, `*.example.com`), IPv4 addresses and CIDR ranges; no schemes, ports or paths |
-| `egress_deny` | list of entries | none | Destinations never reached, at any level; deny wins over every allow |
+| `egress_deny` | list of entries | none | Denied destinations; deny wins over every allow. A denied address or range is refused at every level; a denied name is a barrier only at `tool` and `safe` (see [Egress](#egress)) |
 | `egress_allow_wildcards_ok` | list of entries | none | Wildcard entries under user-content platforms that the global config accepts (global config only) |
 | `egress_providers` | list of names | `[]` in a workspace or flags; `["anthropic", "openrouter"]` in a new profile | Named endpoint sets the session may reach at level `tool` (extends across tiers; `isolait egress providers` lists them) |
 | `egress_tool_providers` | table: command name to list of provider names | none | Overrides the command's provider mapping for that command name, e.g. `aider = ["openrouter"]` (profile and global config only; replaces the shipped entry for that name) |
@@ -113,6 +113,8 @@ explicit statement and reaches it at any level (except the always-refused addres
 (`*.example.com`, which does not match `example.com` itself), IPv4 addresses (`203.0.113.7`) and IPv4 CIDR ranges
 (`203.0.113.0/24`). Names are lowercase. A scheme (`https://`), a port (`example.com:443`), a path or IPv6 is an error
 naming the entry: rules are not port-level. Deny wins over every allow and every level, and a deny from any tier applies.
+At `internet` and `lan` a denied *name* stops the DNS lookup only: the address itself stays reachable to a process that
+learns it another way. Use `tool` or `safe`, where only allowed names connect, or deny the address range.
 
 **Wildcards under user-content platforms** are refused in an allow list: `*.github.io`, `*.pages.dev`,
 `*.netlify.app`, `*.herokuapp.com`, `*.vercel.app`, `*.s3.amazonaws.com`, `*.blob.core.windows.net`, `*.appspot.com`,

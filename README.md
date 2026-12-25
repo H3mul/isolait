@@ -355,7 +355,9 @@ config may widen to any level except `lan`; `lan` comes only from flags, the glo
 
 **Allow and deny lists.** An entry is a host name (`example.com`, or `*.example.com` for its subdomains), an IPv4
 address or an IPv4 CIDR range. Schemes, ports and paths are refused, because the policy works on names and addresses,
-not on ports. **Deny wins** over every allow entry and every level. Wildcards under platforms where anyone can publish
+not on ports. **Deny wins** over every allow entry and every level. A denied *name* is a barrier only at `tool` and `safe`,
+where nothing but allowed names connects. At `internet` and `lan` it stops the lookup only: a process that already knows
+the address still connects, so use `tool` or `safe` when a host must stay unreachable. Wildcards under platforms where anyone can publish
 (`*.github.io`, `*.pages.dev`, `*.netlify.app` and similar) and wildcards over a whole top-level domain are refused,
 unless the global config names that entry in `egress_allow_wildcards_ok`.
 
