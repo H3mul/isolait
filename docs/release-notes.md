@@ -12,6 +12,9 @@
 - **Behaviour change: files your own tools run are read-only in the sandbox** (README, "Files your own tools run"): git
   hooks and settings, hook managers, editor tasks, agent settings, `.envrc`. `git push -u` and `git config` fail inside until
   `isolait allow write .git/config`. New: `allow write`, `deny write`, `guard_files`, `guard_open`.
+- **`isolait review`** lists everything that changed in a project since you last reviewed it, from a record kept outside the
+  sandbox, and `isolait review --done` accepts it (README, "Reviewing what the agent changed"). The first start in a git
+  project makes the record and takes longer in a large one; `--no-review` leaves it out.
 - **`max_port_range` is removed:** nothing read it. A config that still sets it is an error; delete the line. A port
   grant stays limited to 100 ports.
 - **Linked directories:** every file in one is checked against the credential locations, so a link to `~/.docker` no

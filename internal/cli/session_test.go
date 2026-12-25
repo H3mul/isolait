@@ -195,7 +195,7 @@ func TestPromptRunnerTargetsTheCurrentSessionAndRefusesAttaching(t *testing.T) {
 	if out := run("isolait list"); !strings.Contains(out, id) {
 		t.Errorf("list: %q", out)
 	}
-	for _, cmd := range []string{"start sh", "attach", "exec -- sh", "daemon", "init", "preflight", "profile list", "isolait profile reset work --yes", "profile push work --yes", "workspace edit", "workspace list"} {
+	for _, cmd := range []string{"start sh", "attach", "exec -- sh", "daemon", "init", "preflight", "profile list", "isolait profile reset work --yes", "profile push work --yes", "workspace edit", "workspace list", "review --done"} {
 		if out := run(cmd); !strings.Contains(out, "not available in the prompt") {
 			t.Errorf("%q must be refused in the prompt: %q", cmd, out)
 		}

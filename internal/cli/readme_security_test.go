@@ -103,6 +103,9 @@ func readmeHarness(t *testing.T) (run func(string) (string, error), proj, short 
 	proj = filepath.Join(short, "api")
 	must(os.Mkdir(proj, 0o755))
 	proj, _ = filepath.EvalSymlinks(proj)
+	if out, err := exec.Command("git", "init", "-q", proj).CombinedOutput(); err != nil { // the README recommends git
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
 	env := append(os.Environ(),
 		"PATH="+bin+":"+os.Getenv("PATH"),
 		"HOME="+filepath.Join(short, "home"),

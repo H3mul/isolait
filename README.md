@@ -62,7 +62,7 @@ Install first (see [Install](#install)).
 
 These examples are run by the test suite as written, from a script (so, not from a terminal: `start` then runs the
 agent detached and does not attach; in a terminal it attaches, see [Attach, detach and exec](#attach-detach-and-exec)).
-`<sid>` is the session id, `<dir>` the project directory and `<age>` how long the session has been up.
+`<sid>` is the session id, `<dir>` the project directory (one that git tracks) and `<age>` how long the session has been up.
 
 ```console
 $ isolait start sh
@@ -70,6 +70,7 @@ profile default (from default)
 egress: tool + 0 allowed, 0 denied
 egress: provider anthropic (from profile default)
 egress: provider openrouter (from profile default)
+recording the project's present state for `isolait review`
 started <sid> (detached)
 $ isolait list
 ID     STATE     PROFILE          WORKSPACES  AGE
@@ -87,6 +88,8 @@ tool roots  none
 ports       none
 env         HOME, LANG, LOGNAME, PATH, USER
 egress      tool + 0 allowed, 0 denied
+read-only   /workspaces/api/.git/config, /workspaces/api/.git/hooks
+review      /workspaces/api: nothing changed since the last review
 $ isolait stop <sid>
 stopped <sid>
 $ isolait list
@@ -106,6 +109,7 @@ before the agent command:
 | `--inherit-path` | Also expose host `PATH` directories under `/usr/local`, `/opt` and your home |
 | `--allow-userns` | Allow nested user namespaces in the sandbox (weakens isolation) |
 | `--profile NAME` | Run in the home profile `NAME` (default `default`); the profile's live home is the sandbox home. Manage profiles with `isolait profile list`, `show`, `path`, `create`, `edit` and `delete` |
+| `--no-review` | Do not record the project before its first session (see [Reviewing what the agent changed](#reviewing-what-the-agent-changed)); everything in it then counts as not reviewed until you accept it |
 | `--ephemeral` | Run in a throwaway home seeded from the profile's declared part; it is removed when the session ends and the profile's live home is never touched |
 | `--egress LEVEL` | Network level for this session: `tool` (the default: only what the tool needs), `safe`, `internet` or `lan` (see docs/config.md) |
 | `--egress-allow ENTRY` | Allow a host name (`example.com`, `*.example.com`), an address or a CIDR range for this session (repeatable) |
@@ -279,6 +283,38 @@ The limits:
 level `tool`, without secrets passed in, the sandbox makes most of that unnecessary: what a command can reach is limited
 whatever the command is. One kind still helps: nothing here stops the agent from deleting work inside the project, so
 commit often or keep a rule against that.
+
+### Reviewing what the agent changed
+
+Before the first session in a project that git tracks, isolait records its state outside the sandbox. From then on:
+
+```
+isolait review            # everything that changed since you last reviewed, with the differences
+isolait review --done     # accept exactly the state that was shown
+```
+
+`git status` and `git log` show what the project's own repository says, and the agent can change that. `isolait review`
+compares the files themselves and does not trust the project's git settings or ignore rules. It lists:
+
+- every changed, new and deleted file, also when an old commit was rewritten, a file marked unchanged, or an ignore rule
+  added to cover it;
+- the files your own tools run, inside `.git` as well: a new hook, a changed `.git/config`;
+- branches and tags that were added to, rewritten or deleted, the new commits, and `origin/*` branches that moved although
+  no session was started with access to the remote;
+- git objects whose content does not match their name, as a warning at the top;
+- what it did not compare: ignored files and folders, nested repositories and submodules, files over 1 MB that are not in git
+  (their change is listed without the difference).
+
+The record moves only with `--done`, so a review you skip loses nothing: the end of a session and `isolait status` say how
+much is waiting. Your own edits since the last review are in the list too. The first start in a large project takes a few
+seconds longer, because every file is read once; `--no-review` leaves the record out.
+
+The record is in `~/.local/state/isolait/workspaces/`, a few megabytes for a project of a gigabyte. It holds copies only of
+files that your repository does not have, uncommitted work for example.
+
+**Use git, and commit before a session.** Without git there is no review and no way back; the sandbox, the network policy
+and the guarded files work the same. The review makes hiding hard, but it does not judge code: a change that nobody reads
+still runs.
 
 ### Letting the agent reach a service on your machine
 
@@ -576,6 +612,7 @@ profile work
 egress: tool + 0 allowed, 0 denied
 egress: provider anthropic (from profile work)
 egress: provider openrouter (from profile work)
+recording the project's present state for `isolait review`
 started <sid> (detached)
 $ isolait start --ephemeral --profile personal -d sh
 profile personal (ephemeral)

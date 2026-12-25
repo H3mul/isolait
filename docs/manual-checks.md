@@ -68,3 +68,10 @@ from a plain terminal (audit-findings-hardening 4.2).
 2026-11-18 (manual, plain terminal, `make audit-fetch audit`): the audit ran to completion with the pinned tools. This
 closes audit-findings-hardening 4.2: the keyring (F1) and driver-store (F2) findings no longer reproduce, and the
 seccomp filter is isolait's own.
+
+## Speed of the review (workspace-review 1.6)
+
+`ISOLAIT_BENCH=50000 go test -run TestReviewSpeed -v ./internal/review` makes a repository of 50,000 random files (1.1 GB),
+records it and reviews it. Expected: the first record takes a few seconds, a later one less than one.
+
+2026-12-25, WSL2 kernel 6.18.58.1, ext4: first record 6.1 s, later ones 0.85 to 0.9 s, the record 5.4 MB.

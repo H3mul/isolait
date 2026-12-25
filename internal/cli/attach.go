@@ -8,6 +8,7 @@ import (
 
 	"github.com/H3mul/isolait/internal/attach"
 	"github.com/H3mul/isolait/internal/config"
+	"github.com/H3mul/isolait/internal/daemon"
 	"github.com/H3mul/isolait/internal/pty"
 	"github.com/H3mul/isolait/internal/relay"
 	"github.com/H3mul/isolait/internal/session"
@@ -60,6 +61,7 @@ func attachTo(cmd *cobra.Command, d deps, base, id string, hello attach.HelloMsg
 		return fmt.Errorf("session %s is not reachable: %w", id, err)
 	}
 	defer conn.Close()
+	before, _ := daemon.Query(base, id)
 	res, err := relay.Run(relay.Options{Conn: conn, Hello: hello, Leader: leader, In: in, Out: out, TTY: out, Prompt: promptRunner(d, id)})
 	if err != nil {
 		return err
@@ -70,6 +72,7 @@ func attachTo(cmd *cobra.Command, d deps, base, id string, hello attach.HelloMsg
 		fmt.Fprintf(stderr, "[detached from %s]\n", id)
 	case res.Exit != nil && hello.Mode == attach.ModeAgent:
 		fmt.Fprintf(stderr, "[%s: the agent exited with status %d; the session has ended]\n", id, exitStatus(res.Exit))
+		reviewEnd(cmd, d, base, before)
 		if code := exitStatus(res.Exit); code != 0 {
 			return &ExitError{Code: code}
 		}

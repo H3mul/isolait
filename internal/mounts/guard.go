@@ -155,8 +155,7 @@ func (g Guard) layers(root int, src string) Mounted {
 		}
 	}
 	guarded := map[string]bool{}
-	list := append(g.gitPaths(root, src, note), guardList...)
-	for _, p := range append(list, g.Files...) {
+	for _, p := range g.candidates(root, src, note) {
 		p = path.Clean(p)
 		if p == ".isolait" || strings.HasPrefix(p, ".isolait/") {
 			continue // hidden by its own mask
@@ -204,6 +203,16 @@ func (g Guard) layers(root int, src string) Mounted {
 	sort.Strings(m.Opened)
 	m.Opened = compact(m.Opened)
 	return m
+}
+
+// Candidates lists the paths that are guarded in the project open at root when they exist; src is its host path.
+func (g Guard) Candidates(root int, src string) []string {
+	return g.candidates(root, src, func(string, string) {})
+}
+
+func (g Guard) candidates(root int, src string, note func(p, why string)) []string {
+	list := append(g.gitPaths(root, src, note), guardList...)
+	return append(list, g.Files...)
 }
 
 // gitPaths lists what git runs or obeys in the repository at root: its hooks and settings, those of its submodules, and

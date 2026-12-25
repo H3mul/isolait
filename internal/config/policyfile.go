@@ -24,10 +24,15 @@ func PolicyPath(globalDir, workdir string) (file, real string, err error) {
 	if real, err = filepath.EvalSymlinks(real); err != nil {
 		return "", "", err
 	}
+	return filepath.Join(globalDir, PolicyDir, ProjectID(real), FileName), real, nil
+}
+
+// ProjectID names the folder that belongs to the project at the real path real, here and in the state directory.
+func ProjectID(real string) string {
 	sum := sha256.Sum256([]byte(real))
 	name := filepath.Base(real)
 	name = name[:min(len(name), 64)] // a folder name is limited to 255 bytes
-	return filepath.Join(globalDir, PolicyDir, name+"-"+hex.EncodeToString(sum[:4]), FileName), real, nil
+	return name + "-" + hex.EncodeToString(sum[:4])
 }
 
 // ParsePolicy decodes the policy file src of the directory real. It needs no trust step, because no repository can

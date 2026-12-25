@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"github.com/H3mul/isolait/internal/review"
 	"github.com/H3mul/isolait/internal/sandbox"
 	"io"
 	"os"
@@ -176,6 +177,13 @@ func statusCmd(d deps) *cobra.Command {
 			for _, p := range st.Guard.Missing {
 				fmt.Fprintf(w, "warning  %s was guarded and is not now: it was removed on the host\n", printable(p))
 			}
+			if p, err := d.paths(); err == nil {
+				for _, m := range st.Mounts {
+					if l := reviewSummary(p, m.Src); m.Mode == "rw" && l != "" {
+						fmt.Fprintf(w, "review      %s: %s\n", m.Path, l)
+					}
+				}
+			}
 			for _, l := range st.Links {
 				fmt.Fprintf(w, "links       %s\n", l)
 			}
@@ -227,7 +235,7 @@ func killServerCmd(d deps) *cobra.Command {
 }
 
 func startCmd(d deps) *cobra.Command {
-	var ro, inheritEnv, inheritPath, allowUserns, detached, ephemeral bool
+	var ro, inheritEnv, inheritPath, allowUserns, detached, ephemeral, noReview bool
 	var envNames, egressAllow, egressDeny, egressProviders []string
 	var egressLevel, egressRecord, profileName string
 	cmd := &cobra.Command{
@@ -315,7 +323,7 @@ func startCmd(d deps) *cobra.Command {
 			if err := checkWorkdir(wd, p, base); err != nil {
 				return err
 			}
-			if !ephemeral { // an ephemeral session writes nothing under the state directory
+			if !ephemeral { // an ephemeral session leaves the profile alone
 				if err := profile.Ensure(p.GlobalDir, p.StateDir, res.Profile); err != nil {
 					return err
 				}
@@ -357,6 +365,12 @@ func startCmd(d deps) *cobra.Command {
 				spec.Git = git
 			}
 			spec.Egress = res.Config.Egress
+			if !ro {
+				note := recordProject(p, wd, spec.GuardFiles, spec.Egress, noReview, func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), s) })
+				if note != "" {
+					fmt.Fprintln(cmd.ErrOrStderr(), "review:", review.Printable(note))
+				}
+			}
 			if err := daemon.Launch(spec, exe); err != nil {
 				session.Remove(base, id)
 				return err
@@ -403,6 +417,7 @@ func startCmd(d deps) *cobra.Command {
 	cmd.Flags().BoolVar(&inheritEnv, "inherit-env", false, "forward the whole host environment (agent sockets are still withheld)")
 	cmd.Flags().BoolVar(&inheritPath, "inherit-path", false, "also expose host PATH directories under /usr/local, /opt and your home")
 	cmd.Flags().BoolVar(&allowUserns, "allow-userns", false, "allow nested user namespaces in the sandbox (weakens isolation)")
+	cmd.Flags().BoolVar(&noReview, "no-review", false, "do not record the project before its first session; until `isolait review --done`, everything in it then counts as not reviewed")
 	cmd.Flags().BoolVar(&ephemeral, "ephemeral", false, "run in a throwaway home seeded from the profile's declared part, removed when the session ends")
 	cmd.Flags().StringVar(&profileName, "profile", profile.Default, "home profile to run in (created with `isolait profile create`; default: default)")
 	cmd.Flags().StringVar(&egressLevel, "egress", "", "network level: tool, safe, internet or lan (default: tool; see docs/config.md)")
@@ -591,6 +606,20 @@ func mountCmd(d deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if !ro {
+				p, err := d.paths()
+				if err != nil {
+					return err
+				}
+				st, err := daemon.Query(base, id)
+				if err != nil {
+					return err
+				}
+				egress := config.EgressConfig{Level: st.Egress.Level, Allow: st.Egress.Allow}
+				if note := recordProject(p, src, guardFiles(p, st.Workdir), egress, false, func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), s) }); note != "" {
+					fmt.Fprintln(cmd.ErrOrStderr(), "review:", review.Printable(note))
+				}
+			}
 			mi, err := daemon.AddMount(base, id, src, as, ro)
 			if err != nil {
 				return err
@@ -683,7 +712,7 @@ func writeCmd(d deps, allow bool) *cobra.Command {
 		}
 		fmt.Fprintf(w, "%s is writable in session %s; guard it again with: isolait deny write %s\n", printable(p), id, printable(args[0]))
 		if strings.Contains(p, "/.git/") && strings.HasPrefix(filepath.Base(p), "config") {
-			fmt.Fprintln(w, "note: settings in it can make git run commands on the host; look at it before you use git there")
+			fmt.Fprintln(w, "note: settings in it can make git run commands on the host; see what changed in it with `isolait review` before you use git there")
 		}
 		return nil
 	}
