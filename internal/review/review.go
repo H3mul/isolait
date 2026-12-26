@@ -5,6 +5,7 @@
 package review
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,7 +32,9 @@ type Store struct {
 	project string // real path of the directory that is mounted
 	git     string
 	guard   mounts.Guard
-	state   State // what is known about the repository; filled by locate or from a saved state
+	content bool            // snapshots: every file is stored, and nothing refers to the project's objects
+	ctx     context.Context // snapshots: ends the git that runs; nil for none
+	state   State           // what is known about the repository; filled by locate or from a saved state
 }
 
 // State is the project at one moment. The index and the object list are in files beside it.
@@ -79,6 +82,17 @@ func (s *Store) lock() (func(), error) {
 	f, err := os.OpenFile(s.file("lock"), os.O_CREATE|os.O_RDWR|syscall.O_CLOEXEC, 0o600)
 	if err != nil {
 		return nil, err
+	}
+	for s.ctx != nil { // the wait for another start counts too
+		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+			return func() { f.Close() }, nil
+		}
+		select {
+		case <-s.ctx.Done():
+			f.Close()
+			return nil, s.stopped(nil)
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
 		f.Close()

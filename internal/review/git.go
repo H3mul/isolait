@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"compress/zlib"
+	"context"
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
@@ -33,24 +34,34 @@ var neutral = []string{"-c", "core.fsmonitor=false", "-c", "core.untrackedCache=
 const attributes = "* !text !eol !crlf !ident !filter !working-tree-encoding !diff !merge !export-subst\n"
 
 func (s *Store) command(env []string, stdin io.Reader, args ...string) ([]byte, string, error) {
-	cmd := exec.Command(s.git, append(append([]string{}, neutral...), args...)...)
-	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=/nonexistent", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
-		"GIT_ATTR_NOSYSTEM=1", "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat", "GIT_LITERAL_PATHSPECS=1"}, env...)
-	cmd.Dir, cmd.Stdin = "/", stdin
-	if s.state.Top != "" {
-		cmd.Dir = s.state.Top
-	}
+	cmd := s.prepared(env, args...)
+	cmd.Stdin = stdin
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	err := cmd.Run()
 	if err != nil {
-		if m := strings.TrimSpace(errb.String()); m != "" {
-			err = fmt.Errorf("git %s: %s", args[0], m)
-		} else {
-			err = fmt.Errorf("git %s: %w", args[0], err)
-		}
+		err = failed(args[0], err, &errb)
 	}
 	return out.Bytes(), errb.String(), err
+}
+
+// prepared is a git command with neutral settings and nothing of the caller's environment.
+func (s *Store) prepared(env []string, args ...string) *exec.Cmd {
+	ctx := s.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cmd := exec.CommandContext(ctx, s.git, append(append([]string{}, neutral...), args...)...)
+	if s.ctx != nil {
+		ownGroup(cmd)
+	}
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=/nonexistent", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_ATTR_NOSYSTEM=1", "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat", "GIT_LITERAL_PATHSPECS=1"}, env...)
+	cmd.Dir = "/"
+	if s.state.Top != "" {
+		cmd.Dir = s.state.Top
+	}
+	return cmd
 }
 
 // plain runs git outside any repository.
@@ -84,8 +95,11 @@ func (s *Store) prepare() error {
 	if _, _, err := s.command(nil, nil, "init", "-q", "--bare", "--template=", "--object-format="+format, repo); err != nil {
 		return err
 	}
-	files := map[string]string{"objects/info/alternates": filepath.Join(s.state.CommonDir, "objects") + "\n", "info/attributes": attributes}
-	if b, err := readSmall(filepath.Join(s.state.CommonDir, "shallow")); err == nil {
+	files := map[string]string{"info/attributes": attributes}
+	if !s.content {
+		files["objects/info/alternates"] = filepath.Join(s.state.CommonDir, "objects") + "\n"
+	}
+	if b, err := readSmall(filepath.Join(s.state.CommonDir, "shallow")); err == nil && !s.content {
 		files["shallow"] = string(b) // where a shallow clone ends, as it was before the agent ran
 	}
 	files["ready"] = ""

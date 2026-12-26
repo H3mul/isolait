@@ -263,7 +263,7 @@ func (s *Store) index(idx string, paths []string, now *State) error {
 			continue
 		}
 		unix.Close(fd)
-		if st.Size <= maxStored {
+		if st.Size <= maxStored || s.content {
 			small.WriteString(p + "\x00")
 			continue
 		}
