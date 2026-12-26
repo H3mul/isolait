@@ -453,6 +453,8 @@ M = [
      './internal/audit', 'TestSocketOpenedAfterTheListingIsRecorded', False, 60),
     ('M216', 'internal/audit/audit.go', 'lo && len(other) == 0', 'lo',
      './internal/audit', 'TestUnexpectedInterfaceIsAFinding', False, 60),
+    ('M217', 'internal/sandbox/seccomp.go', '[]string{"syslog", "perf_event_open",', '[]string{"perf_event_open",',
+     './internal/sandbox', 'TestKernelLogAndAddressesAreNotReadable', True, 90),
 ]
 
 
