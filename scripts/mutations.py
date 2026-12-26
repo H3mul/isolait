@@ -455,6 +455,8 @@ M = [
      './internal/audit', 'TestUnexpectedInterfaceIsAFinding', False, 60),
     ('M217', 'internal/sandbox/seccomp.go', '[]string{"syslog", "perf_event_open",', '[]string{"perf_event_open",',
      './internal/sandbox', 'TestKernelLogAndAddressesAreNotReadable', True, 90),
+    ('M218', 'internal/sandbox/baseline.go', '\t\t{Kind: plan.Tmpfs, Dst: "/tmp"},\n', '\t\t{Kind: plan.Tmpfs, Dst: "/tmp"},\n\t\t{Kind: plan.RoBind, Src: "/run", Dst: "/run"},\n',
+     './internal/daemon', 'TestWindowsIsOutOfReach|TestIsolationRegressionSuite', True, 90),
 ]
 
 
