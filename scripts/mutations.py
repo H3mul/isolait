@@ -497,6 +497,8 @@ M = [
      './internal/review', 'TestSnapshotNamesWhatItCannotRead', False, 90),
     ('M238', 'internal/cli/snapshot.go', 'if res, err = config.Load(p, "/", ', 'if res, err = config.Load(p, "/", config.Layer{}, trust.Open(p.StateDir)); true {\n\t\t\treturn config.Defaults()\n\t\t}\n\t\tif res, err = config.Load(p, "/", ',
      './internal/cli', 'TestSnapshotSettingsOfABrokenProject', False, 90),
+    ('M239', 'internal/agentenv/agentenv.go', '\tlink, err := os.Readlink(at)\n\tif err != nil {', '\tlink, err := os.Readlink(at)\n\tif err != nil || true {',
+     './internal/agentenv', 'TestCheckFollowsDanglingLinks', False, 60),
 ]
 
 

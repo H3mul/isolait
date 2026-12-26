@@ -140,6 +140,10 @@ func (p Policy) port(target string) (Answer, error) {
 	if err != nil {
 		return Answer{}, err
 	}
+	target = fmt.Sprint(ports[0]) // as a command for the user: nothing but the numbers
+	if n := len(ports); n > 1 {
+		target += fmt.Sprintf("-%d", ports[n-1])
+	}
 	for _, n := range ports {
 		if !slices.Contains(p.Ports, fmt.Sprint(n)) {
 			return Answer{Target: target, Why: fmt.Sprintf("port %d of the host is not open to this session", n), Fix: "allow port " + target}, nil
@@ -182,11 +186,7 @@ func (p Policy) path(target string, local bool) (Answer, error) {
 	}
 	at = filepath.Clean(at)
 	if local { // a link is judged by where it leads
-		if r, err := filepath.EvalSymlinks(at); err == nil {
-			at = r
-		} else if r, err := filepath.EvalSymlinks(filepath.Dir(at)); err == nil {
-			at = filepath.Join(r, filepath.Base(at))
-		}
+		at = resolve(at, 100)
 	}
 	a := Answer{Target: at}
 	for _, m := range p.Mounts {
@@ -229,6 +229,26 @@ func (p Policy) path(target string, local bool) (Answer, error) {
 	}
 	a.Why, a.Fix = "it is not in a mounted directory", "mount <the directory on the host>"
 	return a, nil
+}
+
+// resolve follows the links on the way to p as a write would, also when what they lead to does not exist yet.
+func resolve(p string, depth int) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil || depth == 0 || p == "/" {
+		if err != nil {
+			return p
+		}
+		return r
+	}
+	dir := resolve(filepath.Dir(p), depth-1)
+	at := filepath.Join(dir, filepath.Base(p))
+	link, err := os.Readlink(at)
+	if err != nil {
+		return at
+	}
+	if !filepath.IsAbs(link) {
+		link = filepath.Join(dir, link)
+	}
+	return resolve(link, depth-1)
 }
 
 func within(p, dir string) bool { return p == dir || strings.HasPrefix(p, dir+"/") }

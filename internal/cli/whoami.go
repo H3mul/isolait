@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -73,6 +76,14 @@ func whoamiCmd(d deps) *cobra.Command {
 			row("network", "level "+p.Egress.Level)
 			row("  allowed", orNone(p.Egress.Allowed))
 			row("  denied", orNone(p.Egress.Denied))
+			for _, f := range slices.Sorted(maps.Keys(p.Features)) {
+				if p.Features[f] {
+					row("feature", f)
+				}
+			}
+			if l := p.Limits; l.Memory != "" || l.CPU != "" || l.Pids > 0 {
+				row("limits", fmt.Sprintf("memory %s, cpu %s, processes %d", cmp.Or(l.Memory, "-"), cmp.Or(l.CPU, "-"), l.Pids))
+			}
 			w.Flush()
 			fmt.Fprintln(cmd.OutOrStdout(), "ask about one thing: isolait whoami check port|host|path TARGET")
 			return nil

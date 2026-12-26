@@ -164,3 +164,30 @@ func TestNotes(t *testing.T) {
 		t.Errorf("%v %v", c, err)
 	}
 }
+
+// A link that leads to nothing yet is judged by where a write through it would land.
+func TestCheckFollowsDanglingLinks(t *testing.T) {
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	os.MkdirAll(dir+"/hooks", 0o755)
+	os.Symlink("hooks/new", dir+"/one")
+	os.Symlink("one", dir+"/two")
+	os.Symlink("hooks/no/such", dir+"/deep")
+	os.Symlink("loop", dir+"/loop")
+	p := Policy{Mounts: []Mount{{Path: dir, Mode: "rw", ReadOnly: []string{"hooks"}}}}
+	for path, want := range map[string]bool{"one": false, "two": false, "deep/er": false, "plain": true} {
+		if a, err := p.Check("path", dir+"/"+path, true); err != nil || a.Granted != want {
+			t.Errorf("%s: %+v, %v", path, a, err)
+		}
+	}
+	if _, err := p.Check("path", dir+"/loop", true); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestPortCommandHoldsOnlyNumbers(t *testing.T) {
+	for in, want := range map[string]string{" 3000\n": "allow port 3000", "3000-3002/tcp": "allow port 3000-3002"} {
+		if a, err := (Policy{}).Check("port", in, false); err != nil || a.Fix != want {
+			t.Errorf("%q: %+v, %v", in, a, err)
+		}
+	}
+}

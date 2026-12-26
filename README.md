@@ -222,6 +222,7 @@ isolait whoami check path .git/config       # --json for all of them
 `check` exits 0 when the target is granted, 1 when it is not and 2 when it cannot say. You can run the same commands in the
 leader prompt. The agent can only read: it stops and gives you the command, and you type it. `/isolait/env/denied.json`
 lists what the network policy refused. The files name nothing of your host: no source paths, no variables, no reasons.
+The allowed hosts include those of a `*_BASE_URL` that you passed in.
 
 Claude Code and OpenCode are told to do this by a short text in the sandbox's `/etc` (`/etc/claude-code/CLAUDE.md`,
 `/etc/opencode/opencode.json`), which they read in addition to your own instructions. Nothing is written to a home or a
@@ -307,8 +308,8 @@ The limits:
 
 **Do you still need a guard inside the agent?** Permission prompts, the agent's own sandbox and shell linters try to judge
 each command. Here the environment is the limit, whatever the command is. At the level `tool`, without secrets passed in, in
-a project that git tracks, you can turn them off ([how](#an-agent-without-permission-prompts)). Deleted work can be
-[brought back](#a-way-back) as it was at the start of the session, not what was made during it. isolait does not stop:
+a project that git tracks, you can turn them off ([how](#an-agent-without-permission-prompts)). If the start saved a
+snapshot, deleted work can be [brought back](#a-way-back) as it was at the start of the session, not what was made during it. isolait does not stop:
 
 - the use of a token or key that you passed in, or that the agent has in its home, for whatever that key allows;
 - data sent to a host that is allowed: the model's own API, and at `safe` also GitHub and the package registries;
@@ -488,9 +489,10 @@ providers it selects, and nothing else outside `egress_allow`:
   or extend a shipped one with more hosts (`[egress_provider.anthropic]` with `hosts`). Profiles and workspace configs
   can select providers by name; only the global config defines them.
 
-No provider includes a host that accepts anonymous writes or serves user content, with one exception: the `github` set, which
-is part of `safe`, has `raw.githubusercontent.com`, `objects.githubusercontent.com` and `codeload.github.com`. They serve any
-public repository, and git and most installers need them.
+No provider includes a host that accepts anonymous writes or serves user content, with two exceptions. `anthropic` has
+`claude.ai`, which also serves pages that its users share. The `github` set, which is part of `safe`, has
+`raw.githubusercontent.com`, `objects.githubusercontent.com` and `codeload.github.com`: they serve any public repository, and
+git and most installers need them.
 
 **Blocked? Learn once, paste the suggestion.** The shortest path from a denial to a working policy is a recorded run:
 
