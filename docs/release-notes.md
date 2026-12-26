@@ -29,6 +29,10 @@
 - **Live homes:** `profile diff`, `push`, `status` and `list` no longer hang on a pipe the agent left at a managed path;
   it is shown as `not comparable` and kept. `reset --keep` no longer overwrites the managed keys of a kept file.
 
+### Isolait as the only guard
+
+- **Sockets to the hypervisor (`AF_VSOCK`) are refused** in every session. On WSL2 the other end is Windows.
+
 ### Feature: egress providers and learn mode (egress-providers)
 
 - **Providers** are named endpoint sets (`anthropic`, `openai`, `openrouter`, `google-ai`, `github`, `npm`, `pypi`,

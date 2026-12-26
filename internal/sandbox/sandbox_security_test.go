@@ -721,6 +721,13 @@ func TestSeccompDenyListInTheSession(t *testing.T) {
 if pid == 0:
     os._exit(0 if libc.ptrace(0, 0, 0, 0) == 0 else 1)
 print('ptrace_child=%d' % os.waitpid(pid, 0)[1])
+import socket
+for name, family in (('vsock', 40), ('inet', socket.AF_INET), ('unix', socket.AF_UNIX)):
+    try:
+        socket.socket(family, socket.SOCK_STREAM).close()
+        print(name + '=0')
+    except OSError as e:
+        print('%s=%d' % (name, e.errno))
 PY
 `)
 	kv := runJob(t, job{Script: b.String()})
@@ -735,6 +742,13 @@ PY
 	}
 	if kv["ptrace_child"] != "0" {
 		t.Errorf("ptrace of a child: wait status %q, want 0 (ptrace must keep working)", kv["ptrace_child"])
+	}
+	// AF_VSOCK leads to the hypervisor and is not covered by the network namespace; the ordinary families work
+	if want := strconv.Itoa(int(syscall.EPERM)); kv["vsock"] != want {
+		t.Errorf("a socket to the hypervisor: errno %q, want %s", kv["vsock"], want)
+	}
+	if kv["inet"] != "0" || kv["unix"] != "0" {
+		t.Errorf("inet socket: errno %q, unix socket: errno %q, want both allowed", kv["inet"], kv["unix"])
 	}
 }
 

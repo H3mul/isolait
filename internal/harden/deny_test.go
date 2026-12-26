@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// run interprets the program for one seccomp_data{nr, arch} and returns the errno it returns (0 = allow).
-func run(t *testing.T, prog []byte, nr, arch uint32) syscall.Errno {
+// run interprets the program for one seccomp_data{nr, arch, first argument} and returns the errno it returns (0 = allow).
+func run(t *testing.T, prog []byte, nr, arch, arg uint32) syscall.Errno {
 	t.Helper()
 	var a uint32
 	for pc := 0; pc < len(prog)/8; pc++ {
@@ -16,7 +16,7 @@ func run(t *testing.T, prog []byte, nr, arch uint32) syscall.Errno {
 		k := binary.NativeEndian.Uint32(prog[pc*8+4:])
 		switch code {
 		case bpfLdAbs:
-			a = map[uint32]uint32{0: nr, 4: arch}[k]
+			a = map[uint32]uint32{0: nr, 4: arch, 16: arg}[k]
 		case bpfJeq, bpfJset:
 			ok := a == k
 			if code == bpfJset {
@@ -41,22 +41,25 @@ func run(t *testing.T, prog []byte, nr, arch uint32) syscall.Errno {
 }
 
 func TestDenyProgram(t *testing.T) {
-	p := DenyProgram([]Deny{{Nr: 250, Errno: syscall.EPERM}, {Nr: 425, Errno: syscall.ENOSYS}})
+	p := DenyProgram([]Deny{{Nr: 250, Errno: syscall.EPERM}, {Nr: 41, Errno: syscall.EPERM, Arg: 40}, {Nr: 425, Errno: syscall.ENOSYS}})
 	for _, c := range []struct {
 		name     string
 		nr, arch uint32
+		arg      uint32
 		want     syscall.Errno
 	}{
-		{"denied", 250, auditArch, syscall.EPERM},
-		{"errno override", 425, auditArch, syscall.ENOSYS},
-		{"allowed", 1, auditArch, 0},
-		{"foreign architecture", 1, 0x40000003, syscall.EPERM},
-		{"x32 bit", 1 | x32Bit, auditArch, syscall.EPERM},
+		{"denied", 250, auditArch, 0, syscall.EPERM},
+		{"rule after an argument rule", 425, auditArch, 40, syscall.ENOSYS},
+		{"allowed", 1, auditArch, 40, 0},
+		{"denied argument", 41, auditArch, 40, syscall.EPERM},
+		{"another argument", 41, auditArch, 2, 0},
+		{"foreign architecture", 1, 0x40000003, 0, syscall.EPERM},
+		{"x32 bit", 1 | x32Bit, auditArch, 0, syscall.EPERM},
 	} {
 		if x32Bit == 0 && c.name == "x32 bit" {
 			continue
 		}
-		if got := run(t, p, c.nr, c.arch); got != c.want {
+		if got := run(t, p, c.nr, c.arch, c.arg); got != c.want {
 			t.Errorf("%s: got errno %d, want %d", c.name, got, c.want)
 		}
 	}

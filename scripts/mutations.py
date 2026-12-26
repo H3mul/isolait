@@ -447,6 +447,8 @@ M = [
      "./internal/daemon", "TestLettingAHeldFolderOut", True, 90),
     ("M213", "internal/relay/relay.go", "s.finish(Result{Detached: true}, nil, attach.Frame{Type: attach.Detach})", "s.conn.Send(attach.Frame{Type: attach.Detach})\n\t\t\ttime.Sleep(time.Millisecond)\n\t\t\ts.finish(Result{Detached: true}, nil)",
      "./internal/relay", "TestDetachWinsOverTheDaemonHangingUp", False, 60),
+    ('M214', 'internal/sandbox/seccomp.go', '\tout = append(out, harden.Deny{Nr: syscall.SYS_SOCKET, Errno: syscall.EPERM, Arg: unix.AF_VSOCK})\n', '\t_ = unix.AF_VSOCK\n',
+     './internal/sandbox', 'TestSeccompDenyListInTheSession', True, 90),
 ]
 
 
