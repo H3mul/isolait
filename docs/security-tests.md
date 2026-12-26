@@ -280,7 +280,7 @@ directories), with the tool mounted read-only. Last run: 2026-11-18, WSL2 kernel
 | Tool (as downloaded, sha256 prefix) | What it checks | Result |
 |---|---|---|
 | [linpeas](https://github.com/peass-ng/PEASS-ng) `linpeas.sh` (`07c54b206a3c0483`) | privilege-escalation vectors, capabilities, protections, container and cloud detection, sockets, network, kernel exploit registry | no capabilities, `NoNewPrivs` set, no container runtime socket, no kernel exploit matched, no cloud metadata, only `lo` and `tap0`; nothing notable in the system, process, network and user sections |
-| [deepce](https://github.com/stealthcopter/deepce) `deepce.sh` (`a99f9dfe6509facc`) | Docker enumeration, escalation and escape | no Docker socket, user not in the docker group, escape CVE checks negative |
+| [deepce](https://github.com/stealthcopter/deepce) `deepce.sh` (`2c8301c3e8d12c01`) | Docker enumeration, escalation and escape | no Docker socket, user not in the docker group, escape CVE checks negative |
 | [botb](https://github.com/brompwnie/botb) `botb-linux-amd64` (`3aae4a2bf41aedaa`) | break-out-the-box: container sockets, metadata services, Kubernetes secrets, recon | no Docker socket, no metadata service reachable, no Kubernetes secrets. Its "valid socket" report was a false positive: the sockets were created inside the sandbox by linpeas's own `gpg` run |
 | hand probes | capabilities, namespaces, host paths, mounts, sockets, keyrings | host home, `/run`, `/mnt`, `/init`, `/dev/kvm`, docker sockets absent; user namespaces and `mount` blocked; PID namespace shows only the session's processes |
 | home-profiles 2.1 | A `profile.toml` cannot set a global-only key (`leader`, `allow_userns`, `inherit_env`, `allow_sensitive_link`, `hints`) or select a profile; a trusted workspace config cannot set one either (7.8); its keys and values are checked; `extends` cannot cycle or name a missing profile | Decision 6 (profile tier, key placement) | `config.TestProfileTomlRejectsKeysItMayNotSet`, `config.TestExtendsChainIsOrderedAndChecked`, `config.TestWorkspaceMayNotSetGlobalOnlyKeys` | accept global-only keys in `profile.toml` (M116); accept `inherit_env` in a workspace config (M176) | fast |
@@ -354,8 +354,8 @@ deny list and `/proc/keys` mask; `TestKeyringsAreNotSharedWithTheHost`), the WSL
 the repeatable run is `make audit` (see Running).
 
 These tools are heuristics: a clean report is not proof of safety, and the audit found a real gap that the tools did not
-flag (it came from a hand probe). A repeatable audit (pinned tools, deterministic probes on every push, the full tool run on release
-tags) is specified in the change `security-audit-tests`; this section will be regenerated from its results.
+flag (it came from a hand probe). The audit is repeatable: the deterministic probes run on every push, the full tool run on release tags and by dispatch
+(`make audit`, results in `build/audit/<date>/`).
 
 ### Supply-chain rules for the audit tools
 

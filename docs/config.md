@@ -122,6 +122,9 @@ global config directory only, so a repository can never define one:
 - `[[link]]` with `src` (an absolute path, or `~/...`) and `dst` (relative to the home), and `[[merge]]` with `path`
   and `keys`: see the README's Profiles section for what they do and what they refuse.
 
+A profile for an agent that runs without permission prompts is in the README,
+[An agent without permission prompts](../README.md#an-agent-without-permission-prompts).
+
 Which file accepts which key is the table in [Your policy for one project](#your-policy-for-one-project). A profile cannot
 select a profile. A trusted workspace config may select a profile (`profile = "work"`) but may not define profiles,
 `[[link]]` or `[[merge]]` entries, or `extends`; any of them is an error naming the key.

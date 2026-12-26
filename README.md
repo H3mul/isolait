@@ -14,9 +14,9 @@ widened by default and nothing needs a restart. Grants are made by you from outs
 inside the terminal, never by the agent.
 
 > **Status:** Phase 1 is in progress. Sessions, the sandbox baseline, resource limits, attaching a terminal to the
-> agent, hot mounts, port grants, home profiles and the egress policy (levels, lists, runtime changes and visible
-> refusals) work. The named provider sets that fill the `tool` level for each tool (`egress-providers`) are the next
-> change and are not built yet.
+> agent, hot mounts, port grants, home profiles, the egress policy, provider sets, the workspace guard, review, snapshots
+> and `isolait whoami` work. The hosts in the provider sets come from the tools' documentation; they are not yet checked
+> against recordings of real sessions.
 
 - [Security audit and tech stack](#security-audit-and-tech-stack)
 - [What it can do](#what-it-can-do)
@@ -116,7 +116,7 @@ before the agent command:
 | `--profile NAME` | Run in the home profile `NAME` (default `default`); the profile's live home is the sandbox home. Manage profiles with `isolait profile list`, `show`, `path`, `create`, `edit` and `delete` |
 | `--no-review` | Do not record the project before its first session (see [Reviewing what the agent changed](#reviewing-what-the-agent-changed)); everything in it then counts as not reviewed until you accept it |
 | `--ephemeral` | Run in a throwaway home seeded from the profile's declared part; it is removed when the session ends and the profile's live home is never touched |
-| `--egress LEVEL` | Network level for this session: `tool` (the default: only what the tool needs), `safe`, `internet` or `lan` (see docs/config.md) |
+| `--egress LEVEL` | Network level for this session: `tool` (the default: only what the tool needs), `safe`, `internet`, `lan`, or `learn` to record what a tool needs (see docs/config.md) |
 | `--egress-allow ENTRY` | Allow a host name (`example.com`, `*.example.com`), an address or a CIDR range for this session (repeatable) |
 | `--egress-provider NAME` | Select a named endpoint set (`isolait egress providers` lists them) for this session (repeatable) |
 | `--egress-record FILE` | With `--egress learn`: also write the session's recording to FILE when it ends (mode 0600) |
@@ -193,8 +193,8 @@ emulator, and does not claim to eliminate terminal injection. Full list: [docs/s
 ### What the agent sees
 
 The starting directory at `/workspaces/<name>` (read-write, or read-only with `--ro`), a read-only system
-(`/usr`, a minimal `/etc`), a private in-memory `/tmp`, a minimal `/dev`, a persistent per-agent home under
-`$XDG_STATE_HOME/isolait/homes/<agent>`, the agent's own install root read-only, and an explicit environment
+(`/usr`, a minimal `/etc`), a private in-memory `/tmp`, a minimal `/dev`, a persistent home for the profile under
+`$XDG_STATE_HOME/isolait/profiles/NAME/home` (see [Profiles](#profiles)), the agent's own install root read-only, and an explicit environment
 (`HOME`, `USER`, `LOGNAME`, `PATH`, the locale and what you pass with `--env`). Your real home, `~/.ssh` and
 every other host path are not there. Hardening: no capabilities, new user, pid, ipc, uts, cgroup and network
 namespaces, nested user namespaces blocked unless `--allow-userns`. A session lives exactly as long as its agent
@@ -305,10 +305,17 @@ The limits:
   projects on the Linux filesystem.
 - Build files and scripts stay writable, because editing them is the agent's work. Read the diff before you run them.
 
-**Do you still need a guard inside the agent?** Shell linters and permission prompts try to judge each command. At the
-level `tool`, without secrets passed in, the sandbox makes most of that unnecessary: what a command can reach is limited
-whatever the command is. One kind still helps: nothing here stops the agent from deleting work inside the project.
-The start saves a snapshot, so what was there then can be [brought back](#a-way-back); work done during the session cannot.
+**Do you still need a guard inside the agent?** Permission prompts, the agent's own sandbox and shell linters try to judge
+each command. Here the environment is the limit, whatever the command is. At the level `tool`, without secrets passed in, in
+a project that git tracks, you can turn them off ([how](#an-agent-without-permission-prompts)). Deleted work can be
+[brought back](#a-way-back) as it was at the start of the session, not what was made during it. isolait does not stop:
+
+- the use of a token or key that you passed in, or that the agent has in its home, for whatever that key allows;
+- data sent to a host that is allowed: the model's own API, and at `safe` also GitHub and the package registries;
+- the connectors of your Claude account (mail, documents, chat) when `mcp-proxy.anthropic.com` is allowed. They run on
+  Anthropic's side, out of reach of any policy here. At `tool` it is not, unless you add it;
+- code that nobody reviews: what the agent writes into your project runs on your machine when you run it. Use
+  [`isolait review`](#reviewing-what-the-agent-changed).
 
 ### Reviewing what the agent changed
 
@@ -717,6 +724,37 @@ started <sid> (detached)
 $ isolait stop <sid>
 stopped <sid>
 ```
+
+#### An agent without permission prompts
+
+Inside isolait an agent can run without asking for each command (what that leaves open is
+[here](#files-your-own-tools-run)). Give it a profile of its own. Never put these settings in your normal home: outside the
+sandbox nothing would guard you. The commands are run by the test suite as written:
+
+```console
+$ isolait profile create noprompts
+created profile noprompts
+$ echo 'egress_deny = ["mcp-proxy.anthropic.com"]' >> "$(isolait profile path noprompts --declared)/profile.toml"
+$ mkdir -p "$(isolait profile path noprompts --declared)"/home/{.claude,.config/opencode}
+$ echo '{"permissions": {"defaultMode": "bypassPermissions"}, "skipDangerousModePermissionPrompt": true, "disableClaudeAiConnectors": true, "sandbox": {"enabled": false}}' > "$(isolait profile path noprompts --declared)/home/.claude/settings.json"
+$ echo '{"permission": "allow"}' > "$(isolait profile path noprompts --declared)/home/.config/opencode/opencode.json"
+$ isolait start --profile noprompts sh
+profile noprompts
+egress: tool + 0 allowed, 1 denied
+egress: provider anthropic (from profile noprompts)
+egress: provider openrouter (from profile noprompts)
+recording the project's present state for `isolait review`
+snapshot: saving the project's files for the first time; this may take up to 2m, Ctrl-C skips it
+snapshot: saved, <size> on disk; `isolait workspace list` shows the size for each project, `isolait workspace forget` deletes them, snapshots = "off" in `isolait workspace edit` turns them off
+snapshot: no remote has this project's history, so all of it was copied
+started <sid> (detached)
+$ isolait stop <sid>
+stopped <sid>
+```
+
+`egress_deny` keeps the agent away from the connectors of your Claude account (mail, documents, chat) at every level. The
+agent can change its own settings, but not this. Then start it with `isolait start --profile noprompts claude` or `opencode`,
+or put `profile = "noprompts"` in the global config. Hooks that guard your normal home are not in this one.
 
 ## Install
 

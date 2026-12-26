@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The README's quick start is executed as written against the real binary: every `$ isolait ...` command must
@@ -170,4 +171,29 @@ func TestReadmeProfileExamplesRunAsWritten(t *testing.T) {
 	}
 	run, proj, short := readmeHarness(t)
 	runSteps(t, "#### Worked examples", run, proj, short)
+}
+
+// isolait-mvp 1.1: the profile without prompts reaches the home of the session, and never the user's own.
+func TestReadmeProfileWithoutPrompts(t *testing.T) {
+	run, proj, short := readmeHarness(t)
+	runSteps(t, "#### An agent without permission prompts", run, proj, short)
+	files := ".claude/settings.json .config/opencode/opencode.json"
+	if out, err := run("isolait start -d --profile noprompts sh -c 'cd; cat " + files + " > /workspaces/api/seen; sleep 60'"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	var seen string
+	for i := 0; i < 50 && !strings.Contains(seen, "}\n{"); i++ {
+		b, _ := os.ReadFile(filepath.Join(proj, "seen"))
+		seen = string(b)
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !strings.Contains(seen, `"bypassPermissions"`) || !strings.Contains(seen, `"permission": "allow"`) {
+		t.Errorf("the session's home lacks the settings: %q", seen)
+	}
+	if out, _ := run("isolait status"); !strings.Contains(out, "mcp-proxy.anthropic.com") {
+		t.Errorf("the connectors are not denied:\n%s", out)
+	}
+	if out, _ := run("ls -A ~"); strings.TrimSpace(out) != "" {
+		t.Errorf("the user's own home was changed: %s", out)
+	}
 }

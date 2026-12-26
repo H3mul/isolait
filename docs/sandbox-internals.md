@@ -8,11 +8,11 @@ runs in the sandbox:
 - **System directories**, read-only (`/usr` and the `/bin`, `/lib`, ... links), and a minimal `/etc`: user
   database, name-service config, hosts, timezone, linker and CA configuration.
 - **A private `/tmp`** in memory, a minimal `/dev`, and `/proc` for its own processes.
-- **A persistent home** for the agent under `$XDG_STATE_HOME/isolait/homes/<agent>`, mounted at your home path.
+- **A persistent home** for the profile under `$XDG_STATE_HOME/isolait/profiles/NAME/home`, mounted at your home path.
   Your real home, `~/.ssh` and every other host path are not there. A new home is seeded from `/etc/skel` (an
   embedded minimal bash setup if that has none); existing files are never overwritten. Only vanilla bash is set up
-  this way: other shells start bare, and their dotfiles can be placed in `$XDG_STATE_HOME/isolait/homes/<shell>`
-  (for example `homes/zsh`). Importing your own dotfiles or choosing a preferred shell is not supported yet.
+  this way: other shells start bare, and their dotfiles go in the profile's `home/`, like your own
+  (see the README, [Profiles](../README.md#profiles)).
 - **The starting directory** at `/workspaces/<name>`, read-write (or read-only with `--ro`), as the working
   directory. Its `.isolait` directory is masked by an empty read-only layer, so a repository's isolait config
   cannot be read or changed from inside.

@@ -40,6 +40,8 @@
   public repository.
 - **The agent knows the sandbox.** `/isolait/env` and `isolait whoami` say what is granted and which command would grant the
   rest. Claude Code and OpenCode are told to ask before they take a refusal for a bug; `agent_notes = false` turns that off.
+- **A recipe for an agent without permission prompts** and an answer to whether you still need a guard inside the agent, both in
+  the README.
 - **Sockets to the hypervisor (`AF_VSOCK`) are refused** in every session. On WSL2 the other end is Windows.
 
 ### Feature: egress providers and learn mode (egress-providers)
