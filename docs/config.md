@@ -25,6 +25,8 @@ is read: never sub-directories, never directories added later with `isolait moun
 | `inherit_path` | bool | `false` | Add filtered host `PATH` entries to the sandbox `PATH` |
 | `guard_files` | list of paths | none | More files and directories of a project to make read-only in the sandbox, relative to its root (see the README, [Files your own tools run](../README.md#files-your-own-tools-run)) |
 | `guard_open` | list of paths | none | Guarded paths to leave writable and held folders to let out, exactly as listed by `isolait status` but relative to the project's root. Wins over `guard_files`. Global config and policy file only |
+| `snapshots` | string | `auto` | The copy of a git project that each start makes (see the README, [A way back](../README.md#a-way-back)): `auto` saves projects with less git data than `snapshots_auto_limit`, `on` always, `off` never. Global config and policy file only |
+| `snapshots_auto_limit` | string | `"2G"` | Up to how much git data `snapshots = "auto"` saves a project; ignored, untracked and Git LFS files do not count (global config only) |
 | `allow_userns` | bool | `false` | Allow nested user namespaces inside the sandbox (weakens isolation) |
 | `limits.pids` | int | `4096` | Most processes and threads in the whole session (16 to 4194304) |
 | `limits.memory` | string | unset | Memory cap for the whole session: a size such as `"8G"` or a percentage such as `"50%"` |
@@ -51,6 +53,8 @@ inherit_env = false
 inherit_path = false
 guard_files = ["scripts/release.sh"]
 guard_open = []
+snapshots = "auto"
+snapshots_auto_limit = "2G"
 allow_userns = false
 allow_sensitive_link = []
 hints = true
@@ -96,8 +100,8 @@ The start line names the file when one applies.
 | `env`, `tools`, `limits.*`, `egress` up to `internet`, public `egress_allow`, `egress_deny`, `egress_providers`, `guard_files` | yes | yes | yes | yes |
 | the choice of a profile (`profile`) | yes | yes | no | yes |
 | `egress = "lan"`, private `egress_allow`, `inherit_path`, `egress_tool_providers` | no | yes | yes | yes |
-| `allow_userns`, `inherit_env`, `guard_open` | no | yes | no | yes |
-| `leader`, `hints`, `allow_sensitive_link`, `egress_allow_wildcards_ok`, `egress_provider` | no | no | no | yes |
+| `allow_userns`, `inherit_env`, `guard_open`, `snapshots` | no | yes | no | yes |
+| `leader`, `hints`, `allow_sensitive_link`, `egress_allow_wildcards_ok`, `egress_provider`, `snapshots_auto_limit` | no | no | no | yes |
 
 A key in a file that does not accept it is an error naming the file and the key.
 

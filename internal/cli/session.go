@@ -375,6 +375,7 @@ func startCmd(d deps) *cobra.Command {
 				}
 			}
 			if !ro {
+				saveSnapshot(p, wd, res.Config, func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), printable(s)) })
 				var notes []string
 				spec.Hold, notes = holdFolders(p, wd, spec.GuardFiles)
 				for _, n := range notes {
@@ -634,6 +635,7 @@ func mountCmd(d deps) *cobra.Command {
 				if note := recordProject(p, src, files, egress, false, func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), s) }); note != "" {
 					fmt.Fprintln(cmd.ErrOrStderr(), "review:", review.Printable(note))
 				}
+				saveSnapshot(p, src, snapshotSettings(p, src), func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), printable(s)) })
 				var notes []string
 				hold, notes = holdFolders(p, src, files)
 				for _, n := range notes {

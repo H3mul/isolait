@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/H3mul/isolait/internal/netd"
@@ -34,6 +35,11 @@ type Layer struct {
 	// the workspace guard: more paths to make read-only (any file), paths to leave writable (global and policy file only)
 	GuardFiles []string `toml:"guard_files"`
 	GuardOpen  []string `toml:"guard_open"`
+
+	// the copy of a project that a start makes: auto, on or off (global and policy file only), and up to how much git data
+	// auto saves (global only)
+	Snapshots          *string `toml:"snapshots"`
+	SnapshotsAutoLimit *string `toml:"snapshots_auto_limit"`
 
 	// egress policy: the level is a scalar (lan only from flags, the global config and a profile); the lists extend
 	Egress                 *string  `toml:"egress"`
@@ -84,6 +90,8 @@ type Config struct {
 	AllowSensitiveLink    []string
 	Hints                 bool     // print the reminder to push when the declared part changed
 	GuardFiles, GuardOpen []string // paths in a workspace to make read-only, and to leave writable
+	Snapshots             string   // auto, on or off
+	SnapshotsAutoLimit    string   // a size: auto saves only projects with less git data
 	Egress                EgressConfig
 }
 
@@ -111,7 +119,7 @@ type ProviderUse struct {
 // Defaults returns the built-in configuration. Memory and CPU stay unset: a default cap would kill
 // legitimate builds, so it is the user's decision.
 func Defaults() Config {
-	return Config{Leader: `ctrl-\`, Limits: Limits{Pids: 4096}, Hints: true, Egress: EgressConfig{Level: string(netd.DefaultLevel)}}
+	return Config{Leader: `ctrl-\`, Limits: Limits{Pids: 4096}, Hints: true, Snapshots: "auto", SnapshotsAutoLimit: "2G", Egress: EgressConfig{Level: string(netd.DefaultLevel)}}
 }
 
 // Resolve applies layers in order (lowest precedence first) on top of the defaults: a set scalar replaces
@@ -133,6 +141,12 @@ func Resolve(layers ...Layer) Config {
 		}
 		if l.Hints != nil {
 			c.Hints = *l.Hints
+		}
+		if l.Snapshots != nil {
+			c.Snapshots = *l.Snapshots
+		}
+		if l.SnapshotsAutoLimit != nil {
+			c.SnapshotsAutoLimit = *l.SnapshotsAutoLimit
 		}
 		if l.Egress != nil {
 			c.Egress.Level = *l.Egress
@@ -179,9 +193,17 @@ func extend(base, add []string) []string {
 
 var (
 	memoryRe = regexp.MustCompile(`^([1-9][0-9]*[KMGT]?|[1-9][0-9]?%|100%)$`)
+	sizeRe   = regexp.MustCompile(`^[1-9][0-9]{0,6}[KMGT]?$`)
 	cpuRe    = regexp.MustCompile(`^[1-9][0-9]{0,4}%$`)
 	envRe    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
+
+// Bytes is a size as the config writes it, such as "2G".
+func Bytes(size string) uint64 {
+	digits := strings.TrimRight(size, "KMGT")
+	n, _ := strconv.ParseUint(digits, 10, 64)
+	return n << (10 * (strings.Index("KMGT", size[len(digits):]) + 1) * min(1, len(size)-len(digits)))
+}
 
 // Parse decodes and validates one config file. src is only used in error messages, which always name the
 // file and the key.
@@ -252,6 +274,12 @@ func (l Layer) validate(src string) error {
 		if !filepath.IsAbs(a) || filepath.Clean(a) != a {
 			return bad("allow_sensitive_link", fmt.Sprintf("%q must be a clean absolute path", a))
 		}
+	}
+	if s := l.Snapshots; s != nil && *s != "auto" && *s != "on" && *s != "off" {
+		return bad("snapshots", `must be "auto", "on" or "off"`)
+	}
+	if s := l.SnapshotsAutoLimit; s != nil && !sizeRe.MatchString(*s) {
+		return bad("snapshots_auto_limit", `must be a size such as "2G"`)
 	}
 	for key, list := range map[string][]string{"guard_files": l.GuardFiles, "guard_open": l.GuardOpen} {
 		for _, g := range list {

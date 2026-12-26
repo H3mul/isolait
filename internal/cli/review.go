@@ -44,7 +44,7 @@ func recordProject(p config.Paths, dir string, files []string, egress config.Egr
 	case err == nil:
 		return ""
 	case errors.Is(err, review.ErrNoGit):
-		return fmt.Sprintf("%s is not tracked by git: there is no review of what the agent changes, and folders with build output are not held back; using git is recommended", dir)
+		return fmt.Sprintf("%s is not tracked by git: there is no review of what the agent changes and no way back to what it deletes, and folders with build output are not held back; using git is recommended", dir)
 	}
 	return fmt.Sprintf("there is no record of %s from before the first session (%v): `isolait review` lists everything in it until you accept that with --done", dir, err)
 }

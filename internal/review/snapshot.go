@@ -63,10 +63,13 @@ func OpenSnapshots(stateDir, id, project string, guard mounts.Guard) (*Store, er
 	return s, err
 }
 
+// Within limits everything the store does from now on to the time of ctx.
+func (s *Store) Within(ctx context.Context) { s.ctx = ctx }
+
 // GitData is the size of what git stores for the project, without a look at files that git ignores or does not track.
 func (s *Store) GitData() (uint64, error) {
 	if err := s.locate(); err != nil {
-		return 0, err
+		return 0, s.stopped(err)
 	}
 	return dirSize(filepath.Join(s.state.CommonDir, "objects")), nil
 }
@@ -86,9 +89,8 @@ func dirSize(dir string) (n uint64) {
 // Save makes a snapshot. It stops when ctx ends; what was saved until then is not a snapshot, but makes the next faster.
 func (s *Store) Save(ctx context.Context) (r Saved, err error) {
 	s.ctx = ctx
-	defer func() { s.ctx = nil }()
 	if err := s.locate(); err != nil {
-		return r, err
+		return r, s.stopped(err)
 	}
 	unlock, err := s.lock()
 	if err != nil {
@@ -96,7 +98,7 @@ func (s *Store) Save(ctx context.Context) (r Saved, err error) {
 	}
 	defer unlock()
 	if err := s.prepare(); err != nil {
-		return r, err
+		return r, s.stopped(err)
 	}
 	for _, p := range []string{"repo/objects/pack/tmp_*", "*.lock", "repo/*.lock"} { // left by a killed run; the store is locked
 		left, _ := filepath.Glob(s.file(p))
@@ -106,7 +108,7 @@ func (s *Store) Save(ctx context.Context) (r Saved, err error) {
 	}
 	old, err := s.Snapshots()
 	if err != nil {
-		return r, err
+		return r, s.stopped(err)
 	}
 	before := dirSize(s.file("repo"))
 	now := Snapshot{Taken: time.Now().UTC().Truncate(time.Second), Sub: s.state.Sub, Remotes: s.remoteURLs(), Branches: map[string]string{}}
@@ -167,6 +169,9 @@ func (s *Store) Save(ctx context.Context) (r Saved, err error) {
 
 // stopped names the reason when it was the time limit or the user, and not git.
 func (s *Store) stopped(err error) error {
+	if s.ctx == nil {
+		return err
+	}
 	switch c := s.ctx.Err(); {
 	case errors.Is(c, context.DeadlineExceeded):
 		return errors.New("it took too long")

@@ -94,9 +94,10 @@ func workspaceListCmd(d deps) *cobra.Command {
 				fmt.Fprintf(tw, "%s\t%s\t%s\n", orNone(nonEmpty(f.Path)), f.State, f.File)
 			}
 			dirs, _ := filepath.Glob(filepath.Join(p.StateDir, "workspaces", "*", "path"))
+			var total [3]uint64
 			for i, f := range dirs {
 				if i == 0 {
-					fmt.Fprintln(tw, "\nPROJECT\tSTATE\tREVIEW RECORD\tHELD FOLDERS")
+					fmt.Fprintln(tw, "\nPROJECT\tSTATE\tREVIEW RECORD\tHELD FOLDERS\tSNAPSHOTS")
 				}
 				b, _ := os.ReadFile(f)
 				state := "ok"
@@ -104,7 +105,15 @@ func workspaceListCmd(d deps) *cobra.Command {
 					state = "missing"
 				}
 				dir := filepath.Dir(f)
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", printable(string(b)), state, humanBytes(treeSize(filepath.Join(dir, "review"))), humanBytes(treeSize(filepath.Join(dir, "held"))))
+				var size [3]uint64
+				for i, n := range []string{"review", "held", "snapshots"} {
+					size[i] = treeSize(filepath.Join(dir, n))
+					total[i] += size[i]
+				}
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", printable(string(b)), state, humanBytes(size[0]), humanBytes(size[1]), humanBytes(size[2]))
+			}
+			if len(dirs) > 0 {
+				fmt.Fprintf(tw, "total\t\t%s\t%s\t%s\n", humanBytes(total[0]), humanBytes(total[1]), humanBytes(total[2]))
 			}
 			return tw.Flush()
 		},
