@@ -14,9 +14,9 @@ widened by default and nothing needs a restart. Grants are made by you from outs
 inside the terminal, never by the agent.
 
 > **Status:** Phase 1 is in progress. Sessions, the sandbox baseline, resource limits, attaching a terminal to the
-> agent, hot mounts, port grants, home profiles and the egress policy (levels, lists, runtime changes and visible
-> refusals) work. The named provider sets that fill the `tool` level for each tool (`egress-providers`) are the next
-> change and are not built yet.
+> agent, hot mounts, port grants, home profiles, the egress policy, provider sets, the workspace guard, review, snapshots
+> and `isolait whoami` work. The hosts in the provider sets come from the tools' documentation; they are not yet checked
+> against recordings of real sessions.
 
 - [Security audit and tech stack](#security-audit-and-tech-stack)
 - [What it can do](#what-it-can-do)
@@ -46,6 +46,8 @@ gVisor netstack in a separate per-session process; systemd user scopes for resou
 
 - **Hot mounts.** Add and remove directories (read-write or read-only) while the agent runs. Protected paths
   (home, isolait's own directories) are refused and the live mount table is verified after every change.
+- **A way back.** Each start saves the project's files and unpushed commits outside the sandbox, so work the agent deletes
+  can be restored. See [A way back](#a-way-back).
 - **Port grants.** Let the sandbox reach one host TCP port on `127.0.0.1` (a dev server, a database), then close
   it again, without a restart.
 - **Network egress.** Outbound TCP and DNS through a userspace network stack under a per-session policy. By default
@@ -62,7 +64,7 @@ Install first (see [Install](#install)).
 
 These examples are run by the test suite as written, from a script (so, not from a terminal: `start` then runs the
 agent detached and does not attach; in a terminal it attaches, see [Attach, detach and exec](#attach-detach-and-exec)).
-`<sid>` is the session id, `<dir>` the project directory (one that git tracks) and `<age>` how long the session has been up.
+`<sid>` is the session id, `<dir>` the project directory (one that git tracks) `<size>` a size, and `<age>` how long the session has been up.
 
 ```console
 $ isolait start sh
@@ -71,6 +73,9 @@ egress: tool + 0 allowed, 0 denied
 egress: provider anthropic (from profile default)
 egress: provider openrouter (from profile default)
 recording the project's present state for `isolait review`
+snapshot: saving the project's files for the first time; this may take up to 2m, Ctrl-C skips it
+snapshot: saved, <size> on disk; `isolait workspace list` shows the size for each project, `isolait workspace forget` deletes them, snapshots = "off" in `isolait workspace edit` turns them off
+snapshot: no remote has this project's history, so all of it was copied
 started <sid> (detached)
 $ isolait list
 ID     STATE     PROFILE          WORKSPACES  AGE
@@ -86,7 +91,7 @@ mounts
   /workspaces/api  rw  (<dir>)
 tool roots  none
 ports       none
-env         HOME, LANG, LOGNAME, PATH, USER
+env         HOME, ISOLAIT, ISOLAIT_ENV, ISOLAIT_SESSION, LANG, LOGNAME, PATH, USER
 egress      tool + 0 allowed, 0 denied
 read-only   /workspaces/api/.git/config, /workspaces/api/.git/hooks
 review      /workspaces/api: nothing changed since the last review
@@ -111,7 +116,7 @@ before the agent command:
 | `--profile NAME` | Run in the home profile `NAME` (default `default`); the profile's live home is the sandbox home. Manage profiles with `isolait profile list`, `show`, `path`, `create`, `edit` and `delete` |
 | `--no-review` | Do not record the project before its first session (see [Reviewing what the agent changed](#reviewing-what-the-agent-changed)); everything in it then counts as not reviewed until you accept it |
 | `--ephemeral` | Run in a throwaway home seeded from the profile's declared part; it is removed when the session ends and the profile's live home is never touched |
-| `--egress LEVEL` | Network level for this session: `tool` (the default: only what the tool needs), `safe`, `internet` or `lan` (see docs/config.md) |
+| `--egress LEVEL` | Network level for this session: `tool` (the default: only what the tool needs), `safe`, `internet`, `lan`, or `learn` to record what a tool needs (see docs/config.md) |
 | `--egress-allow ENTRY` | Allow a host name (`example.com`, `*.example.com`), an address or a CIDR range for this session (repeatable) |
 | `--egress-provider NAME` | Select a named endpoint set (`isolait egress providers` lists them) for this session (repeatable) |
 | `--egress-record FILE` | With `--egress learn`: also write the session's recording to FILE when it ends (mode 0600) |
@@ -188,8 +193,8 @@ emulator, and does not claim to eliminate terminal injection. Full list: [docs/s
 ### What the agent sees
 
 The starting directory at `/workspaces/<name>` (read-write, or read-only with `--ro`), a read-only system
-(`/usr`, a minimal `/etc`), a private in-memory `/tmp`, a minimal `/dev`, a persistent per-agent home under
-`$XDG_STATE_HOME/isolait/homes/<agent>`, the agent's own install root read-only, and an explicit environment
+(`/usr`, a minimal `/etc`), a private in-memory `/tmp`, a minimal `/dev`, a persistent home for the profile under
+`$XDG_STATE_HOME/isolait/profiles/NAME/home` (see [Profiles](#profiles)), the agent's own install root read-only, and an explicit environment
 (`HOME`, `USER`, `LOGNAME`, `PATH`, the locale and what you pass with `--env`). Your real home, `~/.ssh` and
 every other host path are not there. Hardening: no capabilities, new user, pid, ipc, uts, cgroup and network
 namespaces, nested user namespaces blocked unless `--allow-userns`. A session lives exactly as long as its agent
@@ -201,6 +206,28 @@ runtimes fall back to epoll, and `/proc/keys` is masked. `perf` and `bpftrace` d
 result GPU compute does not work in a session. Agents installed as launcher scripts are followed; `isolait stop` ends a session and
 `isolait kill-server` ends every session. The full list, launcher-script rules and startup failure behaviour are in
 [docs/sandbox-internals.md](docs/sandbox-internals.md).
+
+### What the agent knows
+
+An agent that does not know about the sandbox takes a refusal for a bug and looks for a way around it. So every session
+has a read-only directory `/isolait/env` that says what is granted, always current, and `isolait whoami` to read it:
+
+```
+isolait whoami                              # mounts, guarded files, open ports, network policy
+isolait whoami check port 3000              # granted or not, and the exact command that would grant it
+isolait whoami check host registry.npmjs.org
+isolait whoami check path .git/config       # --json for all of them
+```
+
+`check` exits 0 when the target is granted, 1 when it is not and 2 when it cannot say. You can run the same commands in the
+leader prompt. The agent can only read: it stops and gives you the command, and you type it. `/isolait/env/denied.json`
+lists what the network policy refused. The files name nothing of your host: no source paths, no variables, no reasons.
+The allowed hosts include those of a `*_BASE_URL` that you passed in.
+
+Claude Code and OpenCode are told to do this by a short text in the sandbox's `/etc` (`/etc/claude-code/CLAUDE.md`,
+`/etc/opencode/opencode.json`), which they read in addition to your own instructions. Nothing is written to a home or a
+project. For another agent, link the text in its instructions: `/isolait/env/AGENTS.md`. `agent_notes = false` in a profile,
+your policy file or the global config leaves the two files in `/etc` out.
 
 ### Mounting more directories
 
@@ -279,10 +306,17 @@ The limits:
   projects on the Linux filesystem.
 - Build files and scripts stay writable, because editing them is the agent's work. Read the diff before you run them.
 
-**Do you still need a guard inside the agent?** Shell linters and permission prompts try to judge each command. At the
-level `tool`, without secrets passed in, the sandbox makes most of that unnecessary: what a command can reach is limited
-whatever the command is. One kind still helps: nothing here stops the agent from deleting work inside the project, so
-commit often or keep a rule against that.
+**Do you still need a guard inside the agent?** Permission prompts, the agent's own sandbox and shell linters try to judge
+each command. Here the environment is the limit, whatever the command is. At the level `tool`, without secrets passed in, in
+a project that git tracks, you can turn them off ([how](#an-agent-without-permission-prompts)). If the start saved a
+snapshot, deleted work can be [brought back](#a-way-back) as it was at the start of the session, not what was made during it. isolait does not stop:
+
+- the use of a token or key that you passed in, or that the agent has in its home, for whatever that key allows;
+- data sent to a host that is allowed: the model's own API, and at `safe` also GitHub and the package registries;
+- the connectors of your Claude account (mail, documents, chat) when `mcp-proxy.anthropic.com` is allowed. They run on
+  Anthropic's side, out of reach of any policy here. At `tool` it is not, unless you add it;
+- code that nobody reviews: what the agent writes into your project runs on your machine when you run it. Use
+  [`isolait review`](#reviewing-what-the-agent-changed).
 
 ### Reviewing what the agent changed
 
@@ -312,6 +346,35 @@ seconds longer, because every file is read once; `--no-review` leaves the record
 The record is in `~/.local/state/isolait/workspaces/`, a few megabytes for a project of a gigabyte. It holds copies only of
 files that your repository does not have, uncommitted work for example.
 
+### A way back
+
+The agent may delete anything in the project, `.git` included. So before it runs, each start (and each read-write `mount`)
+saves a snapshot of a project that git tracks, where the sandbox cannot reach it. The last 10 are kept.
+
+```
+isolait workspace snapshots              # the saved states of this project, the newest first
+isolait workspace restore SNAPSHOT DIR   # write one into a new directory, never over the project; needs no network
+```
+
+DIR is then a git repository with the files as they were and your commits; compare it with the project and copy back what you
+need. If the project itself is gone, name it with `--project`.
+
+- **Saved:** the tracked files as they are on disk, new files that git does not ignore, and every commit that no remote has:
+  local branches, a detached `HEAD`, the latest stash. History that a remote has is left out; `git fetch --unshallow` in the
+  restored directory brings it back. A project without a remote is saved with all of its history.
+- **Not saved:** ignored files such as `.env`, submodules and other repositories inside the project (the start names them),
+  older stashes, commits that only a tag names, what is staged as opposed to changed, and everything that happens after the start.
+- **Secrets:** a new file that git does not ignore is saved whatever is in it. Files that a filter changes are saved as they
+  are on disk: decrypted with git-crypt, in full with Git LFS. The snapshots are readable by you alone.
+- **Disk:** a snapshot has to outlive the project's `.git`, so it is a real copy, of about the size of the current files once
+  compressed. A later one adds only what changed. The start says how large the first one is, and when one grows by more than
+  100 MB; `isolait workspace list` shows the size of each project and the total, and `isolait workspace forget DIR` deletes them.
+- **Large projects:** a project with 2 GB of git data or more is not saved, and the start says so. Turn it on for one project
+  with `snapshots = "on"` in `isolait workspace edit`, or change the limit with `snapshots_auto_limit` in the global config.
+  `snapshots = "off"` turns it off, for one project or in the global config for all.
+- **Time:** the first snapshot may take up to 2 minutes and a later one 10 seconds. If that is not enough, or the disk is full,
+  the start warns that there is no way back and goes on.
+
 **Use git, and commit before a session.** Without git there is no review and no way back; the sandbox, the network policy
 and the guarded files work the same. The review makes hiding hard, but it does not judge code: a change that nobody reads
 still runs.
@@ -326,8 +389,8 @@ layer is kept, so the next session sees them again. The start and `isolait statu
 ```
 isolait allow write dist        # shows what is added, replaced and deleted, asks, and copies it to your dist
 isolait deny write dist         # hold it again from here on
-isolait workspace list          # how much space the records and layers of each project take
-isolait workspace forget DIR    # delete both for one project, after asking
+isolait workspace list          # how much space the records, layers and snapshots of each project take
+isolait workspace forget DIR    # delete them for one project, after asking
 ```
 
 After `allow write` the folder is your own one for the rest of the session: later writes reach it directly. For a project
@@ -385,7 +448,7 @@ else is refused and shown.
 | Level | Reaches | Names it resolves |
 |---|---|---|
 | `tool` (default) | the addresses handed out for names in the tool set, and the addresses you allow | only the names in the tool set; any other name gets NXDOMAIN |
-| `safe` | `tool` plus the curated safe set of providers (package registries, GitHub, documentation, search; see Providers below) | the same |
+| `safe` | `tool` plus the curated safe set of providers (package registries, GitHub, documentation, search; see Providers below). Its GitHub and registries can also carry data out | the same |
 | `internet` | any public IPv4 address (the behaviour before this policy) | any name |
 | `lan` | `internet` plus the private ranges (RFC 1918, CGNAT, link-local) | any name |
 
@@ -415,15 +478,21 @@ providers it selects, and nothing else outside `egress_allow`:
 - **The command you run:** the command's name picks providers too, and they are always added: `claude` reaches
   `anthropic`, `codex` `openai`, `gemini` `google-ai`, `opencode` `openrouter`. Override or extend the table per command
   name with `[egress_tool_providers]` in your policy file, a profile or the global config (`aider = ["openrouter"]`); a workspace config
-  cannot change what a command name means.
-- **The safe set:** level `safe` adds the providers marked safe (package registries, GitHub, documentation, search).
+  cannot. It can select one of your profiles, though, and that profile's table then applies.
+- **The safe set:** level `safe` adds the providers marked safe (package registries, GitHub, documentation, search). They are
+  safe to read from, but names are filtered, not actions: with a token, anyone can push or publish through GitHub and the
+  registries, so `safe` can carry data out. For an agent that runs unattended, stay at `tool`.
 - **Base URLs:** a forwarded variable (`--env ANTHROPIC_BASE_URL`) whose value is an `https://` URL adds that URL's host,
-  with a start-line notice. Variables the agent sets inside the sandbox are never read.
+  with a start-line notice. The same goes for the variables that `inherit_env` forwards.
+  Variables the agent sets inside the sandbox are never read.
 - **Your own hosts:** define a provider in the global config (`[egress_provider.corp]`, with `description` and `hosts`),
   or extend a shipped one with more hosts (`[egress_provider.anthropic]` with `hosts`). Profiles and workspace configs
   can select providers by name; only the global config defines them.
 
-No provider includes a host that accepts anonymous writes or serves user content.
+No provider includes a host that accepts anonymous writes or serves user content, with two exceptions. `anthropic` has
+`claude.ai`, which also serves pages that its users share. The `github` set, which is part of `safe`, has
+`raw.githubusercontent.com`, `objects.githubusercontent.com` and `codeload.github.com`: they serve any public repository, and
+git and most installers need them.
 
 **Blocked? Learn once, paste the suggestion.** The shortest path from a denial to a working policy is a recorded run:
 
@@ -644,6 +713,9 @@ egress: tool + 0 allowed, 0 denied
 egress: provider anthropic (from profile work)
 egress: provider openrouter (from profile work)
 recording the project's present state for `isolait review`
+snapshot: saving the project's files for the first time; this may take up to 2m, Ctrl-C skips it
+snapshot: saved, <size> on disk; `isolait workspace list` shows the size for each project, `isolait workspace forget` deletes them, snapshots = "off" in `isolait workspace edit` turns them off
+snapshot: no remote has this project's history, so all of it was copied
 started <sid> (detached)
 $ isolait start --ephemeral --profile personal -d sh
 profile personal (ephemeral)
@@ -654,6 +726,37 @@ started <sid> (detached)
 $ isolait stop <sid>
 stopped <sid>
 ```
+
+#### An agent without permission prompts
+
+Inside isolait an agent can run without asking for each command (what that leaves open is
+[here](#files-your-own-tools-run)). Give it a profile of its own. Never put these settings in your normal home: outside the
+sandbox nothing would guard you. The commands are run by the test suite as written:
+
+```console
+$ isolait profile create noprompts
+created profile noprompts
+$ echo 'egress_deny = ["mcp-proxy.anthropic.com"]' >> "$(isolait profile path noprompts --declared)/profile.toml"
+$ mkdir -p "$(isolait profile path noprompts --declared)"/home/{.claude,.config/opencode}
+$ echo '{"permissions": {"defaultMode": "bypassPermissions"}, "skipDangerousModePermissionPrompt": true, "disableClaudeAiConnectors": true, "sandbox": {"enabled": false}}' > "$(isolait profile path noprompts --declared)/home/.claude/settings.json"
+$ echo '{"permission": "allow"}' > "$(isolait profile path noprompts --declared)/home/.config/opencode/opencode.json"
+$ isolait start --profile noprompts sh
+profile noprompts
+egress: tool + 0 allowed, 1 denied
+egress: provider anthropic (from profile noprompts)
+egress: provider openrouter (from profile noprompts)
+recording the project's present state for `isolait review`
+snapshot: saving the project's files for the first time; this may take up to 2m, Ctrl-C skips it
+snapshot: saved, <size> on disk; `isolait workspace list` shows the size for each project, `isolait workspace forget` deletes them, snapshots = "off" in `isolait workspace edit` turns them off
+snapshot: no remote has this project's history, so all of it was copied
+started <sid> (detached)
+$ isolait stop <sid>
+stopped <sid>
+```
+
+`egress_deny` keeps the agent away from the connectors of your Claude account (mail, documents, chat) at every level. The
+agent can change its own settings, but not this. Then start it with `isolait start --profile noprompts claude` or `opencode`,
+or put `profile = "noprompts"` in the global config. Hooks that guard your normal home are not in this one.
 
 ## Install
 

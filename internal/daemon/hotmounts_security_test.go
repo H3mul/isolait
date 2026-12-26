@@ -132,7 +132,7 @@ func TestRemoveBusyForcedAndSwitch(t *testing.T) {
 	// a process whose working directory is inside the mount keeps it busy
 	run(`cd /workspaces/work && (setsid sleep 300 >/dev/null 2>&1 &) ; sleep 0.3`)
 	err := RemoveMount(e.base, spec.ID, "work", false)
-	if err == nil || !strings.Contains(err.Error(), "in use by sleep") {
+	if err == nil || !strings.Contains(err.Error(), "in use by ") || !strings.Contains(err.Error(), "sleep (pid") { // the shell may still be exiting
 		t.Fatalf("busy remove: %v", err)
 	}
 	if out := run(`cat /workspaces/work/who`); !strings.Contains(out, "a\n") {

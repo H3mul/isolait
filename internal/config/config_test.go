@@ -24,7 +24,9 @@ func TestResolvePrecedenceAndLists(t *testing.T) {
 		InheritPath: true,
 		Limits:      Limits{Pids: 300},
 		Hints:       true,
-		Egress:      EgressConfig{Level: "tool"},
+		AgentNotes:  true,
+		Snapshots:   "auto", SnapshotsAutoLimit: "2G",
+		Egress: EgressConfig{Level: "tool"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v want %+v", got, want)

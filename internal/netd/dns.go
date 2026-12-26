@@ -247,11 +247,7 @@ func (e *Engine) gatewayReply(q []byte) (reply []byte, forward bool) {
 		return nil, true
 	}
 	e.cfg.Logf("refused DNS name %s: %s", name, why)
-	fix := ""
-	if why == "not in the tool set" {
-		fix = "isolait allow egress host:" + name
-	}
-	e.refusals.record("dns", name, why, fix)
+	e.refusals.record("dns", name, why, nameFix(name, why))
 	return nxdomain(q, end), false
 }
 

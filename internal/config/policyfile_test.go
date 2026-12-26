@@ -121,6 +121,9 @@ func TestKeyPlacement(t *testing.T) {
 		"inherit_path":              {`true`, policyOnly},
 		"guard_files":               {`["scripts/run.sh"]`, both},
 		"guard_open":                {`[".git/hooks"]`, policyOnly},
+		"snapshots":                 {`"on"`, policyOnly},
+		"agent_notes":               {`false`, policyOnly},
+		"snapshots_auto_limit":      {`"1G"`, neither},
 		"egress_tool_providers":     {`{ aider = ["openai"] }`, policyOnly},
 		"allow_userns":              {`true`, policyOnly},
 		"inherit_env":               {`true`, policyOnly},
@@ -159,6 +162,22 @@ func TestKeyPlacement(t *testing.T) {
 	check("egress_allow", "egress_allow = [\"192.168.1.50\"]\n", policyOnly)
 	if _, err := ParseWorkspace("committed", []byte("path = \"/ws\"\n")); err == nil {
 		t.Error("a committed config accepts path")
+	}
+}
+
+func TestSnapshotKeys(t *testing.T) {
+	for in, want := range map[string]uint64{"2G": 2 << 30, "1K": 1024, "500M": 500 << 20, "1T": 1 << 40, "7": 7} {
+		if got := Bytes(in); got != want {
+			t.Errorf("%s = %d, want %d", in, got, want)
+		}
+	}
+	for _, bad := range []string{`snapshots = "yes"`, `snapshots_auto_limit = "2 GB"`, `snapshots_auto_limit = "0"`, `snapshots_auto_limit = "50%"`} {
+		if _, err := Parse("global", []byte(bad)); err == nil {
+			t.Errorf("%s is accepted", bad)
+		}
+	}
+	if c := Resolve(Layer{Snapshots: ptr("off")}, Layer{Snapshots: ptr("on")}); c.Snapshots != "on" || c.SnapshotsAutoLimit != "2G" {
+		t.Errorf("%+v", c)
 	}
 }
 

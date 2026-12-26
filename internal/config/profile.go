@@ -13,11 +13,11 @@ import (
 )
 
 // globalOnly are the keys only the user's global config may carry: they describe the host or the user, not a project.
-var globalOnly = []string{"leader", "allow_sensitive_link", "hints", "egress_allow_wildcards_ok", "egress_provider"}
+var globalOnly = []string{"leader", "allow_sensitive_link", "hints", "egress_allow_wildcards_ok", "egress_provider", "snapshots_auto_limit"}
 
-// userOnly are the keys that weaken isolation for one project: the global config and the user's policy file for that
+// userOnly are the keys that weaken isolation for one project, or decide about the user's way back: the global config and the user's policy file for that
 // project may set them, a profile and a committed config never.
-var userOnly = []string{"allow_userns", "inherit_env", "guard_open"}
+var userOnly = []string{"allow_userns", "inherit_env", "guard_open", "snapshots"}
 
 // refuseGlobalOnly fails when top, a decoded file, sets a global-only key.
 func refuseGlobalOnly(src string, top map[string]any) error {
@@ -45,6 +45,7 @@ type profileToml struct {
 	EgressAllow []string     `toml:"egress_allow"`
 	EgressDeny  []string     `toml:"egress_deny"`
 	GuardFiles  []string     `toml:"guard_files"`
+	AgentNotes  *bool        `toml:"agent_notes"`
 
 	EgressProviders     []string            `toml:"egress_providers"`
 	EgressToolProviders map[string][]string `toml:"egress_tool_providers"`
@@ -94,7 +95,7 @@ func ParseProfile(src string, data []byte) (ProfileFile, error) {
 	}
 	bad := func(key, why string) error { return fmt.Errorf("%s: key %q: %s", src, key, why) }
 	pf := ProfileFile{Settings: Layer{Env: t.Env, Tools: t.Tools, InheritPath: t.InheritPath, Limits: t.Limits,
-		Egress: t.Egress, EgressAllow: t.EgressAllow, EgressDeny: t.EgressDeny, GuardFiles: t.GuardFiles,
+		Egress: t.Egress, EgressAllow: t.EgressAllow, EgressDeny: t.EgressDeny, GuardFiles: t.GuardFiles, AgentNotes: t.AgentNotes,
 		EgressProviders: t.EgressProviders, EgressToolProviders: t.EgressToolProviders}}
 	if err := pf.Settings.validate(src); err != nil {
 		return ProfileFile{}, err

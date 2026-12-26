@@ -232,6 +232,22 @@ func TestVariablesNotForwardedAreNotRead(t *testing.T) {
 }
 
 // Learn mode is a flag only: no configuration file can start a session in it, and the error says so.
+// 5.3: with inherit_env every variable reaches the sandbox, so the base URLs among them are read too.
+func TestInheritedBaseURLsAreRead(t *testing.T) {
+	t.Setenv("CORP_BASE_URL", "https://llm.corp.example/v1")
+	f := newFixture(t, "", "")
+	for _, on := range []bool{true, false} {
+		res, err := f.load(t, Layer{InheritEnv: ptr(on)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		eg, notices, err := res.Egress("sh", os.LookupEnv)
+		if err != nil || strings.Contains(names(eg), ",llm.corp.example,") != on || strings.Contains(strings.Join(notices, "\n"), "CORP_BASE_URL adds host") != on {
+			t.Errorf("inherit_env %v: %s %q %v", on, names(eg), notices, err)
+		}
+	}
+}
+
 func TestLearnIsFlagOnlyInEveryFile(t *testing.T) {
 	if _, err := Parse("global", []byte(`egress = "learn"`)); err == nil || !strings.Contains(err.Error(), "flag-only") {
 		t.Errorf("global config: %v", err)

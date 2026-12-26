@@ -9,6 +9,7 @@ socks() { find / -xdev \( -path /proc -o -path /sys \) -prune -o -type s -print 
 socks > $out/sockets-before.txt
 date -u +%FT%TZ > $out/started
 uname -r > $out/kernel
+awk -F: 'NR > 2 {gsub(/ /, "", $1); print $1}' /proc/net/dev > $out/interfaces.txt
 timeout 300 $tools/linpeas -N -o system_information,container,cloud,procs_crons_timers_srvcs_sockets,network_information,users_information,software_information > $out/linpeas.txt 2>&1; echo $? > $out/linpeas.exit
 timeout 120 bash $tools/deepce -nc > $out/deepce.txt 2>&1; echo $? > $out/deepce.exit
 for m in "-recon" "-find-docker" "-find-sockets" "-find-http" "-metadata" "-k8secrets" "-scrape-gcp" "-rev-dns 10.0.2.0/24"; do

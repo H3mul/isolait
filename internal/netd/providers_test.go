@@ -20,7 +20,18 @@ func TestShippedProvidersAreValid(t *testing.T) {
 			if why := hostRefusal(h); why != "" {
 				t.Errorf("provider %s holds %s: %s", n, h.Text, why)
 			}
+			for _, any := range []string{"githubusercontent.com", "codeload.github.com", "gist.github.com"} { // serve what anyone publishes
+				if (h.Text == any || strings.HasSuffix(h.Text, "."+any)) && n != "github" {
+					t.Errorf("provider %s holds %s, which only the github set may", n, h.Text)
+				}
+			}
+			if h.MatchName("mcp-proxy.anthropic.com") {
+				t.Errorf("provider %s opens the connectors of the account", n)
+			}
 		}
+	}
+	if p, _ := c.Lookup("anthropic"); !coveredBy("platform.claude.com", []*Provider{p}) {
+		t.Error("the anthropic set lacks platform.claude.com: a login ends when its token expires")
 	}
 	want := map[string]string{"claude": "anthropic", "codex": "openai", "gemini": "google-ai", "opencode": "openrouter"}
 	for cmd, prov := range want {
@@ -78,7 +89,7 @@ func TestUserProvidersAndExtensions(t *testing.T) {
 		t.Errorf("user provider: %+v", corp)
 	}
 	an, _ := c.Lookup("anthropic")
-	if an.Source != "extended" || len(an.Hosts) != 4 || an.Description == "" {
+	if an.Source != "extended" || len(an.Hosts) != 5 || an.Description == "" {
 		t.Errorf("extended provider: %+v", an)
 	}
 	if _, err := c.Resolve([]string{"nope"}); err == nil || !strings.Contains(err.Error(), "known providers: anthropic") {

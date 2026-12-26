@@ -100,10 +100,10 @@ func TestAgentAlreadyInSystemDirs(t *testing.T) {
 	if err != nil {
 		t.Skip("no sh on this host PATH")
 	}
-	if len(b.Roots) != 0 || len(b.Entries) != 0 || slices.Contains(b.PathDirs, "/isolait/bin") {
+	if len(b.Roots) != 0 || len(b.Entries) != 0 {
 		t.Errorf("system agent needs no extra exposure: %+v", b)
 	}
-	for _, d := range b.PathDirs {
+	for _, d := range b.PathDirs[1:] {
 		if !strings.HasPrefix(d, "/usr/") && d != "/bin" && d != "/sbin" {
 			t.Errorf("PATH entry %q is not a system directory", d)
 		}

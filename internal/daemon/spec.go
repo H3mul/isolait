@@ -37,6 +37,8 @@ type Spec struct {
 	Hold               Hold                // the starting workspace's folders that keep what is written in them
 	Egress             config.EgressConfig // the session's egress policy, validated by the CLI and again by the engine
 	AllowUserns        bool
+	Leader             string // the leader key as configured, for the commands the agent is told
+	NoAgentNotes       bool   // agent_notes = false: no instructions for agents under /etc
 	HostHome           string
 	HostPath           string
 	User               string

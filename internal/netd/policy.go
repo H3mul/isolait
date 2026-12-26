@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"syscall"
 )
@@ -393,4 +394,49 @@ func (p *Policy) Control(network, address string, _ syscall.RawConn) error {
 		return fmt.Errorf("cannot parse dial address %q: %w", address, err) // fail closed
 	}
 	return p.Check(ap.Addr())
+}
+
+// Judge says why a policy, given as its level and entries, refuses a host name or an address, or "" when it does not,
+// and the command that would allow it, or "" when none would. It uses the engine's own rules, but cannot know which
+// addresses are the host's or which were handed out for an allowed name.
+func Judge(level string, allow, deny []string, target string) (why, fix string, err error) {
+	s := Settings{}
+	if s.Level, err = ParseLevel(level); err != nil {
+		return "", "", err
+	}
+	for _, l := range []struct {
+		in  []string
+		out *[]Rule
+	}{{allow, &s.Allow}, {deny, &s.Deny}} {
+		for _, e := range l.in {
+			r, err := ParseRule(e)
+			if err != nil {
+				return "", "", err
+			}
+			*l.out = append(*l.out, r)
+		}
+	}
+	t, err := ParseRule(strings.TrimSuffix(strings.ToLower(target), "."))
+	if err != nil {
+		return "", "", err
+	}
+	p, err := NewPolicy(nil, GatewayAddr, s)
+	if err != nil {
+		return "", "", err
+	}
+	if t.IsName() {
+		if t.Wild {
+			return "", "", fmt.Errorf("%s is a pattern; ask about one name", target)
+		}
+		why = p.refusedName(t.Name)
+		return why, nameFix(t.Name, why), nil
+	}
+	if !t.Prefix.IsSingleIP() {
+		return "", "", fmt.Errorf("%s is a range; ask about one address", target)
+	}
+	var b *BlockedError
+	if errors.As(p.Check(t.Prefix.Addr()), &b) {
+		return b.Why, connectFix(b.Addr, b.Why), nil
+	}
+	return "", "", nil
 }

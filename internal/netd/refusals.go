@@ -9,7 +9,7 @@ import (
 )
 
 // maxRefusals bounds the refusal table: the least recently seen entry is dropped to make room. refusalsShown is how many
-// of the most recent a status shows.
+// of the most recent a status shows; `refusals N` asks for another number.
 const (
 	maxRefusals   = 256
 	refusalsShown = 5
@@ -89,6 +89,14 @@ func (t *refusalTable) Recent(n int) []Refusal {
 		out = out[:n]
 	}
 	return out
+}
+
+// nameFix is the command that would allow a refused name, or "" for a denied one.
+func nameFix(name, why string) string {
+	if why != "not in the tool set" {
+		return ""
+	}
+	return "isolait allow egress host:" + name
 }
 
 // connectFix is the command that would allow a refused address, or "" when none would: a deny entry is the user's own

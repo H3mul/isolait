@@ -12,7 +12,7 @@ import (
 // per command basename, one host name per line, a leading "#" for comments.
 const captureDir = "testdata/captures"
 
-// uncoveredCaptureNames checks every capture in dir against the providers its command maps to: a name the mapped
+// uncoveredCaptureNames checks every capture in dir against the providers its command maps to, or against the provider it is named after: a name the mapped
 // providers do not cover, or a name under a user-content platform, is reported. It returns the offending names per
 // command and the number of captures read.
 func uncoveredCaptureNames(dir string, cat *Catalog) (map[string][]string, int, error) {
@@ -28,7 +28,10 @@ func uncoveredCaptureNames(dir string, cat *Catalog) (map[string][]string, int, 
 			return nil, 0, err
 		}
 		var provs []*Provider
-		names, _ := cat.ShippedTools(cmd)
+		names, ok := cat.ShippedTools(cmd)
+		if !ok { // a capture of a tool that is no agent is named after its provider: npm, pypi, github
+			names = []string{cmd}
+		}
 		if ps, err := cat.Resolve(names); err == nil {
 			provs = ps
 		}
@@ -97,8 +100,7 @@ func TestCaptureCheckReportsUncoveredNames(t *testing.T) {
 	if strings.Join(bad["claude"], ",") != "evil.example" {
 		t.Errorf("claude: %v", bad["claude"])
 	}
-	// npm has no row in the tool table, so nothing covers its names: both are reported
-	if strings.Join(bad["npm"], ",") != "foo.github.io,registry.npmjs.org" {
+	if strings.Join(bad["npm"], ",") != "foo.github.io" {
 		t.Errorf("npm: %v", bad["npm"])
 	}
 }

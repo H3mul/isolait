@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"syscall"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/H3mul/isolait/internal/harden"
 )
 
@@ -46,6 +48,8 @@ func seccompDenies() ([]harden.Deny, error) {
 			out = append(out, harden.Deny{Nr: nr, Errno: g.errno})
 		}
 	}
+	// sockets to the hypervisor: the network namespace does not cover them, and on WSL2 the other end is Windows
+	out = append(out, harden.Deny{Nr: syscall.SYS_SOCKET, Errno: syscall.EPERM, Arg: unix.AF_VSOCK})
 	return out, nil
 }
 

@@ -25,6 +25,9 @@ is read: never sub-directories, never directories added later with `isolait moun
 | `inherit_path` | bool | `false` | Add filtered host `PATH` entries to the sandbox `PATH` |
 | `guard_files` | list of paths | none | More files and directories of a project to make read-only in the sandbox, relative to its root (see the README, [Files your own tools run](../README.md#files-your-own-tools-run)) |
 | `guard_open` | list of paths | none | Guarded paths to leave writable and held folders to let out, exactly as listed by `isolait status` but relative to the project's root. Wins over `guard_files`. Global config and policy file only |
+| `agent_notes` | bool | `true` | Tell Claude Code and OpenCode, through their files under `/etc` in the sandbox, to ask `isolait whoami` before they take a refusal for a bug. Not in a workspace config |
+| `snapshots` | string | `auto` | The copy of a git project that each start makes (see the README, [A way back](../README.md#a-way-back)): `auto` saves projects with less git data than `snapshots_auto_limit`, `on` always, `off` never. Global config and policy file only |
+| `snapshots_auto_limit` | string | `"2G"` | Up to how much git data `snapshots = "auto"` saves a project; ignored, untracked and Git LFS files do not count (global config only) |
 | `allow_userns` | bool | `false` | Allow nested user namespaces inside the sandbox (weakens isolation) |
 | `limits.pids` | int | `4096` | Most processes and threads in the whole session (16 to 4194304) |
 | `limits.memory` | string | unset | Memory cap for the whole session: a size such as `"8G"` or a percentage such as `"50%"` |
@@ -51,6 +54,9 @@ inherit_env = false
 inherit_path = false
 guard_files = ["scripts/release.sh"]
 guard_open = []
+agent_notes = true
+snapshots = "auto"
+snapshots_auto_limit = "2G"
 allow_userns = false
 allow_sensitive_link = []
 hints = true
@@ -95,9 +101,9 @@ The start line names the file when one applies.
 |---|---|---|---|---|
 | `env`, `tools`, `limits.*`, `egress` up to `internet`, public `egress_allow`, `egress_deny`, `egress_providers`, `guard_files` | yes | yes | yes | yes |
 | the choice of a profile (`profile`) | yes | yes | no | yes |
-| `egress = "lan"`, private `egress_allow`, `inherit_path`, `egress_tool_providers` | no | yes | yes | yes |
-| `allow_userns`, `inherit_env`, `guard_open` | no | yes | no | yes |
-| `leader`, `hints`, `allow_sensitive_link`, `egress_allow_wildcards_ok`, `egress_provider` | no | no | no | yes |
+| `egress = "lan"`, private `egress_allow`, `inherit_path`, `egress_tool_providers`, `agent_notes` | no | yes | yes | yes |
+| `allow_userns`, `inherit_env`, `guard_open`, `snapshots` | no | yes | no | yes |
+| `leader`, `hints`, `allow_sensitive_link`, `egress_allow_wildcards_ok`, `egress_provider`, `snapshots_auto_limit` | no | no | no | yes |
 
 A key in a file that does not accept it is an error naming the file and the key.
 
@@ -116,6 +122,9 @@ global config directory only, so a repository can never define one:
 - `[[link]]` with `src` (an absolute path, or `~/...`) and `dst` (relative to the home), and `[[merge]]` with `path`
   and `keys`: see the README's Profiles section for what they do and what they refuse.
 
+A profile for an agent that runs without permission prompts is in the README,
+[An agent without permission prompts](../README.md#an-agent-without-permission-prompts).
+
 Which file accepts which key is the table in [Your policy for one project](#your-policy-for-one-project). A profile cannot
 select a profile. A trusted workspace config may select a profile (`profile = "work"`) but may not define profiles,
 `[[link]]` or `[[merge]]` entries, or `extends`; any of them is an error naming the key.
@@ -128,7 +137,8 @@ the global config, then the default.
 
 - `tool` (default): the addresses handed out for names in the tool set, and the addresses you allow. Only names in the
   tool set resolve; any other name gets NXDOMAIN.
-- `safe`: `tool` plus the curated development hosts (supplied by the provider data; until then the same as `tool`).
+- `safe`: `tool` plus the curated development hosts (package registries, GitHub, documentation, search). It can carry data
+  out, for example with a token for GitHub; use `tool` for unattended runs.
 - `internet`: any public IPv4 address, and any name resolves (the behaviour before this policy).
 - `lan`: `internet` plus RFC 1918, CGNAT and link-local ranges.
 
@@ -166,7 +176,8 @@ tool set, so at level `tool` they are reachable and nothing else is. A profile's
 `["anthropic", "openrouter"]` when the profile is created; existing profiles are not changed. The command you run adds
 its own providers from the mapping (`claude` to `anthropic`, `codex` to `openai`, `gemini` to `google-ai`, `opencode` to
 `openrouter`), always. `egress_tool_providers` replaces the mapping for one command name, in a profile or the global
-config only (a workspace config with it is an error: a repository cannot change what a command name means). An empty
+config only (a workspace config with it is an error: a repository cannot change what a command name means, except by selecting one of
+your profiles that does). An empty
 list turns the mapping off for that name. `egress_provider.NAME` defines a provider or extends a shipped one (global
 config only). Defining a provider in a `profile.toml` or a workspace config is an error naming the key.
 

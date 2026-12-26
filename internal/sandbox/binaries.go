@@ -49,6 +49,7 @@ func ResolveBinaries(o BinOptions) (Binaries, error) {
 	for _, d := range SystemDirs {
 		m.add(d) // covers merged-usr symlinks too: their targets are inside /usr
 	}
+	b.PathDirs = []string{AgentLinkDir} // has isolait itself, for `isolait whoami`
 	for _, d := range systemPath {
 		if fi, err := os.Stat(d); err == nil && fi.IsDir() {
 			b.PathDirs = append(b.PathDirs, d)
@@ -69,9 +70,10 @@ func ResolveBinaries(o BinOptions) (Binaries, error) {
 		root := installRoot(resolved)
 		b.bind(m, root)
 		name := filepath.Base(agent)
-		b.Entries = append(b.Entries, plan.Entry{Kind: plan.Symlink, Src: resolved, Dst: AgentLinkDir + "/" + name})
-		b.AgentPath = AgentLinkDir + "/" + name
-		b.PathDirs = append([]string{AgentLinkDir}, b.PathDirs...)
+		if name != "isolait" { // that name is taken
+			b.Entries = append(b.Entries, plan.Entry{Kind: plan.Symlink, Src: resolved, Dst: AgentLinkDir + "/" + name})
+			b.AgentPath = AgentLinkDir + "/" + name
+		}
 	}
 
 	// explicit tools

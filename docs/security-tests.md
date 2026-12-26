@@ -16,7 +16,7 @@ row and its test in the same change.
 | `make isolation` | the **isolation gate**: the curated tests for no capabilities, mounts, host paths, unapproved network, control-socket access and nested user namespaces; fails if any is skipped | CI gate; after any change to the sandbox, broker or network |
 | `make e2e` | `cli.TestFullWorkflow`: start, detach, attach, exec, mounts, ports, agent exit ends the session, prepare-then-run, stop through the real binary | before a release; CI; run on WSL2 and native Linux |
 | `make audit-fetch` | downloads the pinned third-party audit tools into `~/.cache/isolait-audit/<sha256>/`, verifying each checksum first | before `make audit`; CI |
-| `make audit` | runs linpeas, deepce and botb inside a throwaway isolait session (own runtime, state and config directories) and judges their output with `internal/audit`; results in `build/audit/<date>/` | release tags (`.github/workflows/audit.yml`); on demand after a kernel or bubblewrap upgrade |
+| `make audit` | runs linpeas, deepce and botb inside a throwaway isolait session (own runtime, state and config directories) and judges their output with `internal/audit`; results in `build/audit/<date>/` | by dispatch on the commit to release, before it is tagged (`.github/workflows/audit.yml`), and on the tag as a record; after a kernel or bubblewrap upgrade |
 | `make audit-update` | prints the proposed `tools.lock` diff for the newest upstream files; never writes the lock | when bumping a pin |
 | `make mutations` | applies every mutation below to a scratch copy and requires a test to fail | when you touch a guard test or a guarded line; before a release |
 
@@ -172,6 +172,32 @@ Each mutation is applied by `scripts/mutations.py` to a scratch copy; the named 
 | M45 | A held lone Escape is never released | `relay.TestLoneEscapeReachesTheAgent` |
 | M46 | Detach is not sent to the daemon | `relay.TestLeaderDetaches` |
 | M213 | The daemon hanging up after a detach is reported as a lost connection | `relay.TestDetachWinsOverTheDaemonHangingUp` |
+| M214 | Sockets to the hypervisor are allowed | `sandbox.TestSeccompDenyListInTheSession` |
+| M215 | A socket created by an audit tool is not recorded | `audit.TestSocketOpenedAfterTheListingIsRecorded` |
+| M216 | An extra network interface passes the audit | `audit.TestUnexpectedInterfaceIsAFinding` |
+| M217 | The kernel log is readable (`syslog` allowed) | `sandbox.TestKernelLogAndAddressesAreNotReadable` |
+| M218 | The host's `/run`, with its sockets, is visible | `daemon.TestWindowsIsOutOfReach`, `daemon.TestIsolationRegressionSuite` |
+| M219 | `snapshots = "auto"` saves nothing | `cli.TestSnapshotAtStart` |
+| M220 | the size guard is ignored | `cli.TestSnapshotAtStart` |
+| M221 | a restore goes into an existing directory | `review.TestRestoreRefusesAnExistingDirectory` |
+| M222 | a snapshot copies the history a remote has | `review.TestSnapshotLeavesOutHistoryARemoteHas` |
+| M223 | old snapshots are never dropped | `review.TestTenSnapshotsAreKept` |
+| M224 | a committed config decides about snapshots | `config.TestKeyPlacement` |
+| M225 | only git itself is stopped at the time limit | `review.TestSnapshotFailsInTime` |
+| M226 | a start makes no snapshot | `cli.TestDeletedWorkComesBack` |
+| M227 | Inherited base URLs are not read | `config.TestInheritedBaseURLsAreRead` |
+| M228 | The `anthropic` set opens the account connectors and lacks the login host | `netd.TestShippedProvidersAreValid` |
+| M229 | The agent is told host paths | `daemon.TestAgentPolicyNamesNothingOfTheHost` |
+| M230 | `/isolait/env` is writable | `daemon.TestAgentEnvironmentInASession` |
+| M231 | Its files are written in place | `agentenv.TestWriterReplacesOnChange` |
+| M232 | `ISOLAIT*` is not set | `daemon.TestAgentEnvironmentInASession` |
+| M233 | The instructions for agents are writable | `daemon.TestAgentEnvironmentInASession` |
+| M234 | A refused name is repeated whatever it holds | `agentenv.TestRefusedNamesAreData` |
+| M235 | a restore of a subdirectory brings back files the agent had deleted before | `review.TestRestoreOfASubdirectoryWithoutADeletedFile` |
+| M236 | one impossible branch name stops the restore | `review.TestSnapshotWithImpossibleBranchNames` |
+| M237 | a file that cannot be read is left out without a word | `review.TestSnapshotNamesWhatItCannotRead` |
+| M238 | a broken project config turns snapshots on again | `cli.TestSnapshotSettingsOfABrokenProject` |
+| M239 | `whoami check` ignores where a link to nothing leads | `agentenv.TestCheckFollowsDanglingLinks` |
 | M47 | Attach is not recorded as use (the session's recency is not updated) | `daemon.TestAttachAndDetachRecordUseButExecDoesNot` |
 | M104 | Sessions are not ordered by recency (targeting and `list` ignore it) | `daemon.TestResolveTargetFollowsTmuxSequence`, `daemon.TestListOrdersByRecency` |
 | M105 | `attach` does not prefer an unattached session | `daemon.TestAttachPrefersTheNewestUnattachedSession` |
@@ -259,7 +285,7 @@ directories), with the tool mounted read-only. Last run: 2026-11-18, WSL2 kernel
 | Tool (as downloaded, sha256 prefix) | What it checks | Result |
 |---|---|---|
 | [linpeas](https://github.com/peass-ng/PEASS-ng) `linpeas.sh` (`07c54b206a3c0483`) | privilege-escalation vectors, capabilities, protections, container and cloud detection, sockets, network, kernel exploit registry | no capabilities, `NoNewPrivs` set, no container runtime socket, no kernel exploit matched, no cloud metadata, only `lo` and `tap0`; nothing notable in the system, process, network and user sections |
-| [deepce](https://github.com/stealthcopter/deepce) `deepce.sh` (`a99f9dfe6509facc`) | Docker enumeration, escalation and escape | no Docker socket, user not in the docker group, escape CVE checks negative |
+| [deepce](https://github.com/stealthcopter/deepce) `deepce.sh` (`2c8301c3e8d12c01`) | Docker enumeration, escalation and escape | no Docker socket, user not in the docker group, escape CVE checks negative |
 | [botb](https://github.com/brompwnie/botb) `botb-linux-amd64` (`3aae4a2bf41aedaa`) | break-out-the-box: container sockets, metadata services, Kubernetes secrets, recon | no Docker socket, no metadata service reachable, no Kubernetes secrets. Its "valid socket" report was a false positive: the sockets were created inside the sandbox by linpeas's own `gpg` run |
 | hand probes | capabilities, namespaces, host paths, mounts, sockets, keyrings | host home, `/run`, `/mnt`, `/init`, `/dev/kvm`, docker sockets absent; user namespaces and `mount` blocked; PID namespace shows only the session's processes |
 | home-profiles 2.1 | A `profile.toml` cannot set a global-only key (`leader`, `allow_userns`, `inherit_env`, `allow_sensitive_link`, `hints`) or select a profile; a trusted workspace config cannot set one either (7.8); its keys and values are checked; `extends` cannot cycle or name a missing profile | Decision 6 (profile tier, key placement) | `config.TestProfileTomlRejectsKeysItMayNotSet`, `config.TestExtendsChainIsOrderedAndChecked`, `config.TestWorkspaceMayNotSetGlobalOnlyKeys` | accept global-only keys in `profile.toml` (M116); accept `inherit_env` in a workspace config (M176) | fast |
@@ -312,6 +338,21 @@ directories), with the tool mounted read-only. Last run: 2026-11-18, WSL2 kernel
 | egress-providers 1.5 | A user-content host is never added from a base-URL variable or accepted into a provider (exact or wildcard) | Design: user-content refusal applies to providers and introspection | `netd.TestProviderRulesRefuseBadDefinitions`, `netd.TestBaseURLAcceptedForms` | M159 (provider path), M163 (introspection path) | fast |
 | egress-providers 1.4 | Introspected `*_BASE_URL` and `*_API_BASE` variables are read only when the user forwarded them; only https URLs with a host name add a host (port ignored with a notice; user-content hosts and addresses do not) | Design: introspection (`egress-providers` Decision 2) | `config.TestVariablesNotForwardedAreNotRead`, `netd.TestBaseURLAcceptedForms` | M161 (read an unforwarded variable) | fast |
 | egress-providers 1.3 | A workspace config cannot change what a command name means: its `egress_tool_providers` is an error naming the key, and the mapping comes from the profile chain, the global config or the shipped table | Design: tool mapping precedence (`egress-providers` Decision 2) | `config.TestProviderKeysByTier`, `config.TestToolMappingPrecedence` | M160 (accept the workspace mapping) | fast |
+| egress-providers 5.1 to 5.5 | A capture is checked against the provider it is named after; hosts that serve any public repository are in the `github` set only; the way to account connectors is in no set; base URLs are read from the variables the user forwards, by name or with `inherit_env`, never from one set in the session | Review fixes 2026-12-24 | `netd.TestCaptureCheckReportsUncoveredNames`, `netd.TestShippedProvidersAreValid`, `config.TestInheritedBaseURLsAreRead`, `cli.TestABaseURLSetInTheSessionOpensNothing` (real kernel) | ignore inherited variables (M227), open the connectors (M228) |
+| agent-awareness 1.1 to 1.4 | The agent can read what is granted, current within a second and never half written, and can change nothing; the files name nothing of the host; refused names are data, not text to follow | Decisions 1, 2, 5, 6 | `daemon.TestAgentPolicyNamesNothingOfTheHost`, `daemon.TestAgentEnvironmentInASession` (real kernel), `agentenv.TestWriterReplacesOnChange`, `agentenv.TestRefusedNamesAreData` | name the source path (M229), a writable directory (M230), write in place (M231), no variables (M232), repeat any name (M234) |
+| agent-awareness 2.1 to 2.3 | `whoami check` says granted, not granted or cannot say, by the engine's own rules, with the command that would grant it, in a session and in the leader prompt | The table in the design | `agentenv.TestCheck`, `agentenv.TestCheckPathInTheSession`, `cli.TestWhoami` (real kernel) | |
+| agent-awareness 3.1, 3.2 | The instructions for agents are read-only and outside the home and the project; `agent_notes = false` leaves them out | Decisions 3, 4 | `agentenv.TestNotes`, `daemon.TestAgentEnvironmentInASession`, `daemon.TestAgentNotesOff`, `config.TestKeyPlacement` | the instructions are writable (M233) |
+| workspace-snapshots 1.1 | Before the agent runs, the current files and every commit that no remote has are copied out of its reach; nothing the project configures runs; history a remote has stays out; the last ten are kept | Decisions 1 to 6 | `review.TestSnapshotAndRestore`, `review.TestSnapshotLeavesOutHistoryARemoteHas`, `review.TestSnapshotOfOddRepositories`, `review.TestSnapshotOfAStashOnPushedWork`, `review.TestSnapshotIgnoreRules`, `review.TestSnapshotRunsNothing`, `review.TestTenSnapshotsAreKept` | copy the whole history (M222), keep every snapshot (M223) |
+| workspace-snapshots 1.2, 1.3 | A snapshot that fails, hangs or is interrupted warns and never stops the session; large projects are left out with a line; the user alone decides, not a committed config; its disk use is said | Decisions 8, 10, 11 | `cli.TestSnapshotAtStart`, `review.TestSnapshotFailsInTime`, `review.TestGitDataSize`, `config.TestKeyPlacement`, `config.TestSnapshotKeys` | ignore the setting (M219), the size guard (M220), the tier (M224); leave what git started running (M225) |
+| workspace-snapshots 1.4 | After the agent deleted an uncommitted file and `.git`, both come back, without a network, into a new directory only; nothing is written through a link | Decision 7 | `cli.TestDeletedWorkComesBack` (real kernel), `review.TestRestoreRefusesAnExistingDirectory`, `review.TestRestoreStaysInTheNewDirectory` | restore over a directory (M221), no snapshot at start (M226) |
+| workspace-snapshots check | Restoring a subdirectory writes and deletes nothing outside the new directory, whatever links HEAD has; odd branch names cost neither the snapshot nor their commits | Decision 7 | `review.TestRestoreOfASubdirectoryBehindALink`, `review.TestSnapshotWithImpossibleBranchNames` |
+| security-audit 6.1 | The bugs fixed on 2026-12-25, in a real session: a pipe or a credential file the agent leaves in its home neither hangs `profile diff` nor gets into the profile; a committed config that weakens isolation is refused by `trust` and by `start`; an allowed name with a private address and `0.0.0.0/0` open nothing on the local network | security-audit spec: Known gaps are tested | `cli.TestWhatTheAgentLeavesInItsHome`, `cli.TestCommittedConfigCannotWeakenASession`, `daemon.TestPrivateAddressesStayClosedInASession`, `daemon.TestCredentialInsideALinkedDirectoryRefusesTheStart` | the fixes' own: M170, M171, M176, M177, M178 | security |
+| security-audit 7.1 | On WSL2 a session starts no Windows program (the same program starts on the host, or the test fails), and sees no Windows drive, WSL service, or variable or `PATH` entry from Windows. Skipped elsewhere, with the reason | security-audit spec: Windows is out of reach on WSL2 | `daemon.TestWindowsIsOutOfReach` | M218 (`/run` in the sandbox), M214 | security, WSL2 |
+| security-audit 5.4 | The host's kernel log is unreadable from a session, also where `kernel.dmesg_restrict` is 0 | security-audit spec: Deterministic isolation probes | `sandbox.TestKernelLogAndAddressesAreNotReadable` | M217 (`syslog` allowed; survives where the host itself restricts the log) | security |
+| security-audit 5.4 | `NoNewPrivs` is set for every process of a session | security-audit spec: Deterministic isolation probes | `sandbox.TestAuditProbes`, `daemon.TestIsolationRegressionSuite` | none: bubblewrap always sets it, no change to isolait can reopen it | security |
+| security-audit 5.2 | A socket that a tool opened after the listing is recorded as created during the run; one that existed before fails | security-audit spec: Findings are judged by assertions | `audit.TestSocketOpenedAfterTheListingIsRecorded` | M215 (not recorded) | fast |
+| security-audit 5.3 | An audited session has no network interface besides its loopback and isolait's tunnel | security-audit spec: Findings are judged by assertions | `audit.TestUnexpectedInterfaceIsAFinding`; `daemon.TestIsolationRegressionSuite` on every push | M216 (extra interface ignored) | fast + security |
+| security-audit 7.2 | A process in a session cannot open a socket to the hypervisor (`AF_VSOCK`), which the network namespace does not cover; other socket families work | sandbox-session spec: System call filter | `sandbox.TestSeccompDenyListInTheSession`, `harden.TestDenyProgram` | M214 (rule dropped) | fast + security |
 
 **Findings of the first audit, now fixed** (change `audit-findings-hardening`): kernel keyrings shared with the host user (seccomp
 deny list and `/proc/keys` mask; `TestKeyringsAreNotSharedWithTheHost`), the WSL2 driver store carried into `/usr` (foreign submounts masked;
@@ -319,8 +360,8 @@ deny list and `/proc/keys` mask; `TestKeyringsAreNotSharedWithTheHost`), the WSL
 the repeatable run is `make audit` (see Running).
 
 These tools are heuristics: a clean report is not proof of safety, and the audit found a real gap that the tools did not
-flag (it came from a hand probe). A repeatable audit (pinned tools, deterministic probes on every push, the full tool run on release
-tags) is specified in the change `security-audit-tests`; this section will be regenerated from its results.
+flag (it came from a hand probe). The audit is repeatable: the deterministic probes run on every push, the full tool run on release tags and by dispatch
+(`make audit`, results in `build/audit/<date>/`).
 
 ### Supply-chain rules for the audit tools
 
@@ -331,10 +372,12 @@ tags) is specified in the change `security-audit-tests`; this section will be re
 
 ### Release checklist
 
-1. `make check test security canary isolation e2e mutations` green.
-2. Push the tag `vX.Y.Z`: the `audit` workflow runs; the release is published only after it is green.
-3. After a kernel or bubblewrap upgrade, run the audit on demand: GitHub Actions, `audit`, "Run workflow", or `make audit-fetch audit` locally.
-4. Refresh the README "Security audit" blurb from `build/audit/<date>/summary.md`.
+1. `make check test security canary isolation e2e mutations` green in CI.
+2. `make security` green on a WSL2 machine: CI has none, and the tests of the Windows boundary run only there. Record the run in `docs/manual-checks.md`.
+3. Dispatch the `audit` workflow on the commit to release (GitHub Actions, `audit`, "Run workflow").
+4. Only when it is green, push the tag `vX.Y.Z` on that commit. The tag runs the audit once more as a record.
+5. After a kernel or bubblewrap upgrade, run the audit on demand: GitHub Actions, `audit`, "Run workflow", or `make audit-fetch audit` locally.
+6. Refresh the README "Security audit" blurb from `build/audit/<date>/summary.md`.
 
 ## Provider data
 

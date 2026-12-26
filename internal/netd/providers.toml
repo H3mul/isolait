@@ -1,13 +1,18 @@
 # Shipped provider endpoint sets, embedded in the binary (internal/netd/providers.go). Each host below is a design
 # target: none has been verified by a learn-mode capture yet (egress-providers task 1.2). Every such host is marked
 # UNVERIFIED so a reader can tell it apart from a captured one. Hosts that accept anonymous writes or serve
-# user-generated content are not on any list (see docs/security-tests.md, "Provider data").
+# user-generated content are not on any list (see docs/security-tests.md, "Provider data"), with one exception: raw.githubusercontent.com,
+# objects.githubusercontent.com and codeload.github.com in the github set serve any public repository. Git and most
+# installers need them. They are allowed in that set only (netd.TestShippedProvidersAreValid).
 #
 # safe = true puts the provider in the curated safe set, which the level `safe` adds to the tool set.
 
 [provider.anthropic]
 description = "Claude API, login and (if enabled) telemetry"
-hosts = ["api.anthropic.com", "console.anthropic.com", "claude.ai"] # UNVERIFIED
+# platform.claude.com is where Claude Code exchanges and refreshes its tokens (its network page, read 2026-12-25).
+# mcp-proxy.anthropic.com is left out on purpose: it leads to the connectors of the account (mail, documents, chat), which
+# are beyond the reach of this policy. Whoever needs them adds the host.
+hosts = ["api.anthropic.com", "console.anthropic.com", "platform.claude.com", "claude.ai"] # UNVERIFIED
 safe = false
 
 [provider.openai]
@@ -26,7 +31,7 @@ hosts = ["generativelanguage.googleapis.com"] # UNVERIFIED
 safe = false
 
 [provider.github]
-description = "GitHub read access: repositories, archives and release downloads (no push)"
+description = "GitHub: repositories, archives and release downloads; with a token also pushes and everything else"
 hosts = ["github.com", "api.github.com", "raw.githubusercontent.com", "codeload.github.com", "objects.githubusercontent.com"] # UNVERIFIED
 safe = true
 

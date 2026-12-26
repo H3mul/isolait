@@ -38,6 +38,8 @@ type Spec struct {
 	InitExe     string   // host path of the isolait binary, bound read-only at /isolait/init as the init shim
 	InitArgs    []string // arguments after /isolait/init (default: init)
 	Bwrap       string   // path to bwrap; empty means look it up on PATH
+	EnvDir      string   // host directory bound read-only at /isolait/env: what the agent may know about the session
+	NotesDir    string   // host directory with the instructions for agents, bound below /etc; empty means none
 	ResolvConf  string   // host path of the generated resolver config bound at /etc/resolv.conf; empty means none
 
 	// OnNetns, when set, makes the sandbox wait (bwrap --block-fd) after its namespaces exist and before it sets
@@ -129,8 +131,22 @@ func BuildPlan(s Spec) (*plan.Plan, error) {
 		}
 	}
 	if s.InitExe != "" {
-		if err := add(plan.Entry{Kind: plan.RoBind, Src: s.InitExe, Dst: InitPath}); err != nil {
+		for _, e := range []plan.Entry{{Kind: plan.RoBind, Src: s.InitExe, Dst: InitPath}, {Kind: plan.Symlink, Src: InitPath, Dst: AgentLinkDir + "/isolait"}} {
+			if err := add(e); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if s.EnvDir != "" {
+		if err := add(plan.Entry{Kind: plan.RoBind, Src: s.EnvDir, Dst: "/isolait/env"}); err != nil {
 			return nil, err
+		}
+	}
+	if s.NotesDir != "" { // whole directories: the agent can neither replace a file nor add one
+		for _, d := range []string{"claude-code", "opencode"} {
+			if err := add(plan.Entry{Kind: plan.RoBind, Src: filepath.Join(s.NotesDir, d), Dst: "/etc/" + d}); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if s.ResolvConf != "" {

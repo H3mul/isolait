@@ -293,7 +293,11 @@ func ServeControl(r io.Reader, w io.Writer, f *PortForwarder, eng *Engine) {
 				reply("err refusals are not available here")
 				continue
 			}
-			b, _ := json.Marshal(eng.refusals.Recent(refusalsShown))
+			n := refusalsShown
+			if v, err := strconv.Atoi(arg); err == nil && v > 0 {
+				n = v
+			}
+			b, _ := json.Marshal(eng.refusals.Recent(n))
 			reply("ok %s", b)
 		case "egress-set", "egress-allow", "egress-deny":
 			if eng == nil {
