@@ -16,7 +16,7 @@ row and its test in the same change.
 | `make isolation` | the **isolation gate**: the curated tests for no capabilities, mounts, host paths, unapproved network, control-socket access and nested user namespaces; fails if any is skipped | CI gate; after any change to the sandbox, broker or network |
 | `make e2e` | `cli.TestFullWorkflow`: start, detach, attach, exec, mounts, ports, agent exit ends the session, prepare-then-run, stop through the real binary | before a release; CI; run on WSL2 and native Linux |
 | `make audit-fetch` | downloads the pinned third-party audit tools into `~/.cache/isolait-audit/<sha256>/`, verifying each checksum first | before `make audit`; CI |
-| `make audit` | runs linpeas, deepce and botb inside a throwaway isolait session (own runtime, state and config directories) and judges their output with `internal/audit`; results in `build/audit/<date>/` | release tags (`.github/workflows/audit.yml`); on demand after a kernel or bubblewrap upgrade |
+| `make audit` | runs linpeas, deepce and botb inside a throwaway isolait session (own runtime, state and config directories) and judges their output with `internal/audit`; results in `build/audit/<date>/` | by dispatch on the commit to release, before it is tagged (`.github/workflows/audit.yml`), and on the tag as a record; after a kernel or bubblewrap upgrade |
 | `make audit-update` | prints the proposed `tools.lock` diff for the newest upstream files; never writes the lock | when bumping a pin |
 | `make mutations` | applies every mutation below to a scratch copy and requires a test to fail | when you touch a guard test or a guarded line; before a release |
 
@@ -340,10 +340,12 @@ tags) is specified in the change `security-audit-tests`; this section will be re
 
 ### Release checklist
 
-1. `make check test security canary isolation e2e mutations` green.
-2. Push the tag `vX.Y.Z`: the `audit` workflow runs; the release is published only after it is green.
-3. After a kernel or bubblewrap upgrade, run the audit on demand: GitHub Actions, `audit`, "Run workflow", or `make audit-fetch audit` locally.
-4. Refresh the README "Security audit" blurb from `build/audit/<date>/summary.md`.
+1. `make check test security canary isolation e2e mutations` green in CI.
+2. `make security` green on a WSL2 machine: CI has none, and the tests of the Windows boundary run only there. Record the run in `docs/manual-checks.md`.
+3. Dispatch the `audit` workflow on the commit to release (GitHub Actions, `audit`, "Run workflow").
+4. Only when it is green, push the tag `vX.Y.Z` on that commit. The tag runs the audit once more as a record.
+5. After a kernel or bubblewrap upgrade, run the audit on demand: GitHub Actions, `audit`, "Run workflow", or `make audit-fetch audit` locally.
+6. Refresh the README "Security audit" blurb from `build/audit/<date>/summary.md`.
 
 ## Provider data
 
