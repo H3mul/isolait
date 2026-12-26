@@ -62,6 +62,7 @@ func normalize(lines []string, dir, state string) []string {
 		l = strings.ReplaceAll(l, dir, "<dir>")
 		l = strings.ReplaceAll(l, state, "<state>")
 		l = sidRe.ReplaceAllString(l, "<sid>")
+		l = regexp.MustCompile(`saved, \S+ on disk`).ReplaceAllString(l, "saved, <size> on disk")
 		f := strings.Fields(l)
 		for i, x := range f {
 			if regexp.MustCompile(`^\d+[smhd]$`).MatchString(x) {

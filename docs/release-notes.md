@@ -31,6 +31,10 @@
 
 ### Isolait as the only guard
 
+- **A way back.** Each start saves a snapshot of a git project outside the sandbox: its files and the commits no remote has.
+  New: `isolait workspace snapshots` and `restore`, the keys `snapshots` and `snapshots_auto_limit`. It takes disk space, about
+  the size of the compressed current files per project; projects with 2 GB of git data or more are left out unless you turn
+  it on. The first start in a project takes longer.
 - **Sockets to the hypervisor (`AF_VSOCK`) are refused** in every session. On WSL2 the other end is Windows.
 
 ### Feature: egress providers and learn mode (egress-providers)

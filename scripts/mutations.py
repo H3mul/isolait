@@ -457,6 +457,22 @@ M = [
      './internal/sandbox', 'TestKernelLogAndAddressesAreNotReadable', True, 90),
     ('M218', 'internal/sandbox/baseline.go', '\t\t{Kind: plan.Tmpfs, Dst: "/tmp"},\n', '\t\t{Kind: plan.Tmpfs, Dst: "/tmp"},\n\t\t{Kind: plan.RoBind, Src: "/run", Dst: "/run"},\n',
      './internal/daemon', 'TestWindowsIsOutOfReach|TestIsolationRegressionSuite', True, 90),
+    ('M219', 'internal/cli/snapshot.go', 'if c.Snapshots == "off" {', 'if c.Snapshots != "on" {',
+     './internal/cli', 'TestSnapshotAtStart', False, 90),
+    ('M220', 'internal/cli/snapshot.go', 'c.Snapshots == "auto" && size >= limit', 'c.Snapshots == "never"',
+     './internal/cli', 'TestSnapshotAtStart', False, 90),
+    ('M221', 'internal/review/snapshot.go', 'if err := os.Mkdir(dir, 0o755); err != nil {', 'if err := os.MkdirAll(dir, 0o755); err != nil {',
+     './internal/review', 'TestRestoreRefusesAnExistingDirectory', False, 90),
+    ('M222', 'internal/review/snapshot.go', 'in.WriteString("^" + c + "\\n")', '_ = c',
+     './internal/review', 'TestSnapshotLeavesOutHistoryARemoteHas', False, 90),
+    ('M223', 'internal/review/snapshot.go', '\tif len(old) >= keepSnapshots {', '\tif false {',
+     './internal/review', 'TestTenSnapshotsAreKept', False, 90),
+    ('M224', 'internal/config/profile.go', '"guard_open", "snapshots"}', '"guard_open"}',
+     './internal/config', 'TestKeyPlacement', False, 90),
+    ('M225', 'internal/review/git.go', '\tif s.ctx != nil {\n\t\townGroup(cmd)\n\t}\n', '',
+     './internal/review', 'TestSnapshotFailsInTime', False, 90),
+    ('M226', 'internal/cli/session.go', '\t\t\t\tsaveSnapshot(p, wd, res.Config,', '\t\t\t\tsaveSnapshot(p, wd, config.Config{Snapshots: "off"},',
+     './internal/cli', 'TestDeletedWorkComesBack', True, 90),
 ]
 
 

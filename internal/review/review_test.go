@@ -653,7 +653,7 @@ func TestReviewSpeed(t *testing.T) {
 	for _, step := range []struct {
 		name string
 		do   func()
-	}{{"first record", p.begin}, {"review", func() { p.review() }}, {"review again", func() { p.review() }}, {"done", p.done}} {
+	}{{"first record", p.begin}, {"review", func() { p.review() }}, {"review again", func() { p.review() }}, {"done", p.done}, {"first snapshot", func() { p.save() }}, {"snapshot again", func() { p.save() }}, {"snapshot of a change", func() { p.write("da/new", "x"); p.save() }}} {
 		start := time.Now()
 		step.do()
 		t.Logf("%s: %v, record %.1f MB", step.name, time.Since(start), float64(p.size())/(1<<20))

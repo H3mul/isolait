@@ -46,6 +46,8 @@ gVisor netstack in a separate per-session process; systemd user scopes for resou
 
 - **Hot mounts.** Add and remove directories (read-write or read-only) while the agent runs. Protected paths
   (home, isolait's own directories) are refused and the live mount table is verified after every change.
+- **A way back.** Each start saves the project's files and unpushed commits outside the sandbox, so work the agent deletes
+  can be restored. See [A way back](#a-way-back).
 - **Port grants.** Let the sandbox reach one host TCP port on `127.0.0.1` (a dev server, a database), then close
   it again, without a restart.
 - **Network egress.** Outbound TCP and DNS through a userspace network stack under a per-session policy. By default
@@ -62,7 +64,7 @@ Install first (see [Install](#install)).
 
 These examples are run by the test suite as written, from a script (so, not from a terminal: `start` then runs the
 agent detached and does not attach; in a terminal it attaches, see [Attach, detach and exec](#attach-detach-and-exec)).
-`<sid>` is the session id, `<dir>` the project directory (one that git tracks) and `<age>` how long the session has been up.
+`<sid>` is the session id, `<dir>` the project directory (one that git tracks) `<size>` a size, and `<age>` how long the session has been up.
 
 ```console
 $ isolait start sh
@@ -71,6 +73,9 @@ egress: tool + 0 allowed, 0 denied
 egress: provider anthropic (from profile default)
 egress: provider openrouter (from profile default)
 recording the project's present state for `isolait review`
+snapshot: saving the project's files for the first time; this may take up to 2m, Ctrl-C skips it
+snapshot: saved, <size> on disk; `isolait workspace list` shows the size for each project, `isolait workspace forget` deletes them, snapshots = "off" in `isolait workspace edit` turns them off
+snapshot: no remote has this project's history, so all of it was copied
 started <sid> (detached)
 $ isolait list
 ID     STATE     PROFILE          WORKSPACES  AGE
@@ -281,8 +286,8 @@ The limits:
 
 **Do you still need a guard inside the agent?** Shell linters and permission prompts try to judge each command. At the
 level `tool`, without secrets passed in, the sandbox makes most of that unnecessary: what a command can reach is limited
-whatever the command is. One kind still helps: nothing here stops the agent from deleting work inside the project, so
-commit often or keep a rule against that.
+whatever the command is. One kind still helps: nothing here stops the agent from deleting work inside the project.
+The start saves a snapshot, so what was there then can be [brought back](#a-way-back); work done during the session cannot.
 
 ### Reviewing what the agent changed
 
@@ -312,6 +317,35 @@ seconds longer, because every file is read once; `--no-review` leaves the record
 The record is in `~/.local/state/isolait/workspaces/`, a few megabytes for a project of a gigabyte. It holds copies only of
 files that your repository does not have, uncommitted work for example.
 
+### A way back
+
+The agent may delete anything in the project, `.git` included. So before it runs, each start (and each read-write `mount`)
+saves a snapshot of a project that git tracks, where the sandbox cannot reach it. The last 10 are kept.
+
+```
+isolait workspace snapshots              # the saved states of this project, the newest first
+isolait workspace restore SNAPSHOT DIR   # write one into a new directory, never over the project; needs no network
+```
+
+DIR is then a git repository with the files as they were and your commits; compare it with the project and copy back what you
+need. If the project itself is gone, name it with `--project`.
+
+- **Saved:** the tracked files as they are on disk, new files that git does not ignore, and every commit that no remote has:
+  local branches, a detached `HEAD`, the latest stash. History that a remote has is left out; `git fetch --unshallow` in the
+  restored directory brings it back. A project without a remote is saved with all of its history.
+- **Not saved:** ignored files such as `.env`, submodules and other repositories inside the project (the start names them),
+  older stashes, what is staged as opposed to changed, and everything that happens after the start.
+- **Secrets:** a new file that git does not ignore is saved whatever is in it. Files that a filter changes are saved as they
+  are on disk: decrypted with git-crypt, in full with Git LFS. The snapshots are readable by you alone.
+- **Disk:** a snapshot has to outlive the project's `.git`, so it is a real copy, of about the size of the current files once
+  compressed. A later one adds only what changed. The start says how large the first one is, and when one grows by more than
+  100 MB; `isolait workspace list` shows the size of each project and the total, and `isolait workspace forget DIR` deletes them.
+- **Large projects:** a project with 2 GB of git data or more is not saved, and the start says so. Turn it on for one project
+  with `snapshots = "on"` in `isolait workspace edit`, or change the limit with `snapshots_auto_limit` in the global config.
+  `snapshots = "off"` turns it off, for one project or in the global config for all.
+- **Time:** the first snapshot may take up to 2 minutes and a later one 10 seconds. If that is not enough, or the disk is full,
+  the start warns that there is no way back and goes on.
+
 **Use git, and commit before a session.** Without git there is no review and no way back; the sandbox, the network policy
 and the guarded files work the same. The review makes hiding hard, but it does not judge code: a change that nobody reads
 still runs.
@@ -326,8 +360,8 @@ layer is kept, so the next session sees them again. The start and `isolait statu
 ```
 isolait allow write dist        # shows what is added, replaced and deleted, asks, and copies it to your dist
 isolait deny write dist         # hold it again from here on
-isolait workspace list          # how much space the records and layers of each project take
-isolait workspace forget DIR    # delete both for one project, after asking
+isolait workspace list          # how much space the records, layers and snapshots of each project take
+isolait workspace forget DIR    # delete them for one project, after asking
 ```
 
 After `allow write` the folder is your own one for the rest of the session: later writes reach it directly. For a project
@@ -644,6 +678,9 @@ egress: tool + 0 allowed, 0 denied
 egress: provider anthropic (from profile work)
 egress: provider openrouter (from profile work)
 recording the project's present state for `isolait review`
+snapshot: saving the project's files for the first time; this may take up to 2m, Ctrl-C skips it
+snapshot: saved, <size> on disk; `isolait workspace list` shows the size for each project, `isolait workspace forget` deletes them, snapshots = "off" in `isolait workspace edit` turns them off
+snapshot: no remote has this project's history, so all of it was copied
 started <sid> (detached)
 $ isolait start --ephemeral --profile personal -d sh
 profile personal (ephemeral)

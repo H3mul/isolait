@@ -74,4 +74,6 @@ seccomp filter is isolait's own.
 `ISOLAIT_BENCH=50000 go test -run TestReviewSpeed -v ./internal/review` makes a repository of 50,000 random files (1.1 GB),
 records it and reviews it. Expected: the first record takes a few seconds, a later one less than one.
 
+2026-12-26, same machine: the first snapshot of these files 43 s (1 GB, nothing compresses), a later one 0.12 to 0.17 s.
+
 2026-12-25, WSL2 kernel 6.18.58.1, ext4: first record 5.6 to 6.1 s, later ones 0.85 to 0.95 s, the record 5.4 MB.

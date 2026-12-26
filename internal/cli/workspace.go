@@ -21,7 +21,7 @@ import (
 // repository nor a sandbox can write.
 func workspaceCmd(d deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "workspace", Short: "Manage your own settings for one project, kept outside the project", Args: cobra.NoArgs}
-	cmd.AddCommand(workspaceEditCmd(d), workspaceListCmd(d), workspaceForgetCmd(d))
+	cmd.AddCommand(workspaceEditCmd(d), workspaceListCmd(d), workspaceForgetCmd(d), workspaceSnapshotsCmd(d), workspaceRestoreCmd(d))
 	return cmd
 }
 
@@ -135,9 +135,9 @@ func treeSize(dir string) (n uint64) {
 func workspaceForgetCmd(d deps) *cobra.Command {
 	var yes bool
 	c := &cobra.Command{
-		Use: "forget DIR [--yes]", Short: "Delete what isolait keeps about a project: the review record and the held folders", Args: cobra.ExactArgs(1),
-		Long: "Deletes the review record of the project in DIR and what sessions wrote into its held folders. The project itself and\n" +
-			"your policy file for it stay. The next session records the project as it is then. DIR may be gone already.",
+		Use: "forget DIR [--yes]", Short: "Delete what isolait keeps about a project: the review record, the held folders and the snapshots", Args: cobra.ExactArgs(1),
+		Long: "Deletes the review record of the project in DIR, what sessions wrote into its held folders, and its snapshots. The project\n" +
+			"itself and your policy file for it stay. The next session records the project as it is then. DIR may be gone already.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			p, err := d.paths()
 			if err != nil {
@@ -177,10 +177,10 @@ func workspaceForgetCmd(d deps) *cobra.Command {
 			}
 			w := cmd.OutOrStdout()
 			written, _ := held.Paths(filepath.Join(dir, "held"))
-			fmt.Fprintf(w, "review record  %s\nheld folders   %s  %s\n", humanBytes(treeSize(filepath.Join(dir, "review"))), humanBytes(treeSize(filepath.Join(dir, "held"))),
-				printable(orNone(written)))
+			fmt.Fprintf(w, "review record  %s\nheld folders   %s  %s\nsnapshots      %s\n", humanBytes(treeSize(filepath.Join(dir, "review"))), humanBytes(treeSize(filepath.Join(dir, "held"))),
+				printable(orNone(written)), humanBytes(treeSize(filepath.Join(dir, "snapshots"))))
 			if !yes {
-				if yes, err = ask(cmd, "delete this? Changes that were not reviewed are not listed afterwards."); err != nil {
+				if yes, err = ask(cmd, "delete this? Changes that were not reviewed are not listed afterwards, and no earlier state can be restored."); err != nil {
 					return err
 				}
 				if !yes {

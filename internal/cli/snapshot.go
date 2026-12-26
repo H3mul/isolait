@@ -10,12 +10,14 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"text/tabwriter"
 	"time"
 
 	"github.com/H3mul/isolait/internal/config"
 	"github.com/H3mul/isolait/internal/mounts"
 	"github.com/H3mul/isolait/internal/review"
 	"github.com/H3mul/isolait/internal/trust"
+	"github.com/spf13/cobra"
 )
 
 // how long a start waits for the first snapshot of a project and for a later one, and the growth worth a line
@@ -79,7 +81,7 @@ func saveSnapshot(p config.Paths, dir string, c config.Config, say func(string))
 		return
 	}
 	if l, err := s.Snapshots(); err == nil && len(l) == 0 {
-		say(fmt.Sprintf("snapshot: saving %s for the first time, which may take up to %s; Ctrl-C skips it", dir, strings.TrimSuffix(snapshotFirst.String(), "0s")))
+		say(fmt.Sprintf("snapshot: saving the project's files for the first time; this may take up to %s, Ctrl-C skips it", strings.TrimSuffix(snapshotFirst.String(), "0s")))
 		first, cancel := context.WithTimeout(user, snapshotFirst)
 		defer cancel()
 		ctx = first
@@ -97,13 +99,87 @@ func saveSnapshot(p config.Paths, dir string, c config.Config, say func(string))
 	}
 	switch {
 	case r.First:
-		line := fmt.Sprintf("snapshot: saved, %s on disk, and as much again for every other project; delete it with `isolait workspace forget`, "+
-			"turn snapshots off with snapshots = \"off\" in `isolait workspace edit`", humanBytes(r.Size))
+		say(fmt.Sprintf("snapshot: saved, %s on disk; `isolait workspace list` shows the size for each project, `isolait workspace forget` deletes them, "+
+			"snapshots = \"off\" in `isolait workspace edit` turns them off", humanBytes(r.Size)))
 		if r.NoRemote {
-			line += "; no remote has this project's history, so all of it was copied"
+			say("snapshot: no remote has this project's history, so all of it was copied")
 		}
-		say(line)
 	case r.Added > snapshotGrowth:
 		say(fmt.Sprintf("snapshot: it grew by %s; the largest new files: %s", humanBytes(r.Added), orNone(r.Largest)))
 	}
+}
+
+func workspaceSnapshotsCmd(d deps) *cobra.Command {
+	return &cobra.Command{
+		Use: "snapshots [DIR]", Short: "List the saved states of a project", Args: cobra.MaximumNArgs(1),
+		Long: "Lists the states of the project in DIR (default: the current directory) that starts have saved, the newest first.\n" +
+			"Bring one back with `isolait workspace restore`. DIR may be gone already.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dir := "."
+			if len(args) == 1 {
+				dir = args[0]
+			}
+			p, err := d.paths()
+			if err != nil {
+				return err
+			}
+			s, err := snapshotStore(p, dir)
+			if err != nil {
+				return err
+			}
+			l, err := s.Snapshots()
+			if err != nil {
+				return err
+			}
+			if len(l) == 0 {
+				return fmt.Errorf("there are no snapshots of %s; give the directory a session was started in", dir)
+			}
+			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
+			fmt.Fprintln(tw, "SNAPSHOT\tTAKEN\tHEAD")
+			for _, x := range l {
+				fmt.Fprintf(tw, "%s\t%s\t%s\n", x.ID, x.Taken.Local().Format("2006-01-02 15:04:05"), printable(strings.TrimPrefix(x.Head, "ref: refs/heads/")))
+			}
+			return tw.Flush()
+		},
+	}
+}
+
+func workspaceRestoreCmd(d deps) *cobra.Command {
+	var project string
+	c := &cobra.Command{
+		Use: "restore SNAPSHOT DIR", Short: "Write a saved state of a project into a new directory", Args: cobra.ExactArgs(2),
+		Long: "Writes SNAPSHOT, a name from `isolait workspace snapshots`, into DIR, which must not exist: a git repository with the\n" +
+			"saved commits and the files as they were. The project itself is not changed; compare the two and copy back what you\n" +
+			"need. No network is used.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p, err := d.paths()
+			if err != nil {
+				return err
+			}
+			s, err := snapshotStore(p, project)
+			if err != nil {
+				return err
+			}
+			dir, err := filepath.Abs(args[1])
+			if err != nil {
+				return err
+			}
+			remote, err := s.Restore(args[0], dir)
+			if errors.Is(err, os.ErrExist) {
+				return fmt.Errorf("%s exists already; a snapshot is restored only into a new directory", dir)
+			}
+			if err != nil {
+				return err
+			}
+			w := cmd.OutOrStdout()
+			fmt.Fprintf(w, "restored %s into %s\n", args[0], dir)
+			if len(remote) > 0 {
+				fmt.Fprintf(w, "branches that were not saved, because a remote had all of their commits: %s\n", printable(strings.Join(remote, ", ")))
+			}
+			fmt.Fprintln(w, "history that a remote had is not in it; `git fetch --unshallow` there brings it back")
+			return nil
+		},
+	}
+	c.Flags().StringVar(&project, "project", ".", "the project the snapshot is of")
+	return c
 }
