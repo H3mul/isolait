@@ -39,7 +39,7 @@ func TestWhoami(t *testing.T) {
 			}
 		}
 	}
-	in(0, "command -v isolait claude", "/isolait/bin/isolait", "/isolait/bin/claude")
+	in(0, "command -v isolait && command -v claude", "/isolait/bin/isolait", "/isolait/bin/claude")
 	in(0, "isolait whoami", "session", sid, "mount", "/workspaces/api rw", ".git/config", "ports", "level tool")
 	in(0, "isolait whoami --json", `"schema": 1`)
 	in(1, "isolait whoami check port 39100", "not granted", `after Ctrl-\ and a colon:  allow port 39100`, "isolait allow port 39100 --sid "+sid)
