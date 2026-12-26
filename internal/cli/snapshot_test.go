@@ -24,6 +24,23 @@ func gitProject(t *testing.T, dir string) {
 	}
 }
 
+// A project whose own config is broken does not undo what the user set for all.
+func TestSnapshotSettingsOfABrokenProject(t *testing.T) {
+	root := t.TempDir()
+	p := config.Paths{GlobalDir: filepath.Join(root, "cfg"), StateDir: filepath.Join(root, "state")}
+	os.MkdirAll(p.GlobalDir, 0o755)
+	os.WriteFile(filepath.Join(p.GlobalDir, "config"), []byte("snapshots = \"off\"\n"), 0o644)
+	file, real, err := config.PolicyPath(p.GlobalDir, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(filepath.Dir(file), 0o755)
+	os.WriteFile(file, []byte("path = \""+real+"\"\nnonsense = 1\n"), 0o644)
+	if c := snapshotSettings(p, root); c.Snapshots != "off" {
+		t.Errorf("snapshots = %q", c.Snapshots)
+	}
+}
+
 // workspace-snapshots 1.2, 1.3: when a project is saved, and what a start says about it.
 func TestSnapshotAtStart(t *testing.T) {
 	root := t.TempDir()

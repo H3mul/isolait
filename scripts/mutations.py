@@ -489,6 +489,14 @@ M = [
      './internal/daemon', 'TestAgentEnvironmentInASession', True, 90),
     ('M234', 'internal/agentenv/agentenv.go', 'if !targetRe.MatchString(r.What) {', 'if false {',
      './internal/agentenv', 'TestRefusedNamesAreData', False, 90),
+    ('M235', 'internal/review/snapshot.go', 'if p == x.Sub || strings.HasPrefix(p, x.Sub+"/") {', 'if false {',
+     './internal/review', 'TestRestoreOfASubdirectoryWithoutADeletedFile', False, 90),
+    ('M236', 'internal/review/snapshot.go', 'notes = append(notes, fmt.Sprintf("%s could not be set", what))', 'err = e\n\t\t\tnotes = append(notes, fmt.Sprintf("%s could not be set", what))',
+     './internal/review', 'TestSnapshotWithImpossibleBranchNames', False, 90),
+    ('M237', 'internal/review/scan.go', 'if s.content && (errors.Is(err, unix.EACCES)', 'if false && (errors.Is(err, unix.EACCES)',
+     './internal/review', 'TestSnapshotNamesWhatItCannotRead', False, 90),
+    ('M238', 'internal/cli/snapshot.go', 'if res, err = config.Load(p, "/", ', 'if res, err = config.Load(p, "/", config.Layer{}, trust.Open(p.StateDir)); true {\n\t\t\treturn config.Defaults()\n\t\t}\n\t\tif res, err = config.Load(p, "/", ',
+     './internal/cli', 'TestSnapshotSettingsOfABrokenProject', False, 90),
 ]
 
 

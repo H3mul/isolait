@@ -362,7 +362,7 @@ need. If the project itself is gone, name it with `--project`.
   local branches, a detached `HEAD`, the latest stash. History that a remote has is left out; `git fetch --unshallow` in the
   restored directory brings it back. A project without a remote is saved with all of its history.
 - **Not saved:** ignored files such as `.env`, submodules and other repositories inside the project (the start names them),
-  older stashes, what is staged as opposed to changed, and everything that happens after the start.
+  older stashes, commits that only a tag names, what is staged as opposed to changed, and everything that happens after the start.
 - **Secrets:** a new file that git does not ignore is saved whatever is in it. Files that a filter changes are saved as they
   are on disk: decrypted with git-crypt, in full with Git LFS. The snapshots are readable by you alone.
 - **Disk:** a snapshot has to outlive the project's `.git`, so it is a real copy, of about the size of the current files once

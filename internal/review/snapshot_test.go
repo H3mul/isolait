@@ -45,7 +45,7 @@ func (p *proj) restore() string {
 		p.t.Fatalf("no snapshot: %v", err)
 	}
 	dir := filepath.Join(p.t.TempDir(), "back")
-	if _, err := s.Restore(l[0].ID, dir); err != nil {
+	if _, _, err := s.Restore(l[0].ID, dir); err != nil {
 		p.t.Fatal(err)
 	}
 	return dir
@@ -302,7 +302,7 @@ func TestTenSnapshotsAreKept(t *testing.T) {
 		t.Fatalf("%d snapshots, %v", len(l), err)
 	}
 	d := filepath.Join(t.TempDir(), "x")
-	if _, err := p.snaps().Restore(l[9].ID, d); err != nil {
+	if _, _, err := p.snaps().Restore(l[9].ID, d); err != nil {
 		t.Fatal(err)
 	}
 	p.want(d, map[string]string{"n": "1"})
@@ -313,13 +313,13 @@ func TestRestoreRefusesAnExistingDirectory(t *testing.T) {
 	p.save()
 	l, _ := p.snaps().Snapshots()
 	p.write("a.txt", "present\n")
-	if _, err := p.snaps().Restore(l[0].ID, p.dir); err == nil {
+	if _, _, err := p.snaps().Restore(l[0].ID, p.dir); err == nil {
 		t.Error("restored over the project")
 	}
 	p.want(p.dir, map[string]string{"a.txt": "present\n"})
 	d := filepath.Join(t.TempDir(), "x")
 	for _, id := range []string{"nope", "../x", ""} {
-		if _, err := p.snaps().Restore(id, d); err == nil {
+		if _, _, err := p.snaps().Restore(id, d); err == nil {
 			t.Errorf("snapshot %q restored", id)
 		}
 	}
@@ -392,5 +392,71 @@ func TestSnapshotNamesLargeNewFiles(t *testing.T) {
 	r := p.save()
 	if r.First || r.Added < 3<<20 || len(r.Largest) == 0 || r.Largest[0] != "dump.bin" {
 		t.Errorf("%+v", r)
+	}
+}
+
+// A link in HEAD on the way to the project must not lead the restore out of its directory.
+func TestRestoreOfASubdirectoryBehindALink(t *testing.T) {
+	p := repo(t)
+	out := filepath.Join(p.home, "outside")
+	os.MkdirAll(filepath.Join(out, "b"), 0o755)
+	os.WriteFile(filepath.Join(out, "b/keep"), []byte("keep"), 0o644)
+	os.Symlink(out, filepath.Join(p.dir, "a"))
+	p.write("rest", "r\n")
+	p.git("add", ".")
+	p.git("commit", "-qm", "link")
+	os.Remove(filepath.Join(p.dir, "a"))
+	p.write("a/b/new", "n\n")
+	if _, err := p.snapsAt(filepath.Join(p.dir, "a/b")).Save(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	p.want(p.restore(), map[string]string{"a/b/new": "n\n", "rest": "r\n"})
+	if _, err := os.Stat(filepath.Join(out, "b/keep")); err != nil {
+		t.Error("the restore deleted a file outside its directory")
+	}
+}
+
+// The agent can write any name into .git/refs. It costs neither the snapshot nor the commit.
+func TestSnapshotWithImpossibleBranchNames(t *testing.T) {
+	p := repo(t)
+	p.git("commit", "-q", "--allow-empty", "-m", "odd")
+	odd := p.git("rev-parse", "HEAD")
+	for _, n := range []string{"bad..name", "x y", "x\ndelete refs-snapshots", "ok"} {
+		p.write(".git/refs/heads/"+n, odd+"\n")
+	}
+	p.git("reset", "-q", "--hard", "HEAD~1")
+	if r := p.save(); len(r.Notes) != 0 {
+		t.Errorf("%q", r.Notes)
+	}
+	d := p.restore()
+	if got := p.gitIn(d, "rev-parse", "ok", "refs/isolait/"+odd); got != odd+"\n"+odd {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestSnapshotNamesWhatItCannotRead(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads everything")
+	}
+	p := repo(t)
+	os.Chmod(filepath.Join(p.dir, "src"), 0)
+	defer os.Chmod(filepath.Join(p.dir, "src"), 0o755)
+	if r := p.save(); !strings.Contains(strings.Join(r.Notes, "\n"), "src/b.txt cannot be read") {
+		t.Errorf("%q", r.Notes)
+	}
+}
+
+// A file deleted before the snapshot stays deleted, although HEAD has it.
+func TestRestoreOfASubdirectoryWithoutADeletedFile(t *testing.T) {
+	p := repo(t)
+	p.write("src/gone", "g\n")
+	p.git("add", ".")
+	p.git("commit", "-qm", "gone")
+	os.Remove(filepath.Join(p.dir, "src/gone"))
+	if _, err := p.snapsAt(filepath.Join(p.dir, "src")).Save(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(p.restore(), "src/gone")); err == nil {
+		t.Error("the deleted file is back")
 	}
 }

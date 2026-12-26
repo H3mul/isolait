@@ -241,6 +241,10 @@ func (s *Store) index(idx string, paths []string, now *State) error {
 		}
 		// no symlink on the way: a directory replaced by a link takes the files below it along
 		fd, err := mounts.OpenIn(top, p, unix.O_PATH|unix.O_NOFOLLOW)
+		if s.content && (errors.Is(err, unix.EACCES) || errors.Is(err, unix.EPERM)) {
+			now.Notes = append(now.Notes, s.rel(p)+" cannot be read")
+			continue
+		}
 		if err != nil {
 			remove(p)
 			continue

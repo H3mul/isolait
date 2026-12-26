@@ -42,8 +42,10 @@ func snapshotStore(p config.Paths, dir string) (*review.Store, error) {
 // snapshotSettings are the user's settings for a project that is mounted into a running session.
 func snapshotSettings(p config.Paths, dir string) config.Config {
 	res, err := config.Load(p, dir, config.Layer{}, trust.Open(p.StateDir))
-	if err != nil {
-		return config.Defaults()
+	if err != nil { // the project's own file is broken: what the user set for all projects still counts
+		if res, err = config.Load(p, "/", config.Layer{}, trust.Open(p.StateDir)); err != nil {
+			return config.Defaults()
+		}
 	}
 	return res.Config
 }
@@ -164,7 +166,7 @@ func workspaceRestoreCmd(d deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			remote, err := s.Restore(args[0], dir)
+			remote, notes, err := s.Restore(args[0], dir)
 			if errors.Is(err, os.ErrExist) {
 				return fmt.Errorf("%s exists already; a snapshot is restored only into a new directory", dir)
 			}
@@ -173,6 +175,9 @@ func workspaceRestoreCmd(d deps) *cobra.Command {
 			}
 			w := cmd.OutOrStdout()
 			fmt.Fprintf(w, "restored %s into %s\n", args[0], dir)
+			for _, n := range notes {
+				fmt.Fprintln(w, "warning:", printable(n))
+			}
 			if len(remote) > 0 {
 				fmt.Fprintf(w, "branches that were not saved, because a remote had all of their commits: %s\n", printable(strings.Join(remote, ", ")))
 			}

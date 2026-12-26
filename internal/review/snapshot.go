@@ -36,8 +36,9 @@ type Snapshot struct {
 	ID       string            `json:"-"`
 	Tree     string            `json:"-"` // the files
 	Taken    time.Time         `json:"taken"`
-	Head     string            `json:"head"`     // as in .git/HEAD: a branch ("ref: ...") or a commit
-	Branches map[string]string `json:"branches"` // every local branch; those a remote has are not saved, only named here
+	Commit   string            `json:"commit,omitempty"` // the commit HEAD led to
+	Head     string            `json:"head"`             // as in .git/HEAD: a branch ("ref: ...") or a commit
+	Branches map[string]string `json:"branches"`         // every local branch; those a remote has are not saved, only named here
 	Stash    string            `json:"stash,omitempty"`
 	Remotes  map[string]string `json:"remotes,omitempty"`
 	Sub      string            `json:"sub,omitempty"` // the project within its repository
@@ -143,8 +144,8 @@ func (s *Store) Save(ctx context.Context) (r Saved, err error) {
 	var refs strings.Builder
 	create := func(name, id string) { fmt.Fprintf(&refs, "create %s%s/%s %s\n", snapRefs, now.ID, name, id) }
 	create("files", strings.TrimSpace(string(out)))
-	for name, id := range saved {
-		create(name, id)
+	for _, id := range saved { // named by commit: a branch may have a name that git refuses
+		create("c/"+id, id)
 	}
 	if len(old) >= keepSnapshots {
 		for _, o := range old[keepSnapshots-1:] {
@@ -209,8 +210,8 @@ func (s *Store) remoteURLs() map[string]string {
 }
 
 // saveCommits copies what no remote-tracking branch contains, and HEAD and the stash in any case, each commit with all its files. It
-// returns the names to keep them under.
-func (s *Store) saveCommits(now *Snapshot, r *Saved) (map[string]string, error) {
+// returns the commits to keep.
+func (s *Store) saveCommits(now *Snapshot, r *Saved) ([]string, error) {
 	refs, why := s.refs()
 	if why != "" {
 		return nil, errors.New(strings.ReplaceAll(why, "compared", "read"))
@@ -230,9 +231,10 @@ func (s *Store) saveCommits(now *Snapshot, r *Saved) (map[string]string, error) 
 	}
 	now.Head, now.Stash = refs["HEAD"], id(refs["refs/stash"])
 	head := id(now.Head)
-	tips := map[string]string{} // the name to keep it under -> commit
+	now.Commit = head
+	tips := map[string]bool{}
 	if now.Stash != "" {
-		tips["stash"] = now.Stash
+		tips[now.Stash] = true
 	}
 	var in strings.Builder
 	r.NoRemote = true
@@ -240,13 +242,13 @@ func (s *Store) saveCommits(now *Snapshot, r *Saved) (map[string]string, error) 
 		c := id(v)
 		if b, ok := strings.CutPrefix(name, "refs/heads/"); ok && c != "" {
 			now.Branches[b] = c
-			tips["heads/"+b] = c
+			tips[c] = true
 		} else if strings.HasPrefix(name, "refs/remotes/") && c != "" {
 			r.NoRemote = false
 			in.WriteString("^" + c + "\n")
 		}
 	}
-	for _, c := range tips {
+	for c := range tips {
 		in.WriteString(c + "\n")
 	}
 	now.Whole = r.NoRemote
@@ -339,14 +341,14 @@ func (s *Store) saveCommits(now *Snapshot, r *Saved) (map[string]string, error) 
 		return nil, err
 	}
 
-	keep := map[string]string{}
-	for name, c := range tips {
-		if _, ok := parents[c]; ok {
-			keep[name] = c
-		}
-	}
 	if head != "" {
-		keep["head"] = head
+		tips[head] = true
+	}
+	var keep []string
+	for c := range tips {
+		if _, ok := parents[c]; ok {
+			keep = append(keep, c)
+		}
 	}
 	return keep, nil
 }
@@ -528,14 +530,15 @@ func (s *Store) Snapshots() ([]Snapshot, error) {
 }
 
 // Restore writes the snapshot id into dir, which must not exist, as a repository with the saved commits and the files as
-// they were. It returns the branches that only the remote has.
-func (s *Store) Restore(id, dir string) (remote []string, err error) {
+// they were. It returns the branches that only the remote has, and what
+// could not be named as it was.
+func (s *Store) Restore(id, dir string) (remote, notes []string, err error) {
 	if !snapID.MatchString(id) {
-		return nil, fmt.Errorf("%q is not the name of a snapshot", id)
+		return nil, nil, fmt.Errorf("%q is not the name of a snapshot", id)
 	}
 	l, err := s.Snapshots()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var x Snapshot
 	for _, c := range l {
@@ -544,10 +547,10 @@ func (s *Store) Restore(id, dir string) (remote []string, err error) {
 		}
 	}
 	if x.ID == "" {
-		return nil, fmt.Errorf("there is no snapshot %s", id)
+		return nil, nil, fmt.Errorf("there is no snapshot %s", id)
 	}
 	if err := os.Mkdir(dir, 0o755); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() {
 		if err != nil {
@@ -567,7 +570,7 @@ func (s *Store) Restore(id, dir string) (remote []string, err error) {
 	}
 	format, err := s.bare(nil, "rev-parse", "--show-object-format")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	run := func(index string, args ...string) {
 		if err == nil {
@@ -580,43 +583,52 @@ func (s *Store) Restore(id, dir string) (remote []string, err error) {
 			err = os.WriteFile(filepath.Join(repo, "info/attributes"), []byte(attributes), 0o644) // the bytes as they were saved
 		}
 	}
-	from := snapRefs + id + "/"
-	run("", "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--update-shallow", s.file("repo"), "+"+from+"heads/*:refs/heads/*", "+"+from+"*:refs/isolait/*")
+	run("", "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--update-shallow", s.file("repo"), "+"+snapRefs+id+"/c/*:refs/isolait/*", "+"+snapRefs+id+"/files:refs/isolait/files")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	// the names come from the project, and git may refuse one: that must not cost the user the rest
+	kept := map[string]bool{}
+	name := func(what, commit string, args ...string) {
+		if err != nil {
+			return
+		}
+		if _, e := git("", args...); e != nil {
+			notes = append(notes, fmt.Sprintf("%s could not be set", what))
+			if commit != "" {
+				kept[commit] = true
+				notes[len(notes)-1] += "; its commit is at refs/isolait/" + commit
+			}
+		}
 	}
 	for b, c := range x.Branches {
 		if _, e := git("", "cat-file", "-e", c+"^{commit}"); e != nil {
 			remote = append(remote, b)
 			continue
 		}
-		run("", "update-ref", "refs/heads/"+b, c)
+		name("the branch "+b, c, "update-ref", "refs/heads/"+b, c)
 	}
 	sort.Strings(remote)
 	if x.Stash != "" {
-		run("", "-c", "user.name=isolait", "-c", "user.email=isolait", "stash", "store", "-m", "from the snapshot", x.Stash)
+		name("the stash", x.Stash, "-c", "user.name=isolait", "-c", "user.email=isolait", "stash", "store", "-m", "from the snapshot", x.Stash)
 	}
-	head, _ := git("", "rev-parse", "--verify", "-q", "refs/isolait/head")
 	if b, ok := strings.CutPrefix(x.Head, "ref: "); ok {
-		run("", "symbolic-ref", "HEAD", b)
-	} else if head != "" {
-		run("", "update-ref", "--no-deref", "HEAD", head)
+		name("HEAD", x.Commit, "symbolic-ref", "HEAD", b)
+	} else if x.Commit != "" {
+		name("HEAD", x.Commit, "update-ref", "--no-deref", "HEAD", x.Commit)
 	}
-	for name, url := range x.Remotes {
-		run("", "config", "remote."+name+".url", url)
-		run("", "config", "remote."+name+".fetch", "+refs/heads/*:refs/remotes/"+name+"/*")
+	for n, url := range x.Remotes {
+		name("the remote "+n, "", "config", "remote."+n+".url", url)
+		name("the remote "+n, "", "config", "remote."+n+".fetch", "+refs/heads/*:refs/remotes/"+n+"/*")
 	}
-	if x.Sub != "" && head != "" { // the rest of the repository was not the agent's to change
-		run(tmp, "read-tree", head)
-		run(tmp, "checkout-index", "-a", "-q")
-		if err == nil {
-			err = os.RemoveAll(filepath.Join(dir, x.Sub))
-		}
+	if x.Sub == "" || x.Commit == "" {
+		run(tmp, "read-tree", x.Tree)
+	} else if err == nil { // the rest of the repository, which was not the agent's to change, as in HEAD
+		err = s.mixIndex(tmp, x)
 	}
-	run(tmp, "read-tree", x.Tree)
 	run(tmp, "checkout-index", "-a", "-q")
-	if head != "" {
-		run("", "read-tree", head)
+	if x.Commit != "" {
+		run("", "read-tree", x.Commit)
 		if err == nil {
 			git("", "update-index", "-q", "--refresh") // answers with an error when a file differs, which is the point
 		}
@@ -626,13 +638,41 @@ func (s *Store) Restore(id, dir string) (remote []string, err error) {
 		refs, err = git("", "for-each-ref", "--format=%(refname)", "refs/isolait/")
 	}
 	for _, r := range strings.Fields(refs) {
-		run("", "update-ref", "-d", r)
+		if !kept[strings.TrimPrefix(r, "refs/isolait/")] {
+			run("", "update-ref", "-d", r)
+		}
 	}
 	if err == nil {
 		os.Remove(tmp)
 		err = os.Remove(filepath.Join(repo, "info/attributes"))
 	}
-	return remote, err
+	return remote, notes, err
+}
+
+// mixIndex fills the index idx with HEAD, and with the snapshot instead of HEAD below the project. The files are then
+// written once, into an empty directory: nothing is deleted there, where a link in HEAD could lead out of it.
+func (s *Store) mixIndex(idx string, x Snapshot) error {
+	env := []string{"GIT_DIR=" + s.file("repo"), "GIT_INDEX_FILE=" + idx}
+	if _, _, err := s.command(env, nil, "read-tree", x.Commit); err != nil {
+		return err
+	}
+	listed, _, err := s.command(env, nil, "ls-files", "-z")
+	if err != nil {
+		return err
+	}
+	var in bytes.Buffer
+	for _, p := range split(listed) {
+		if p == x.Sub || strings.HasPrefix(p, x.Sub+"/") {
+			fmt.Fprintf(&in, "0 %s\t%s\x00", strings.Repeat("0", len(x.Commit)), p)
+		}
+	}
+	saved, _, err := s.command(env, nil, "ls-tree", "-r", "-z", x.Tree)
+	if err != nil {
+		return err
+	}
+	in.Write(saved)
+	_, _, err = s.command(env, &in, "update-index", "-z", "--add", "--replace", "--index-info")
+	return err
 }
 
 // git1 prepares one git command as command does, for a pipe between two of them.
