@@ -35,6 +35,11 @@
   New: `isolait workspace snapshots` and `restore`, the keys `snapshots` and `snapshots_auto_limit`. It takes disk space, about
   the size of the compressed current files per project; projects with 2 GB of git data or more are left out unless you turn
   it on. The first start in a project takes longer.
+- **Providers:** `anthropic` has `platform.claude.com`, which Claude Code needs to renew its login. `*_BASE_URL` variables are
+  also read with `inherit_env`. The README now says that `safe` can carry data out and that GitHub's download hosts serve any
+  public repository.
+- **The agent knows the sandbox.** `/isolait/env` and `isolait whoami` say what is granted and which command would grant the
+  rest. Claude Code and OpenCode are told to ask before they take a refusal for a bug; `agent_notes = false` turns that off.
 - **Sockets to the hypervisor (`AF_VSOCK`) are refused** in every session. On WSL2 the other end is Windows.
 
 ### Feature: egress providers and learn mode (egress-providers)

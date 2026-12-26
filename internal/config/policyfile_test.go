@@ -122,6 +122,7 @@ func TestKeyPlacement(t *testing.T) {
 		"guard_files":               {`["scripts/run.sh"]`, both},
 		"guard_open":                {`[".git/hooks"]`, policyOnly},
 		"snapshots":                 {`"on"`, policyOnly},
+		"agent_notes":               {`false`, policyOnly},
 		"snapshots_auto_limit":      {`"1G"`, neither},
 		"egress_tool_providers":     {`{ aider = ["openai"] }`, policyOnly},
 		"allow_userns":              {`true`, policyOnly},

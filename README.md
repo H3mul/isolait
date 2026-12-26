@@ -91,7 +91,7 @@ mounts
   /workspaces/api  rw  (<dir>)
 tool roots  none
 ports       none
-env         HOME, LANG, LOGNAME, PATH, USER
+env         HOME, ISOLAIT, ISOLAIT_ENV, ISOLAIT_SESSION, LANG, LOGNAME, PATH, USER
 egress      tool + 0 allowed, 0 denied
 read-only   /workspaces/api/.git/config, /workspaces/api/.git/hooks
 review      /workspaces/api: nothing changed since the last review
@@ -206,6 +206,27 @@ runtimes fall back to epoll, and `/proc/keys` is masked. `perf` and `bpftrace` d
 result GPU compute does not work in a session. Agents installed as launcher scripts are followed; `isolait stop` ends a session and
 `isolait kill-server` ends every session. The full list, launcher-script rules and startup failure behaviour are in
 [docs/sandbox-internals.md](docs/sandbox-internals.md).
+
+### What the agent knows
+
+An agent that does not know about the sandbox takes a refusal for a bug and looks for a way around it. So every session
+has a read-only directory `/isolait/env` that says what is granted, always current, and `isolait whoami` to read it:
+
+```
+isolait whoami                              # mounts, guarded files, open ports, network policy
+isolait whoami check port 3000              # granted or not, and the exact command that would grant it
+isolait whoami check host registry.npmjs.org
+isolait whoami check path .git/config       # --json for all of them
+```
+
+`check` exits 0 when the target is granted, 1 when it is not and 2 when it cannot say. You can run the same commands in the
+leader prompt. The agent can only read: it stops and gives you the command, and you type it. `/isolait/env/denied.json`
+lists what the network policy refused. The files name nothing of your host: no source paths, no variables, no reasons.
+
+Claude Code and OpenCode are told to do this by a short text in the sandbox's `/etc` (`/etc/claude-code/CLAUDE.md`,
+`/etc/opencode/opencode.json`), which they read in addition to your own instructions. Nothing is written to a home or a
+project. For another agent, link the text in its instructions: `/isolait/env/AGENTS.md`. `agent_notes = false` in a profile,
+your policy file or the global config leaves the two files in `/etc` out.
 
 ### Mounting more directories
 
@@ -419,7 +440,7 @@ else is refused and shown.
 | Level | Reaches | Names it resolves |
 |---|---|---|
 | `tool` (default) | the addresses handed out for names in the tool set, and the addresses you allow | only the names in the tool set; any other name gets NXDOMAIN |
-| `safe` | `tool` plus the curated safe set of providers (package registries, GitHub, documentation, search; see Providers below) | the same |
+| `safe` | `tool` plus the curated safe set of providers (package registries, GitHub, documentation, search; see Providers below). Its GitHub and registries can also carry data out | the same |
 | `internet` | any public IPv4 address (the behaviour before this policy) | any name |
 | `lan` | `internet` plus the private ranges (RFC 1918, CGNAT, link-local) | any name |
 
@@ -449,15 +470,20 @@ providers it selects, and nothing else outside `egress_allow`:
 - **The command you run:** the command's name picks providers too, and they are always added: `claude` reaches
   `anthropic`, `codex` `openai`, `gemini` `google-ai`, `opencode` `openrouter`. Override or extend the table per command
   name with `[egress_tool_providers]` in your policy file, a profile or the global config (`aider = ["openrouter"]`); a workspace config
-  cannot change what a command name means.
-- **The safe set:** level `safe` adds the providers marked safe (package registries, GitHub, documentation, search).
+  cannot. It can select one of your profiles, though, and that profile's table then applies.
+- **The safe set:** level `safe` adds the providers marked safe (package registries, GitHub, documentation, search). They are
+  safe to read from, but names are filtered, not actions: with a token, anyone can push or publish through GitHub and the
+  registries, so `safe` can carry data out. For an agent that runs unattended, stay at `tool`.
 - **Base URLs:** a forwarded variable (`--env ANTHROPIC_BASE_URL`) whose value is an `https://` URL adds that URL's host,
-  with a start-line notice. Variables the agent sets inside the sandbox are never read.
+  with a start-line notice. The same goes for the variables that `inherit_env` forwards.
+  Variables the agent sets inside the sandbox are never read.
 - **Your own hosts:** define a provider in the global config (`[egress_provider.corp]`, with `description` and `hosts`),
   or extend a shipped one with more hosts (`[egress_provider.anthropic]` with `hosts`). Profiles and workspace configs
   can select providers by name; only the global config defines them.
 
-No provider includes a host that accepts anonymous writes or serves user content.
+No provider includes a host that accepts anonymous writes or serves user content, with one exception: the `github` set, which
+is part of `safe`, has `raw.githubusercontent.com`, `objects.githubusercontent.com` and `codeload.github.com`. They serve any
+public repository, and git and most installers need them.
 
 **Blocked? Learn once, paste the suggestion.** The shortest path from a denial to a working policy is a recorded run:
 

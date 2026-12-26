@@ -1,0 +1,241 @@
+// Package agentenv describes a session's policy to the agent inside it: the files in /isolait/env, the answers of
+// `isolait whoami`, and the text that tells an agent to ask. It says what is granted, never what exists on the host.
+package agentenv
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"syscall"
+
+	"github.com/H3mul/isolait/internal/netd"
+)
+
+// Dir is where the files are in the sandbox.
+const Dir = "/isolait/env"
+
+const (
+	schema    = 1
+	maxDenied = 64
+)
+
+// Policy is policy.json. All paths are the sandbox's own.
+type Policy struct {
+	Schema     int             `json:"schema"`
+	Generation int             `json:"generation"` // goes up with every change
+	Updated    string          `json:"updated"`
+	Session    string          `json:"session"`
+	Profile    string          `json:"profile"`
+	Leader     string          `json:"leader"`
+	Mounts     []Mount         `json:"mounts"`
+	Ports      []string        `json:"ports"`
+	Egress     Egress          `json:"egress"`
+	Features   map[string]bool `json:"features"`
+	Limits     Limits          `json:"limits"`
+}
+
+// Mount is one mounted directory; ReadOnly and Held are relative to it.
+type Mount struct {
+	Path     string   `json:"path"`
+	Mode     string   `json:"mode"`
+	ReadOnly []string `json:"read_only,omitempty"`
+	Held     []string `json:"held,omitempty"`
+}
+
+// Egress is the network policy.
+type Egress struct {
+	Level   string   `json:"level"`
+	Allowed []string `json:"allowed"`
+	Denied  []string `json:"denied"`
+}
+
+// Limits are the session's caps; an empty or zero one is not set.
+type Limits struct {
+	Memory string `json:"memory,omitempty"`
+	CPU    string `json:"cpu,omitempty"`
+	Pids   int    `json:"pids,omitempty"`
+}
+
+// Denied is one entry of denied.json.
+type Denied struct {
+	Kind   string `json:"kind"` // host or address
+	Target string `json:"target"`
+	Count  int    `json:"count"`
+	Last   string `json:"last"`
+	Fix    string `json:"fix,omitempty"` // the command for the user, without the word isolait
+}
+
+var targetRe = regexp.MustCompile(`^[A-Za-z0-9._:*/-]{1,253}$`)
+
+// Refused turns the engine's refusals, the most recent first, into the entries of denied.json. The names come from
+// whatever ran in the sandbox: one that is not plainly a name is not repeated and gets no command.
+func Refused(rs []netd.Refusal) []Denied {
+	out := []Denied{}
+	for _, r := range rs[:min(len(rs), maxDenied)] {
+		d := Denied{Kind: "address", Target: r.What, Count: r.Count, Last: r.Last.UTC().Format("2006-01-02T15:04:05Z")}
+		if r.Kind == "dns" {
+			d.Kind = "host"
+		}
+		if !targetRe.MatchString(r.What) {
+			d.Target = "(unprintable)"
+		} else {
+			d.Fix = strings.TrimPrefix(r.Suggest, "isolait ")
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// Load reads policy.json from dir.
+func Load(dir string) (Policy, error) {
+	b, err := os.ReadFile(filepath.Join(dir, "policy.json"))
+	if err != nil {
+		return Policy{}, err
+	}
+	var p Policy
+	if err := json.Unmarshal(b, &p); err != nil {
+		return Policy{}, err
+	}
+	if p.Schema != schema {
+		return Policy{}, fmt.Errorf("policy.json has schema %d, and this isolait knows %d", p.Schema, schema)
+	}
+	return p, nil
+}
+
+// New returns a policy with nothing in it.
+func New() Policy {
+	return Policy{Schema: schema, Mounts: []Mount{}, Ports: []string{}, Egress: Egress{Allowed: []string{}, Denied: []string{}}, Features: map[string]bool{}}
+}
+
+// Answer is what a check found.
+type Answer struct {
+	Granted bool   `json:"granted"`
+	Target  string `json:"target"`
+	Why     string `json:"why"`
+	Fix     string `json:"fix,omitempty"` // the command for the leader prompt; empty when none would help
+}
+
+// Check says whether the policy grants a port, a host or a path. local says that this runs inside the session, where
+// a path can be looked at. An error means that it cannot say.
+func (p Policy) Check(kind, target string, local bool) (Answer, error) {
+	switch kind {
+	case "port":
+		return p.port(target)
+	case "host":
+		return p.host(target)
+	case "path":
+		return p.path(target, local)
+	}
+	return Answer{}, fmt.Errorf("%q is not something to check: use port, host or path", kind)
+}
+
+func (p Policy) port(target string) (Answer, error) {
+	ports, err := netd.ParsePorts(target)
+	if err != nil {
+		return Answer{}, err
+	}
+	for _, n := range ports {
+		if !slices.Contains(p.Ports, fmt.Sprint(n)) {
+			return Answer{Target: target, Why: fmt.Sprintf("port %d of the host is not open to this session", n), Fix: "allow port " + target}, nil
+		}
+	}
+	return Answer{Granted: true, Target: target, Why: "open: connect to 127.0.0.1"}, nil
+}
+
+func (p Policy) host(target string) (Answer, error) {
+	a := Answer{Target: target}
+	if ip, err := netip.ParseAddr(target); target == "localhost" || err == nil && ip.IsLoopback() {
+		a.Why = "that is the sandbox itself; a service on the user's machine is behind a port: isolait whoami check port N"
+		return a, nil
+	}
+	why, fix, err := netd.Judge(p.Egress.Level, p.Egress.Allowed, p.Egress.Denied, target)
+	if err != nil {
+		return a, err
+	}
+	if why == "" {
+		a.Granted, a.Why = true, "the network policy allows it"
+		return a, nil
+	}
+	a.Why, a.Fix = why, strings.TrimPrefix(fix, "isolait ")
+	return a, nil
+}
+
+func (p Policy) path(target string, local bool) (Answer, error) {
+	at := target
+	if !filepath.IsAbs(at) {
+		switch {
+		case local:
+			abs, err := filepath.Abs(at)
+			if err != nil {
+				return Answer{}, err
+			}
+			at = abs
+		case len(p.Mounts) > 0: // the prompt means the directory the session started in, as `allow write` does
+			at = filepath.Join(p.Mounts[0].Path, at)
+		}
+	}
+	at = filepath.Clean(at)
+	if local { // a link is judged by where it leads
+		if r, err := filepath.EvalSymlinks(at); err == nil {
+			at = r
+		} else if r, err := filepath.EvalSymlinks(filepath.Dir(at)); err == nil {
+			at = filepath.Join(r, filepath.Base(at))
+		}
+	}
+	a := Answer{Target: at}
+	for _, m := range p.Mounts {
+		if !within(at, m.Path) {
+			continue
+		}
+		for _, f := range m.ReadOnly {
+			if within(at, m.Path+"/"+f) {
+				a.Why, a.Fix = "it can be read, not written: your user's own tools run or obey this file", "allow write "+quote(m.Path+"/"+f)
+				return a, nil
+			}
+		}
+		if m.Mode != "rw" {
+			a.Why, a.Fix = "it can be read, not written: "+m.Path+" is mounted read-only", "mount <the directory on the host>"
+			return a, nil
+		}
+		for _, f := range m.Held {
+			if within(at, m.Path+"/"+f) {
+				a.Granted, a.Why, a.Fix = true, "it can be written, but the changes stay in the sandbox until the user copies them out", "allow write "+quote(m.Path+"/"+f)
+				return a, nil
+			}
+		}
+		if local && errors.Is(syscall.Access(at, 2), syscall.EROFS) {
+			a.Why = "it can be read, not written: isolait keeps it closed"
+			return a, nil
+		}
+		a.Granted, a.Why = true, "it can be read and written"
+		return a, nil
+	}
+	if local {
+		switch err := syscall.Access(at, 2); err {
+		case nil:
+			a.Granted, a.Why = true, "it can be read and written; it belongs to the sandbox, not to a project of the user"
+			return a, nil
+		case syscall.ENOENT, syscall.ENOTDIR:
+		default:
+			a.Why = "it can be read, not written: it is part of the sandbox's system, which no command opens"
+			return a, nil
+		}
+	}
+	a.Why, a.Fix = "it is not in a mounted directory", "mount <the directory on the host>"
+	return a, nil
+}
+
+func within(p, dir string) bool { return p == dir || strings.HasPrefix(p, dir+"/") }
+
+func quote(s string) string {
+	if regexp.MustCompile(`^[A-Za-z0-9._/@%+=:,-]+$`).MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

@@ -19,8 +19,10 @@ runs in the sandbox:
 - **The agent itself**: its resolved install root (symlinks followed), read-only, and a `/isolait/bin/<name>`
   link so it starts by name. Host `PATH` directories are *not* visible unless you ask (`--inherit-path`, or
   `tools` in the [config](docs/config.md)); symlinks whose targets would not be mounted produce a warning.
-- **An explicit environment**: only `HOME`, `USER`, `LOGNAME`, `PATH`, the locale (`LANG`, `LC_*`, default `LANG=C.UTF-8`), `COLORTERM` and the variables
-  you declare. A host
+- **What is granted**, read-only in `/isolait/env`, and `isolait` itself on the `PATH` for `isolait whoami`
+  (README, [What the agent knows](../README.md#what-the-agent-knows)).
+- **An explicit environment**: only `HOME`, `USER`, `LOGNAME`, `PATH`, the locale (`LANG`, `LC_*`, default `LANG=C.UTF-8`), `COLORTERM`, `ISOLAIT=1`,
+  `ISOLAIT_SESSION`, `ISOLAIT_ENV` and the variables you declare. A host
   secret such as `AWS_SECRET_ACCESS_KEY` is absent unless you pass it.
 
 Hardening: no capabilities, new user, pid, ipc, uts, cgroup and network namespaces, a new terminal session,

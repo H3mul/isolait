@@ -150,8 +150,8 @@ func (n *netEngine) learned() ([]netd.Learned, error) {
 	return r, json.Unmarshal([]byte(out), &r)
 }
 
-func (n *netEngine) refusals() []netd.Refusal {
-	out, err := n.command("refusals")
+func (n *netEngine) refusals(count string) []netd.Refusal {
+	out, err := n.command(strings.TrimSpace("refusals " + count))
 	if err != nil {
 		return nil
 	}

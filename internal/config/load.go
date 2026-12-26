@@ -172,7 +172,7 @@ func ParseWorkspace(src string, data []byte) (Layer, error) {
 		return Layer{}, err
 	}
 	const instead = "put it in your own policy for this directory (`isolait workspace edit`)"
-	if err := refuse(src, top, append([]string{"inherit_path", "egress_tool_providers"}, userOnly...), "is not accepted in a workspace config; "+instead); err != nil {
+	if err := refuse(src, top, append([]string{"inherit_path", "egress_tool_providers", "agent_notes"}, userOnly...), "is not accepted in a workspace config; "+instead); err != nil {
 		return Layer{}, err
 	}
 	if l.Egress != nil && *l.Egress == string(netd.LevelLan) {

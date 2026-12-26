@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/H3mul/isolait/internal/agentenv"
 	"github.com/H3mul/isolait/internal/config"
 	"github.com/H3mul/isolait/internal/ctl"
 	"github.com/H3mul/isolait/internal/held"
@@ -58,8 +60,8 @@ type sessionState struct {
 	plan     *plan.Plan
 	bins     sandbox.Binaries
 	envNames []string
-	egress   EgressStatus // the policy as the engine was last told, and the changes since start
-	refusals func() []netd.Refusal
+	egress   EgressStatus                      // the policy as the engine was last told, and the changes since start
+	refusals func(count string) []netd.Refusal // "" is as many as a status shows
 }
 
 func (s *sessionState) status() Status {
@@ -71,7 +73,7 @@ func (s *sessionState) status() Status {
 	st.Guard = s.guard()
 	st.Egress = s.egress
 	if s.refusals != nil {
-		st.Refusals = s.refusals()
+		st.Refusals = s.refusals("")
 	}
 	st.Egress.Allow = append([]string{}, s.egress.Allow...)
 	st.Egress.Deny = append([]string{}, s.egress.Deny...)
@@ -181,7 +183,7 @@ func Run(spec Spec) error {
 		return err
 	}
 	env, err := sandbox.BuildEnv(spec.HostEnv, spec.EnvNames, spec.InheritEnv,
-		map[string]string{"HOME": spec.HostHome, "USER": spec.User, "LOGNAME": spec.User, "PATH": bins.Path()})
+		map[string]string{"ISOLAIT": "1", "ISOLAIT_SESSION": spec.ID, "ISOLAIT_ENV": agentenv.Dir, "HOME": spec.HostHome, "USER": spec.User, "LOGNAME": spec.User, "PATH": bins.Path()})
 	if err != nil {
 		return err
 	}
@@ -191,7 +193,15 @@ func Run(spec Spec) error {
 		return err
 	}
 	var engine *netEngine
-	bs := sandbox.Spec{ResolvConf: resolv, HostHome: spec.HostHome, AgentHome: home, Stage: stage, AllowUserns: spec.AllowUserns,
+	envDir, notes := filepath.Join(dir, "env"), filepath.Join(dir, "notes")
+	about, err := agentenv.NewWriter(envDir, notes)
+	if err != nil {
+		return err
+	}
+	if spec.NoAgentNotes {
+		notes = ""
+	}
+	bs := sandbox.Spec{ResolvConf: resolv, EnvDir: envDir, NotesDir: notes, HostHome: spec.HostHome, AgentHome: home, Stage: stage, AllowUserns: spec.AllowUserns,
 		Env: env, UID: spec.UID, GID: spec.GID, InitExe: spec.InitExe, InitArgs: spec.InitArgs, Bwrap: spec.Bwrap}
 	p, err := sandbox.BuildPlan(bs)
 	if err != nil {
@@ -214,6 +224,9 @@ func Run(spec Spec) error {
 		return err
 	}
 	bs.Chdir, hm.start = dst, dst
+	if err := about.Update(agentPolicy(spec, p, hm.status(), newEgressStatus(spec.Egress), nil), []agentenv.Denied{}); err != nil {
+		return err
+	}
 	bs.OnNetns = func(pid int) error {
 		var err error
 		engine, err = startNetEngine(spec.InitExe, pid, spec.NetTest, spec.Egress, os.Stderr)
@@ -250,7 +263,7 @@ func Run(spec Spec) error {
 	defer attachSrv.Close()
 
 	st := &sessionState{state: tm.State, spec: spec, plan: p, bins: bins, seedWarn: append(append(seedWarn, holdNotes...), layers.Notes...), guard: hm.status, links: profile.Links(manifest), net: func() string { return engine.status() }, netPID: func() int { return engine.pid() },
-		egress: newEgressStatus(spec.Egress), refusals: func() []netd.Refusal { return engine.refusals() },
+		egress: newEgressStatus(spec.Egress), refusals: func(n string) []netd.Refusal { return engine.refusals(n) },
 		ports: func() []int {
 			if p, err := openPorts(engine); err == nil {
 				return p
@@ -269,6 +282,8 @@ func Run(spec Spec) error {
 		return err
 	}
 	hm.box = box
+	changed, stopAbout := st.describe(about)
+	defer stopAbout()
 	if spec.RogueMount {
 		hm.beforeVerify = func() {
 			os.Mkdir(filepath.Join(stage, "rogue"), 0o755)
@@ -289,11 +304,19 @@ func Run(spec Spec) error {
 		})
 	}
 	go srv.Serve(func(r ctl.Request) (any, error) {
+		defer func() {
+			if !slices.Contains([]string{"ping", "status", "wait-startup", "agent-policy"}, r.Op) {
+				changed()
+			}
+		}()
 		switch r.Op {
 		case "ping":
 			return "pong", nil
 		case "status":
 			return st.status(), nil
+		case "agent-policy": // what `isolait whoami` shows in the leader prompt
+			p, _ := st.about()
+			return p, nil
 		case "mount": // args: absolute source, name (may be empty), "ro" or "rw", and the folders to hold as JSON
 			var hold Hold
 			if len(r.Args) == 4 {
@@ -373,6 +396,7 @@ func Run(spec Spec) error {
 	case <-exited: // init gone: the session ends with it
 	}
 	srv.Close()
+	stopAbout()
 	hm.close()
 	syscall.Unmount(stage, syscall.MNT_DETACH) // lazy: takes the workspace and mask mounts below it along
 	hm.releaseHold()                           // before the session counts as gone: the next one can take the layers

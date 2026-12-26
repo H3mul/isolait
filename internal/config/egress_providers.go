@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/H3mul/isolait/internal/netd"
 	"github.com/H3mul/isolait/internal/profile"
@@ -200,7 +201,15 @@ func (r Result) Egress(command string, forwarded func(string) (string, bool)) (E
 		}
 	}
 	vars := map[string]string{}
-	for _, n := range r.Config.Env {
+	forward := r.Config.Env
+	if r.Config.InheritEnv {
+		forward = nil
+		for _, e := range os.Environ() {
+			n, _, _ := strings.Cut(e, "=")
+			forward = append(forward, n)
+		}
+	}
+	for _, n := range forward {
 		if v, ok := forwarded(n); ok {
 			vars[n] = v
 		}

@@ -41,6 +41,8 @@ type Layer struct {
 	Snapshots          *string `toml:"snapshots"`
 	SnapshotsAutoLimit *string `toml:"snapshots_auto_limit"`
 
+	AgentNotes *bool `toml:"agent_notes"` // false: agents are not told about the sandbox (not in a workspace config)
+
 	// egress policy: the level is a scalar (lan only from flags, the global config and a profile); the lists extend
 	Egress                 *string  `toml:"egress"`
 	EgressAllow            []string `toml:"egress_allow"`
@@ -91,6 +93,7 @@ type Config struct {
 	Hints                 bool     // print the reminder to push when the declared part changed
 	GuardFiles, GuardOpen []string // paths in a workspace to make read-only, and to leave writable
 	Snapshots             string   // auto, on or off
+	AgentNotes            bool     // tell Claude Code and OpenCode how the sandbox answers
 	SnapshotsAutoLimit    string   // a size: auto saves only projects with less git data
 	Egress                EgressConfig
 }
@@ -119,7 +122,7 @@ type ProviderUse struct {
 // Defaults returns the built-in configuration. Memory and CPU stay unset: a default cap would kill
 // legitimate builds, so it is the user's decision.
 func Defaults() Config {
-	return Config{Leader: `ctrl-\`, Limits: Limits{Pids: 4096}, Hints: true, Snapshots: "auto", SnapshotsAutoLimit: "2G", Egress: EgressConfig{Level: string(netd.DefaultLevel)}}
+	return Config{Leader: `ctrl-\`, Limits: Limits{Pids: 4096}, Hints: true, AgentNotes: true, Snapshots: "auto", SnapshotsAutoLimit: "2G", Egress: EgressConfig{Level: string(netd.DefaultLevel)}}
 }
 
 // Resolve applies layers in order (lowest precedence first) on top of the defaults: a set scalar replaces
@@ -141,6 +144,9 @@ func Resolve(layers ...Layer) Config {
 		}
 		if l.Hints != nil {
 			c.Hints = *l.Hints
+		}
+		if l.AgentNotes != nil {
+			c.AgentNotes = *l.AgentNotes
 		}
 		if l.Snapshots != nil {
 			c.Snapshots = *l.Snapshots

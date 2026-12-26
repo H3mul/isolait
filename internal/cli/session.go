@@ -363,6 +363,7 @@ func startCmd(d deps) *cobra.Command {
 			if sd, err := exec.LookPath("systemd-run"); err == nil {
 				spec.SystemdRun = sd
 			}
+			spec.Leader, spec.NoAgentNotes = res.Config.Leader, !res.Config.AgentNotes
 			spec.GuardFiles, spec.GuardOpen = res.Config.GuardFiles, res.Config.GuardOpen
 			if git, err := exec.LookPath("git"); err == nil {
 				spec.Git = git

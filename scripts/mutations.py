@@ -473,6 +473,22 @@ M = [
      './internal/review', 'TestSnapshotFailsInTime', False, 90),
     ('M226', 'internal/cli/session.go', '\t\t\t\tsaveSnapshot(p, wd, res.Config,', '\t\t\t\tsaveSnapshot(p, wd, config.Config{Snapshots: "off"},',
      './internal/cli', 'TestDeletedWorkComesBack', True, 90),
+    ('M227', 'internal/config/egress_providers.go', '\tif r.Config.InheritEnv {\n\t\tforward = nil', '\tif false {\n\t\tforward = nil',
+     './internal/config', 'TestInheritedBaseURLsAreRead', False, 90),
+    ('M228', 'internal/netd/providers.toml', '"platform.claude.com", "claude.ai"]', '"claude.ai", "mcp-proxy.anthropic.com"]',
+     './internal/netd', 'TestShippedProvidersAreValid', False, 90),
+    ('M229', 'internal/daemon/agentenv.go', 'm := agentenv.Mount{Path: en.Dst,', 'm := agentenv.Mount{Path: en.Src,',
+     './internal/daemon', 'TestAgentPolicyNamesNothingOfTheHost', False, 90),
+    ('M230', 'internal/sandbox/baseline.go', '{Kind: plan.RoBind, Src: s.EnvDir,', '{Kind: plan.Bind, Src: s.EnvDir,',
+     './internal/daemon', 'TestAgentEnvironmentInASession', True, 90),
+    ('M231', 'internal/agentenv/writer.go', "return profile.WriteAtomic(filepath.Join(w.dir, name), append(b, '\\n'), 0o644)", "_ = profile.WriteAtomic\n\treturn os.WriteFile(filepath.Join(w.dir, name), append(b, '\\n'), 0o644)",
+     './internal/agentenv', 'TestWriterReplacesOnChange', False, 90),
+    ('M232', 'internal/daemon/terminals.go', '\tfor _, kv := range t.env {\n', '\tfor _, kv := range t.env {\n\t\tif strings.HasPrefix(kv, "ISOLAIT") {\n\t\t\tcontinue\n\t\t}\n',
+     './internal/daemon', 'TestAgentEnvironmentInASession', True, 90),
+    ('M233', 'internal/sandbox/baseline.go', '{Kind: plan.RoBind, Src: filepath.Join(s.NotesDir, d),', '{Kind: plan.Bind, Src: filepath.Join(s.NotesDir, d),',
+     './internal/daemon', 'TestAgentEnvironmentInASession', True, 90),
+    ('M234', 'internal/agentenv/agentenv.go', 'if !targetRe.MatchString(r.What) {', 'if false {',
+     './internal/agentenv', 'TestRefusedNamesAreData', False, 90),
 ]
 
 
