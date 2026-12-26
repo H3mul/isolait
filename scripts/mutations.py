@@ -449,6 +449,10 @@ M = [
      "./internal/relay", "TestDetachWinsOverTheDaemonHangingUp", False, 60),
     ('M214', 'internal/sandbox/seccomp.go', '\tout = append(out, harden.Deny{Nr: syscall.SYS_SOCKET, Errno: syscall.EPERM, Arg: unix.AF_VSOCK})\n', '\t_ = unix.AF_VSOCK\n',
      './internal/sandbox', 'TestSeccompDenyListInTheSession', True, 90),
+    ('M215', 'internal/audit/audit.go', '\t\t\t\tif !existed[p] {', '\t\t\t\tif false {',
+     './internal/audit', 'TestSocketOpenedAfterTheListingIsRecorded', False, 60),
+    ('M216', 'internal/audit/audit.go', 'lo && len(other) == 0', 'lo',
+     './internal/audit', 'TestUnexpectedInterfaceIsAFinding', False, 60),
 ]
 
 

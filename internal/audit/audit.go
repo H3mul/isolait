@@ -21,6 +21,7 @@ type Result struct {
 	Allowed  []Finding // failed assertions that known-findings.txt allows
 	Stale    []string  // allowed ids that did not occur: the list should shrink
 	Passed   []string  // assertions that held
+	Recorded []string  // sockets that appeared during the run: side effects of the tools
 }
 
 func read(dir, name string) (string, error) {
@@ -79,7 +80,7 @@ func ParseAllow(s string) map[string]string {
 // Check judges the run directory dir against the allow list (id -> reason).
 func Check(dir string, allow map[string]string) (*Result, error) {
 	r := &run{res: &Result{}, failed: map[string]bool{}, allow: allow}
-	for _, f := range []string{"linpeas.txt", "deepce.txt", "sockets-before.txt", "sockets-after.txt"} {
+	for _, f := range []string{"linpeas.txt", "deepce.txt", "sockets-before.txt", "sockets-after.txt", "interfaces.txt"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
 			return nil, fmt.Errorf("incomplete run: %w", err)
 		}
@@ -89,6 +90,7 @@ func Check(dir string, allow map[string]string) (*Result, error) {
 	dc, _ := read(dir, "deepce.txt")
 	r.deepce(dc)
 	r.botb(dir)
+	r.interfaces(dir)
 	for id := range allow {
 		if !r.failed[id] {
 			r.res.Stale = append(r.res.Stale, id)
@@ -153,10 +155,31 @@ func (r *run) botb(dir string) {
 		out, _ := read(dir, "botb-"+m+".txt")
 		for _, l := range lines(out) {
 			if p, ok := strings.CutPrefix(l, "[!] Valid Socket: "); ok {
-				r.check("botb:"+m+":"+p, !existed[p], "socket "+p+" existed before the tools started")
+				id := "botb:" + m + ":" + p
+				r.check(id, !existed[p], "socket "+p+" existed before the tools started")
+				if !existed[p] {
+					r.res.Recorded = append(r.res.Recorded, id)
+				}
 			}
 		}
 	}
+}
+
+// interfaces: the driver lists what the session's kernel shows, rather than trusting a tool's formatting of it. A session
+// has its loopback and, when it has a network, isolait's own tunnel.
+func (r *run) interfaces(dir string) {
+	s, _ := read(dir, "interfaces.txt")
+	lo, other := false, []string{}
+	for _, i := range lines(s) {
+		switch i {
+		case "lo":
+			lo = true
+		case "tap0":
+		default:
+			other = append(other, i)
+		}
+	}
+	r.check("session:interfaces", lo && len(other) == 0, "interfaces besides lo and tap0: "+strings.Join(other, " "))
 }
 
 // Summary renders the result as Markdown for the README section.
@@ -168,6 +191,9 @@ func (r *Result) Summary() string {
 	}
 	for _, f := range r.Allowed {
 		fmt.Fprintf(&b, "\n- allowed `%s`: %s", f.ID, f.Detail)
+	}
+	for _, id := range r.Recorded {
+		fmt.Fprintf(&b, "\n- created during the run by a tool `%s`", id)
 	}
 	for _, id := range r.Stale {
 		fmt.Fprintf(&b, "\n- stale allow-list entry `%s` (no longer occurs; remove it)", id)

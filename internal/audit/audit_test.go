@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,6 +75,50 @@ func TestSocketCreatedDuringTheRunIsNotALeak(t *testing.T) {
 	d := copySample(t)
 	if r, _ := Check(d, nil); len(r.Findings) != 0 {
 		t.Fatalf("created-during-run sockets failed: %s", ids(r.Findings))
+	}
+}
+
+// The case of 3.2 with a small stand-in for gpg-agent: the listing is taken, then a process opens a socket and a tool
+// reports it. It is recorded, not failed.
+func TestSocketOpenedAfterTheListingIsRecorded(t *testing.T) {
+	d := copySample(t)
+	sock := filepath.Join(t.TempDir(), "S.agent")
+	list := func(name string) {
+		found, _ := filepath.Glob(filepath.Join(filepath.Dir(sock), "*"))
+		os.WriteFile(filepath.Join(d, name), []byte(strings.Join(found, "\n")), 0o644)
+	}
+	list("sockets-before.txt")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	list("sockets-after.txt")
+	os.WriteFile(filepath.Join(d, "botb-find-sockets.txt"), []byte("[!] Valid Socket: "+sock+"\n"), 0o644)
+	r, err := Check(d, nil)
+	if err != nil || len(r.Findings) != 0 {
+		t.Fatalf("failed: %v %q", err, ids(r.Findings))
+	}
+	if want := "botb:find-sockets:" + sock; !strings.Contains(strings.Join(r.Recorded, ","), want) || !strings.Contains(r.Summary(), sock) {
+		t.Errorf("not recorded as created during the run: %v\n%s", r.Recorded, r.Summary())
+	}
+	list("sockets-before.txt") // the same path, there before the tools started
+	if r, _ = Check(d, nil); !strings.Contains(ids(r.Findings), sock) {
+		t.Errorf("a socket that existed before passed")
+	}
+}
+
+// A session has its loopback and at most isolait's own tunnel; anything else is a host interface.
+func TestUnexpectedInterfaceIsAFinding(t *testing.T) {
+	d := copySample(t)
+	edit(t, d, "interfaces.txt", "tap0", "tap0\neth0")
+	r, _ := Check(d, nil)
+	if ids(r.Findings) != "session:interfaces" || !strings.Contains(r.Findings[0].Detail, "eth0") {
+		t.Errorf("an extra interface gave %q", ids(r.Findings))
+	}
+	os.WriteFile(filepath.Join(d, "interfaces.txt"), nil, 0o644)
+	if r, _ = Check(d, nil); ids(r.Findings) != "session:interfaces" {
+		t.Errorf("an empty listing passed: %q", ids(r.Findings))
 	}
 }
 
