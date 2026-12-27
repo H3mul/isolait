@@ -130,7 +130,6 @@ func TestTwentyQuestionsWithoutAnAnswer(t *testing.T) {
 		for range f.questions {
 		}
 	}()
-	defer func() { close(f.questions) }()
 	missed := func(n int) {
 		t.Helper()
 		for i := range n {
@@ -152,7 +151,9 @@ func TestTwentyQuestionsWithoutAnAnswer(t *testing.T) {
 	want(t, ask("1"), statusAway, "the user did not answer. Nothing is asked for the next 5 minutes") // one, and again a pause
 
 	gh := k.tools["gh"]
+	k.mu.Lock()
 	gh.def.Answer = 5 * time.Millisecond
+	k.mu.Unlock()
 	for i := range maxAway {
 		if r := use(k, "gh", "x"); strings.Contains(r.Text, "for the next") != (i == maxAway-1) {
 			t.Fatalf("tool, %d: %+v", i+1, r)
@@ -160,6 +161,8 @@ func TestTwentyQuestionsWithoutAnAnswer(t *testing.T) {
 	}
 	want(t, use(k, "gh", "x"), statusAway, "for the next 5 minutes")
 	k.approve("gh", true)
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	if gh.unanswered != 0 {
 		t.Error("an answer does not start the count anew")
 	}
