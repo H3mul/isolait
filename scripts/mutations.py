@@ -499,6 +499,8 @@ M = [
      './internal/cli', 'TestSnapshotSettingsOfABrokenProject', False, 90),
     ('M239', 'internal/agentenv/agentenv.go', '\tlink, err := os.Readlink(at)\n\tif err != nil {', '\tlink, err := os.Readlink(at)\n\tif err != nil || true {',
      './internal/agentenv', 'TestCheckFollowsDanglingLinks', False, 60),
+    ('M240', 'internal/review/folders.go', 'case holdsAny(folders, r):', 'case false:',
+     './internal/review', 'TestFolderWithItsOwnIgnoreFileIsHeldOnce', False, 60),
 ]
 
 

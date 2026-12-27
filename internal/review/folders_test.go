@@ -79,3 +79,16 @@ func TestFoldersToHold(t *testing.T) {
 		t.Errorf("%d held; %s", n, notes)
 	}
 }
+
+// pytest, uv and python -m venv put a .gitignore with "*" into their folder: git then lists the folder and those in it.
+func TestFolderWithItsOwnIgnoreFileIsHeldOnce(t *testing.T) {
+	p := repo(t)
+	p.write(".venv/.gitignore", "*\n")
+	p.write(".venv/lib/python/x.py", "x")
+	p.write("src/.pytest_cache/.gitignore", "*\n")
+	p.write("src/.pytest_cache/v/cache/lastfailed", "x")
+	f, notes, err := p.storeAt(p.dir).Folders()
+	if err != nil || strings.Join(f, " ") != ".venv node_modules src/.pytest_cache" || len(notes) != 0 {
+		t.Errorf("%q, %q, %v", f, notes, err)
+	}
+}

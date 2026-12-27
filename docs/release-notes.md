@@ -42,6 +42,8 @@
   rest. Claude Code and OpenCode are told to ask before they take a refusal for a bug; `agent_notes = false` turns that off.
 - **A recipe for an agent without permission prompts** and an answer to whether you still need a guard inside the agent, both in
   the README.
+- **Fixed:** no session started in a project with a folder that has a `.gitignore` of its own with `*` and folders in it
+  (`.venv`, `.pytest_cache`): "is already planned".
 - **Sockets to the hypervisor (`AF_VSOCK`) are refused** in every session. On WSL2 the other end is Windows.
 
 ### Feature: egress providers and learn mode (egress-providers)
