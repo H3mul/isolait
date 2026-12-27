@@ -547,6 +547,12 @@ M = [
      './internal/cli', 'TestSecretToolStaysOutsideTheAgentsSandbox', True, 120),
     ('M263', 'internal/keeper/host.go', '\t\tfor _, h := range opened {', '\t\tfor _, h := range opened[:0] {',
      './internal/cli', 'TestSecretToolDirectAndBack', True, 120),
+    ('M271', 'internal/toolwire/toolwire.go', '\t\tslots <- struct{}{}\n', '\t\tslots <- struct{}{}\n\t\t<-slots\n',
+     './internal/toolwire', 'TestFloodDoesNotStopTheServer', False, 60),
+    ('M272', 'internal/keeper/host.go', '\t\tfor d := range open {', '\t\tfor d := range map[net.Conn]bool{} {',
+     './internal/keeper', 'TestRelayStopEndsOpenConnections', False, 60),
+    ('M273', 'internal/keeper/host.go', '\tfor _, f := range left {', '\tfor _, f := range left[:0] {',
+     './internal/cli', 'TestSecretToolDirectAndBack', True, 120),
 ]
 
 

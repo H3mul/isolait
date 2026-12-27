@@ -81,6 +81,19 @@ func TestSecretToolsFromConfig(t *testing.T) {
 	}
 }
 
+func TestAnUnknownToolCanBeTurnedOff(t *testing.T) {
+	for how, ok := range map[string]bool{"off": true, "ask": false} {
+		r := Result{tiers: []tier{{"x", "x", Layer{ToolAccess: map[string]string{"nope": how}}}}}
+		var err error
+		if r.catalog, err = catalogOf(nil, ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, access, _, err := r.SecretTools(); (err == nil) != ok || len(access) != 0 {
+			t.Errorf("%s: %v %v", how, access, err)
+		}
+	}
+}
+
 func TestCommittedConfigCannotAllowOrDefineATool(t *testing.T) {
 	for _, ws := range []string{"[secret_tool.x]\nfiles = [\"~/x\"]", "[tool_rules]\ndefault = \"no-ask\"", `tool_access = { gh = "ask" }`, `tool_access = { gh = "direct" }`, `tool_access = { gh = "no-ask" }`} {
 		if _, err := loadTools(t, "", ws, ""); err == nil {

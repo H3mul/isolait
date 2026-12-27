@@ -26,6 +26,7 @@ type EgressStatus struct {
 	Names     []string             `json:"names,omitempty"` // the tool set's host names
 	Allow     []string             `json:"allow"`
 	Deny      []string             `json:"deny"`
+	Lent      []string             `json:"lent,omitempty"` // of Allow: opened for a secret tool with `direct`, until that ends
 	Changes   []string             `json:"changes,omitempty"`
 }
 
@@ -51,12 +52,24 @@ func (s *sessionState) changeEgress(send func(line string) (string, error), id, 
 	next := s.egress
 	next.Allow = append([]string(nil), s.egress.Allow...)
 	next.Deny = append([]string(nil), s.egress.Deny...)
+	next.Lent = append([]string(nil), s.egress.Lent...)
 	var cmd, what string
 	switch {
 	case verb == "revoke" && strings.HasPrefix(arg, "host:"): // the keeper takes back what a tool in the sandbox needed
 		entry := strings.TrimPrefix(arg, "host:")
+		if !slices.Contains(next.Lent, entry) { // the user allowed it in the meantime
+			return s.egress, nil
+		}
+		next.Lent = slices.DeleteFunc(next.Lent, func(a string) bool { return a == entry })
 		cmd, what = "egress-revoke "+entry, "revoke "+arg
 		next.Allow = slices.DeleteFunc(next.Allow, func(a string) bool { return a == entry })
+	case verb == "lend" && strings.HasPrefix(arg, "host:"): // the keeper opens it for a tool, unless it is open
+		entry := strings.TrimPrefix(arg, "host:")
+		if slices.Contains(next.Allow, entry) {
+			return s.egress, nil
+		}
+		cmd, what = "egress-allow "+entry, "allow "+arg
+		next.Allow, next.Lent = append(next.Allow, entry), append(next.Lent, entry)
 	case verb != "allow" && verb != "deny":
 		return s.egress, fmt.Errorf("unknown egress change %q", verb)
 	case isLevelName(arg):
@@ -85,6 +98,7 @@ func (s *sessionState) changeEgress(send func(line string) (string, error), id, 
 		if verb == "allow" {
 			cmd = "egress-allow " + entry
 			next.Allow = appendUnique(next.Allow, entry)
+			next.Lent = slices.DeleteFunc(next.Lent, func(a string) bool { return a == entry })
 		} else {
 			cmd = "egress-deny " + entry
 			next.Deny = appendUnique(next.Deny, entry)

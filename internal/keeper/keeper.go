@@ -131,6 +131,12 @@ func (k *Keeper) expire() {
 func (k *Keeper) set(def config.SecretTool, how string) (notes []string, err error) {
 	k.setting.Lock()
 	defer k.setting.Unlock()
+	var env []string
+	if how == config.ToolDirect { // first of all: when it fails, the tool stays as it is
+		if env, err = k.h.secret(def); err != nil {
+			return nil, err
+		}
+	}
 	k.mu.Lock()
 	if k.ended {
 		k.mu.Unlock()
@@ -157,12 +163,8 @@ func (k *Keeper) set(def config.SecretTool, how string) (notes []string, err err
 	}
 	t := &tool{def: def, how: how, stop: make(chan struct{})}
 	if how == config.ToolDirect {
-		env, err := k.h.secret(def)
-		if err != nil {
-			return notes, err
-		}
 		if t.undo, err = k.h.direct(def, env); err != nil {
-			return notes, err
+			return notes, fmt.Errorf("%s is not allowed now: %w", def.Name, err)
 		}
 	} else if err := k.h.standIn(def.Name); err != nil {
 		return notes, err

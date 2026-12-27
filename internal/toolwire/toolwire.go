@@ -53,14 +53,26 @@ func Listen(path string) (*net.UnixListener, error) {
 	return l, os.Chmod(path, 0o600)
 }
 
+// maxConns is how many commands may run or wait at once. More wait before they are accepted, so that the agent cannot use
+// up the open files of the server.
+const maxConns = 64
+
 // Serve hands each command to h until l closes. The conn given to h answers with Send and is closed afterwards.
 func Serve(l *net.UnixListener, h func(c *net.UnixConn, r Request, files []*os.File) Result) {
+	slots := make(chan struct{}, maxConns)
 	for {
+		slots <- struct{}{}
 		c, err := l.AcceptUnix()
-		if err != nil {
+		if errors.Is(err, net.ErrClosed) {
 			return
 		}
+		if err != nil { // too many open files, or the other side left
+			<-slots
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
 		go func() {
+			defer func() { <-slots }()
 			defer c.Close()
 			if !ctl.PeerOK(c) {
 				return
