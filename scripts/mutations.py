@@ -525,7 +525,7 @@ M = [
      './internal/cli', 'TestProfileSetupCopiesTheWholeSetupAndNothingElse', False, 60),
     ('M252', 'internal/config/load.go', '\t\tif how != ToolOff {', '\t\tif false && how != ToolOff {',
      './internal/config', 'TestCommittedConfigCannotAllowOrDefineATool', False, 60),
-    ('M253', 'internal/keeper/refuse.go', '\t\t\twords = afterOption\n', '\t\t\twords = false\n',
+    ('M253', 'internal/keeper/refuse.go', '\t\t\twords = afterOption\n', '\t\t\twords = afterOption && false\n',
      './internal/keeper', 'TestRefused', False, 60),
     ('M254', 'internal/keeper/keeper.go', '\tt.granted, t.env = false, nil\n', '\tt.granted = false\n',
      './internal/keeper', 'TestYesHoldsUntilIdleOrTheEnd', False, 60),
