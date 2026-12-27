@@ -501,6 +501,22 @@ M = [
      './internal/agentenv', 'TestCheckFollowsDanglingLinks', False, 60),
     ('M240', 'internal/review/folders.go', 'case holdsAny(folders, r):', 'case false:',
      './internal/review', 'TestFolderWithItsOwnIgnoreFileIsHeldOnce', False, 60),
+    ('M241', 'internal/cli/setup.go', 'if p.pol.Check(real) != nil {', 'if false {',
+     './internal/cli', 'TestProfileSetupCopiesTheWholeSetupAndNothingElse', False, 60),
+    ('M242', 'internal/cli/setup.go', 'if !live && profile.LooksLikeCredential(filepath.Base(real)) {', 'if false {',
+     './internal/cli', 'TestProfileSetupCopiesTheWholeSetupAndNothingElse', False, 60),
+    ('M243', 'internal/cli/setup.go', 'opencodeLeave = []string{"service.json"}', 'opencodeLeave = []string{}',
+     './internal/cli', 'TestProfileSetupCopiesTheWholeSetupAndNothingElse', False, 60),
+    ('M244', 'internal/cli/setup.go', 'live = err != nil || secretKey.Match(b)', 'live = err != nil',
+     './internal/cli', 'TestProfileSetupCopiesTheWholeSetupAndNothingElse', False, 60),
+    ('M245', 'internal/cli/setup.go', 'if !slices.Contains(claudeParts, e.Name()) {', 'if false {',
+     './internal/cli', 'TestProfileSetupCopiesTheWholeSetupAndNothingElse', False, 60),
+    ('M246', 'internal/cli/setup.go', 'if !yes("Create it?", false) {', 'if yes("Create it?", false); false {',
+     './internal/cli', 'TestProfileSetupStoppedWritesNothing', False, 60),
+    ('M247', 'internal/cli/setup.go', 'if err != nil { // both were absent above, so they are ours', 'if false {',
+     './internal/cli', 'TestProfileSetupCleansUpAfterAFailure', False, 60),
+    ('M248', 'internal/cli/setup.go', 'if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {', 'if false {',
+     './internal/cli', 'TestProfileSetupStoppedWritesNothing', False, 60),
 ]
 
 

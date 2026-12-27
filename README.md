@@ -60,7 +60,17 @@ gVisor netstack in a separate per-session process; systemd user scopes for resou
 
 ## Quick start
 
-Install first (see [Install](#install)).
+Install first (see [Install](#install)). Then make a profile, the home your agent will have:
+
+```
+isolait profile setup            # or: isolait profile setup NAME
+cd ~/dev/my-project
+isolait start claude
+```
+
+`profile setup` asks whether to copy your whole Claude Code and OpenCode setup, link your `~/.gitconfig`, and turn
+permission prompts off, then shows a plan and writes only when you agree. Your own home is not changed. Logins are not
+copied: log in once inside. More in [A profile from your own home](#a-profile-from-your-own-home).
 
 These examples are run by the test suite as written, from a script (so, not from a terminal: `start` then runs the
 agent detached and does not attach; in a terminal it attaches, see [Attach, detach and exec](#attach-detach-and-exec)).
@@ -633,6 +643,7 @@ profile, and a session without `--profile` uses `default`, which exists from the
   there, and they are never copied back unless you `pull` them.
 
 ```
+isolait profile setup [NAME]                  # made from your own home, by answering a few questions
 isolait profile create NAME [--from OTHER]    # an empty declared part, or a copy of another one's
 isolait profile list | show [NAME] | path [NAME] [--declared] | edit [NAME] | delete NAME --yes
 isolait start --profile work claude           # run an agent in the work profile
@@ -686,6 +697,21 @@ agent can read another's login. For an agent that holds a token, give it its own
 not link credential files into a profile. A repository's `.isolait/config` may select a profile; it can never define
 one, add links or merges, or set a key that weakens isolation.
 
+#### A profile from your own home
+
+`isolait profile setup [NAME]` is a quick start, not a sync. For each agent it copies the whole setup or nothing:
+
+- **Claude Code:** from `~/.claude` the `settings.json` with its hooks, `CLAUDE.md`, `skills`, `commands`, `agents` and
+  `plugins`, and the MCP servers from `~/.claude.json`. The plan names everything else in `~/.claude`, such as a folder
+  of your own that a hook needs; add it to the declared part yourself.
+- **OpenCode:** `~/.config/opencode`, without the password of your own server.
+
+Transcripts, history, logs and logins stay in your home. Small files go to the declared part, so you can edit them or let
+chezmoi write them. Plugins, `node_modules`, MCP servers, files over 1 MiB and settings that seem to hold a key go only to the
+live home: `profile push` does not change them, and `profile reset` drops them unless you `--keep` them. The agent can read
+all of it. The programs your hooks and MCP servers call may be missing in the sandbox. For changes later, use
+`isolait profile edit` and `push`; `setup` refuses a profile that exists.
+
 #### Worked examples
 
 These commands are run by the test suite as written, with a temporary home directory (`~` below is that home): a `work`
@@ -731,7 +757,7 @@ stopped <sid>
 
 Inside isolait an agent can run without asking for each command (what that leaves open is
 [here](#files-your-own-tools-run)). Give it a profile of its own. Never put these settings in your normal home: outside the
-sandbox nothing would guard you. The commands are run by the test suite as written:
+sandbox nothing would guard you. `isolait profile setup` does this when you say yes to its question. By hand, the commands are run by the test suite as written:
 
 ```console
 $ isolait profile create noprompts
