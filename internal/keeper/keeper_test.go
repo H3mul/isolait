@@ -3,6 +3,8 @@ package keeper
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -312,6 +314,52 @@ func TestDenyBetweenPermissionAndStart(t *testing.T) {
 	k.set(def, config.ToolOff)
 	if _, err := k.boxFor(tl, stop); err == nil || f.secrets != 0 || len(f.opened) != 0 {
 		t.Errorf("%v, %d secrets, %d sandboxes", err, f.secrets, len(f.opened))
+	}
+}
+
+// The SSH agent is out of reach after `direct`, also over a connection that was open.
+func TestRelayStopEndsOpenConnections(t *testing.T) {
+	dir := t.TempDir()
+	l, err := net.Listen("unix", dir+"/real")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		c, _ := l.Accept()
+		io.Copy(c, c)
+	}()
+	stop, err := relay(dir+"/agent", dir+"/real")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := net.Dial("unix", dir+"/agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := make([]byte, 1)
+	c.Write([]byte("x"))
+	if _, err := io.ReadFull(c, b); err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	c.SetDeadline(time.Now().Add(5 * time.Second))
+	c.Write([]byte("x"))
+	if _, err := io.ReadFull(c, b); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("the open connection lives on: %v", err)
+	}
+}
+
+// A store that says no leaves the tool as it was.
+func TestFailedChangeKeepsTheTool(t *testing.T) {
+	k, f, def := setup(t, config.ToolNoAsk)
+	f.fail = errors.New("locked")
+	if _, err := k.set(def, config.ToolDirect); err == nil {
+		t.Fatal("no error")
+	}
+	f.fail = nil
+	if r := use(k, "gh", "x"); r.Code != 7 {
+		t.Errorf("the tool is gone: %+v", r)
 	}
 }
 

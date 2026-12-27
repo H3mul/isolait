@@ -465,8 +465,9 @@ isolait deny tool gh
 ```
 
 `gh`, `kubectl` and `ssh` (also for `git` over ssh) run in a second sandbox that has the credential, and only the output comes back.
-You are asked at the first use and again after 15 minutes without use. When you do not answer, the agent is told to go on with other
-work. `--no-ask` leaves the question out; `--direct` gives the agent the tool and the credential itself. Every command is logged.
+You are asked at the first use and again after 15 minutes without use, or 8 hours at the latest. When you do not answer, the agent is told to go on with other
+work. `--no-ask` leaves the question out; `--direct` gives the agent the tool and the credential itself. Commands are logged, except those
+with `--direct`.
 
 This keeps the credential from an agent that makes mistakes. It is no wall against one that attacks: use credentials with
 narrow rights. How to add a tool, and the limits: [docs/secret-tools.md](docs/secret-tools.md).

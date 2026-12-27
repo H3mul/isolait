@@ -178,6 +178,17 @@ func TestSecretToolDirectAndBack(t *testing.T) {
 	if st, _ := e.plain("status", sid); !strings.Contains(st, "allow     tool.example") || !strings.Contains(st, "mytool: direct") {
 		t.Errorf("status: %s", st)
 	}
+	exec.Command("pkill", "-9", "-f", "_tools "+sid).Run() // a crash: the next command starts a new keeper, which cleans up
+	time.Sleep(200 * time.Millisecond)
+	if out, err := e.plain("allow", "tool", "mytool", "--no-ask", "--sid", sid); err != nil {
+		t.Fatal(err, out)
+	}
+	if out, _ := in("grep -r MADEUP /isolait; ls -A /isolait/stand-ins; mytool x"); strings.Contains(out, "MADEUP") || strings.Contains(out, ".mytool") || !strings.Contains(out, "ran: x") {
+		t.Errorf("after a crash of the keeper: %s", out)
+	}
+	if out, err := e.plain("allow", "tool", "mytool", "--direct", "--sid", sid); err != nil {
+		t.Fatal(err, out)
+	}
 	e.plain("allow", "egress", "host:mine.example", "--sid", sid)
 	out, err := e.plain("allow", "tool", "mytool", "--sid", sid)
 	if err != nil || !strings.Contains(out, "may have kept it") {

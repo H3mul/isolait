@@ -80,7 +80,7 @@ variables of the agent.
 
 Each command is a line in `~/.local/state/isolait/tools.log`: time, session, project, tool, arguments, what was decided and the exit
 status. The credential is taken out. Arguments can still hold private things, so the file is readable for you only. Uses with
-`--direct` are not in it.
+`--direct` are not in it. At 10 MB it starts anew, and the one before is kept as `tools.log.1`.
 
 ## What this does not stop
 
@@ -91,5 +91,6 @@ status. The credential is taken out. Arguments can still hold private things, so
   repository, read a cluster's secrets, carry data out.
 - **Use a credential with narrow rights.** For `gh`: a fine-grained token for the repositories you work on, without
   administration, kept in a store and named in `secret_env`. For `kubectl`: a service account limited to one namespace.
+- Ctrl-Z stops the waiting command in the agent's sandbox, not the tool itself.
 - The tool does not see the agent's `/tmp` or what the agent wrote into folders that are held in the sandbox. Pass such data
   over standard input, or put it into the project.

@@ -188,8 +188,12 @@ func (r Result) SecretTools() (tools map[string]SecretTool, access map[string]st
 		set(&t.Answer, l.Answer)
 		tools[name] = t
 	}
-	for name := range access {
+	for name, how := range access {
 		if _, ok := tools[name]; !ok {
+			if how == ToolOff { // a repository may turn off a tool that is not known here
+				delete(access, name)
+				continue
+			}
 			return nil, nil, "", fmt.Errorf("tool_access: no secret tool is called %q; define [secret_tool.%s] in the global config", name, name)
 		}
 	}

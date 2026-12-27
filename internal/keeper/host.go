@@ -150,11 +150,9 @@ func (m *machine) direct(t config.SecretTool, env []string) (undo func(), err er
 	}
 	dir, inside := filepath.Join(m.standInDir(), "."+t.Name), sandbox.StandInDir+"/."+t.Name
 	var opened []string
-	var proxy net.Listener
+	closeAgent := func() {}
 	undo = func() {
-		if proxy != nil {
-			proxy.Close()
-		}
+		closeAgent()
 		os.RemoveAll(dir)
 		for _, h := range opened {
 			daemon.EgressChange(m.base, m.id, "revoke", "host:"+h)
@@ -188,9 +186,11 @@ func (m *machine) direct(t config.SecretTool, env []string) (undo func(), err er
 		script += "HOME=" + inside + "/home\nexport HOME\n"
 	}
 	if agent != "" {
-		if proxy, err = relay(dir+"/agent", agent); err != nil {
+		stop, err := relay(dir+"/agent", agent)
+		if err != nil {
 			return nil, err
 		}
+		closeAgent = stop
 		script += "SSH_AUTH_SOCK=" + inside + "/agent\nexport SSH_AUTH_SOCK\n"
 	}
 	prog, err := exec.LookPath(t.Name)
@@ -218,12 +218,14 @@ func (m *machine) direct(t config.SecretTool, env []string) (undo func(), err er
 	return undo, profile.WriteAtomic(filepath.Join(m.standInDir(), t.Name), []byte(script), 0o755)
 }
 
-// relay makes a socket at path that leads to the socket at to.
-func relay(path, to string) (net.Listener, error) {
+// relay makes a socket at path that leads to the socket at to. stop also ends the connections that are open.
+func relay(path, to string) (stop func(), err error) {
 	l, err := ctl.ListenUnix(path)
 	if err != nil {
 		return nil, err
 	}
+	var mu sync.Mutex
+	open, stopped := map[net.Conn]bool{}, false
 	go func() {
 		for {
 			c, err := l.Accept()
@@ -237,13 +239,34 @@ func relay(path, to string) (net.Listener, error) {
 					return
 				}
 				defer d.Close()
+				mu.Lock()
+				if stopped {
+					mu.Unlock()
+					return
+				}
+				open[d] = true
+				mu.Unlock()
+				defer func() { mu.Lock(); delete(open, d); mu.Unlock() }()
 				go func() { io.Copy(d, c); d.Close() }()
 				io.Copy(c, d)
 			}()
 		}
 	}()
-	return l, nil
+	return func() {
+		l.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		stopped = true
+		for d := range open {
+			d.Close()
+		}
+	}, nil
 }
+
+const (
+	maxLogged = 50       // arguments of one command in the log
+	maxLog    = 10 << 20 // the log starts anew at this size; the one before is kept as tools.log.1
+)
 
 // entry is one line of the log.
 type entry struct {
@@ -269,6 +292,9 @@ func (e entry) line() []byte {
 		args[i] = clean(a, 1000)
 	}
 	e.Args = args
+	if n := len(args); n > maxLogged {
+		e.Args = append(args[:maxLogged:maxLogged], fmt.Sprintf("… %d more", n-maxLogged))
+	}
 	b, _ := json.Marshal(e)
 	return append(b, '\n')
 }
@@ -277,6 +303,9 @@ func (m *machine) log(e entry) {
 	e.Time, e.Session, e.Project = time.Now().UTC().Format(time.RFC3339), m.id, m.workdir
 	m.logMu.Lock()
 	defer m.logMu.Unlock()
+	if fi, err := os.Stat(m.logFile); err == nil && fi.Size() > maxLog {
+		os.Rename(m.logFile, m.logFile+".1")
+	}
 	f, err := os.OpenFile(m.logFile, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err == nil {
 		_, err = f.Write(e.line())
@@ -302,6 +331,20 @@ func Main(base, id, stateDir, exe string) error {
 		return err
 	}
 	defer srv.Close()
+	left, err := os.ReadDir(m.standInDir()) // what a keeper that was killed left behind, a secret among it
+	if err != nil {
+		return err
+	}
+	for _, f := range left {
+		if err := os.RemoveAll(filepath.Join(m.standInDir(), f.Name())); err != nil {
+			return err
+		}
+	}
+	for _, h := range st.Egress.Lent {
+		if _, err := daemon.EgressChange(base, id, "revoke", "host:"+h); err != nil {
+			return err
+		}
+	}
 	l, err := toolwire.Listen(filepath.Join(m.standInDir(), ".sock"))
 	if err != nil {
 		return err
