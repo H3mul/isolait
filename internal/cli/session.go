@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -30,6 +31,7 @@ import (
 type deps struct {
 	paths   func() (config.Paths, error)
 	runtime func() (string, error)
+	prompt  bool // a command typed in the leader prompt: its output is gone with the session
 }
 
 func realDeps() deps { return deps{paths: config.DefaultPaths, runtime: session.RuntimeBase} }
@@ -162,6 +164,19 @@ func statusCmd(d deps) *cobra.Command {
 				fmt.Fprintf(w, "  changed   %s\n", c)
 			}
 			refusalLines(w, st.Refusals)
+			for _, t := range st.Tools {
+				state := t.State
+				switch t.How {
+				case config.ToolNoAsk:
+					state = "without a question"
+				case config.ToolDirect:
+					state = "in the agent's sandbox, with your credential"
+				}
+				fmt.Fprintf(w, "tool        %s: %s, %s\n", t.Name, t.How, state)
+				if t.Last != "" {
+					fmt.Fprintf(w, "  failed    %s\n", printable(t.Last))
+				}
+			}
 			fmt.Fprintf(w, "limits      %s\n", limitsLine(st.Limits))
 			_, denied, _ := sandbox.SeccompProgram() // the same build starts every session, so the count is the session's
 			fmt.Fprintf(w, "seccomp     on (%d syscalls denied)\n", denied)
@@ -206,10 +221,15 @@ func stopCmd(d deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := daemon.Stop(base, id); err != nil {
+			unsaved := d.unsavedOf(base, id)
+			err = daemon.Stop(base, id)
+			if err == nil {
+				fmt.Fprintf(cmd.OutOrStdout(), "stopped %s\n", id)
+			}
+			printLines(cmd.ErrOrStderr(), unsaved) // also after an error: a session that did not answer was killed
+			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "stopped %s\n", id)
 			return nil
 		},
 	}
@@ -225,9 +245,17 @@ func killServerCmd(d deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			unsaved := map[string][]string{}
+			es, _ := daemon.List(base)
+			for _, e := range es {
+				unsaved[e.ID] = d.unsavedOf(base, e.ID)
+			}
 			stopped, errs := daemon.StopAll(base)
 			for _, id := range stopped {
 				fmt.Fprintf(cmd.OutOrStdout(), "stopped %s\n", id)
+			}
+			for _, e := range es {
+				printLines(cmd.ErrOrStderr(), unsaved[e.ID])
 			}
 			if len(stopped) == 0 && len(errs) == 0 {
 				fmt.Fprintln(cmd.OutOrStdout(), "no sessions running")
@@ -247,6 +275,7 @@ func startCmd(d deps) *cobra.Command {
 		Args:  cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			args = agentOrShell(args)
+			stderr := cmd.ErrOrStderr()
 			wd, err := os.Getwd()
 			if err != nil {
 				return err
@@ -259,6 +288,7 @@ func startCmd(d deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			printLines(stderr, oldUnsaved(p, base, wd))
 			flags := config.Layer{Env: envNames}
 			if cmd.Flags().Changed("profile") {
 				flags.Profile = &profileName
@@ -291,6 +321,10 @@ func startCmd(d deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			tools, access, _, err := res.SecretTools()
+			if err != nil {
+				return err
+			}
 			if learn {
 				record := ""
 				if egressRecord != "" {
@@ -314,6 +348,9 @@ func startCmd(d deps) *cobra.Command {
 			fmt.Fprintln(cmd.ErrOrStderr(), line)
 			if res.PolicyFile != "" {
 				fmt.Fprintln(cmd.ErrOrStderr(), "workspace policy "+res.PolicyFile)
+			}
+			if res.Saved != nil {
+				fmt.Fprintln(stderr, "saved for this project:", printable(strings.Join(res.Saved.Lines(), "; ")), "(isolait workspace saved)")
 			}
 			for _, l := range egressLines(res.Config.Egress, notices) {
 				fmt.Fprintln(cmd.ErrOrStderr(), l)
@@ -395,6 +432,22 @@ func startCmd(d deps) *cobra.Command {
 			}
 			if err == nil && len(st.Guard.Held) > 0 {
 				fmt.Fprintf(cmd.ErrOrStderr(), "held in the sandbox, not on the host: %s (isolait allow write DIR lets one out)\n", printable(strings.Join(st.Guard.Held, ", ")))
+			}
+			for _, m := range res.Config.Mounts {
+				if _, err := addMount(cmd, p, base, id, m); err != nil {
+					fmt.Fprintf(stderr, "warning: %s is not mounted: %s\n", printable(m.Path), printable(err.Error()))
+				}
+			}
+			for _, r := range config.PortList(res.Config.Ports) {
+				if _, err := daemon.AllowPorts(base, id, fmt.Sprint(r)); err != nil {
+					fmt.Fprintf(stderr, "warning: port %v is not open: %s\n", r, printable(err.Error()))
+				}
+			}
+			startTools(base, id, tools, access, func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), printable(s)) })
+			if st, err := daemon.Query(base, id); err == nil {
+				if err := noteStart(p, st); err != nil {
+					fmt.Fprintf(stderr, "warning: changes that are not saved will not be listed when the session ends: %v\n", err)
+				}
 			}
 			if attached {
 				return attachTo(cmd, d, base, id, attach.HelloMsg{Mode: attach.ModeAgent})
@@ -621,42 +674,53 @@ func mountCmd(d deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var hold daemon.Hold
-			if !ro {
-				p, err := d.paths()
-				if err != nil {
-					return err
-				}
-				st, err := daemon.Query(base, id)
-				if err != nil {
-					return err
-				}
-				egress := config.EgressConfig{Level: st.Egress.Level, Allow: st.Egress.Allow}
-				files := guardFiles(p, st.Workdir)
-				if note := recordProject(p, src, files, egress, false, func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), s) }); note != "" {
-					fmt.Fprintln(cmd.ErrOrStderr(), "review:", review.Printable(note))
-				}
-				saveSnapshot(p, src, snapshotSettings(p, src), func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), printable(s)) })
-				var notes []string
-				hold, notes = holdFolders(p, src, files)
-				for _, n := range notes {
-					fmt.Fprintln(cmd.ErrOrStderr(), "warning:", printable(n))
-				}
+			p, err := d.paths()
+			if err != nil {
+				return err
 			}
-			mi, err := daemon.AddMount(base, id, src, as, ro, hold)
+			mi, err := addMount(cmd, p, base, id, config.Mount{Path: src, RO: ro, As: as})
 			if err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "mounted %s at %s (%s) in session %s\n", mi.Src, mi.Path, mi.Mode, id)
-			for _, n := range mi.Notes {
-				fmt.Fprintln(cmd.ErrOrStderr(), "warning:", printable(n))
-			}
-			return nil
+			return changed(cmd, d, base, id, nil, func(s *config.Saved, others config.Grants) {
+				saveMount(s, others, config.Mount{Path: mi.Src, RO: ro, As: as}, true)
+			})
 		},
 	}
 	cmd.Flags().BoolVar(&ro, "ro", false, "mount read-only")
 	cmd.Flags().StringVar(&as, "as", "", "name under /workspaces (default: the directory's name)")
-	return cmd
+	return withSave(cmd)
+}
+
+// addMount adds a directory to a running session, with a record for review, a snapshot and held folders of its own.
+func addMount(cmd *cobra.Command, p config.Paths, base, id string, m config.Mount) (daemon.MountInfo, error) {
+	if _, err := os.Stat(m.Path); err != nil {
+		return daemon.MountInfo{}, err
+	}
+	var hold daemon.Hold
+	if !m.RO {
+		st, err := daemon.Query(base, id)
+		if err != nil {
+			return daemon.MountInfo{}, err
+		}
+		egress := config.EgressConfig{Level: st.Egress.Level, Allow: st.Egress.Allow}
+		files := guardFiles(p, st.Workdir)
+		if note := recordProject(p, m.Path, files, egress, false, func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), s) }); note != "" {
+			fmt.Fprintln(cmd.ErrOrStderr(), "review:", review.Printable(note))
+		}
+		saveSnapshot(p, m.Path, snapshotSettings(p, m.Path), func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), printable(s)) })
+		var notes []string
+		hold, notes = holdFolders(p, m.Path, files)
+		for _, n := range notes {
+			fmt.Fprintln(cmd.ErrOrStderr(), "warning:", printable(n))
+		}
+	}
+	mi, err := daemon.AddMount(base, id, m.Path, m.As, m.RO, hold)
+	for _, n := range mi.Notes {
+		fmt.Fprintln(cmd.ErrOrStderr(), "warning:", printable(n))
+	}
+	return mi, err
 }
 
 func unmountCmd(d deps) *cobra.Command {
@@ -669,21 +733,31 @@ func unmountCmd(d deps) *cobra.Command {
 				return err
 			}
 			name := strings.TrimPrefix(args[0], "/workspaces/")
+			st, err := daemon.Query(base, id) // its directory on the host is not known afterwards
+			if err != nil {
+				return err
+			}
 			if err := daemon.RemoveMount(base, id, name, force); err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "unmounted %s\n", name)
-			return nil
+			return changed(cmd, d, base, id, nil, func(s *config.Saved, others config.Grants) {
+				for _, m := range st.Mounts {
+					if m.Path == "/workspaces/"+name {
+						saveMount(s, others, config.Mount{Path: m.Src}, false)
+					}
+				}
+			})
 		},
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "detach even if processes still use it (they may keep stale handles)")
-	return cmd
+	return withSave(cmd)
 }
 
 func allowCmd(d deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "allow", Short: "Grant the running session access to something on the host"}
-	cmd.AddCommand(egressChangeCmd(d, "allow"), writeCmd(d, true))
-	cmd.AddCommand(&cobra.Command{
+	cmd.AddCommand(egressChangeCmd(d, "allow"), writeCmd(d, true), toolChangeCmd(d, true))
+	cmd.AddCommand(withSave(&cobra.Command{
 		Use: "port <port|range>", Short: "Forward sandbox 127.0.0.1:<port> to the host's 127.0.0.1:<port> (TCP)", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			base, id, err := target(cmd, d, nil)
@@ -701,9 +775,9 @@ func allowCmd(d deps) *cobra.Command {
 				fmt.Fprintf(w, "opened %s in session %s: sandbox 127.0.0.1 -> host 127.0.0.1 (TCP); open ports: %s\n", portList(r.Changed), id, orNone(intsToStrings(r.Open)))
 			}
 			fmt.Fprintln(w, "note: the host service cannot tell the sandbox's connections from your own local ones")
-			return nil
+			return changed(cmd, d, base, id, nil, savesPorts(args[0], true))
 		},
-	})
+	}))
 	return cmd
 }
 
@@ -717,11 +791,11 @@ func writeCmd(d deps, allow bool) *cobra.Command {
 			"Folders that git ignores (build output, dependencies) are held: what the agent writes there stays in the sandbox.\n" +
 			"With such a folder as <path>, the command shows what the agent added, replaced and deleted, asks, copies it to the\n" +
 			"host, and from then on the folder is the host's own.\n\n" +
-			"To keep a path or folder open for a project: guard_open in `isolait workspace edit`."}
+			"To keep a path or folder open for a project: --save, or guard_open in `isolait workspace edit`."}
 	if !allow {
 		c.Short = "Make a file or directory read-only for this session, or guard or hold an opened one again"
 		c.Long = "<path> must exist; it is a path as the sandbox sees it or relative to the starting directory. A program that has\n" +
-			"the file open already can still write to it. To guard a path in every session: guard_files in the configuration."
+			"the file open already can still write to it. To guard a path in every session: --save, or guard_files in the configuration."
 	}
 	c.RunE = func(cmd *cobra.Command, args []string) error {
 		base, id, err := target(cmd, d, nil)
@@ -729,6 +803,10 @@ func writeCmd(d deps, allow bool) *cobra.Command {
 			return err
 		}
 		w := cmd.OutOrStdout()
+		before, err := daemon.Query(base, id)
+		if err != nil {
+			return err
+		}
 		c, err := daemon.SetWrite(base, id, allow, args[0], "", force)
 		if err == nil && c.Ask != nil {
 			a := c.Ask
@@ -771,13 +849,25 @@ func writeCmd(d deps, allow bool) *cobra.Command {
 				fmt.Fprintln(w, "note: settings in it can make git run commands on the host; see what changed in it with `isolait review` before you use git there")
 			}
 		}
-		return nil
+		rel, _ := inProject(before.Workdir, []string{c.Path})
+		var refused error
+		if save, _ := cmd.Flags().GetBool("save"); save && len(rel) == 0 {
+			cmd.Flags().Set("save", "false") // it is still listed at the end
+			refused = fmt.Errorf("the change holds for this session, but only paths in the session's own directory can be saved, and %s is not", p)
+		}
+		added := !allow && !slices.Contains(before.Guard.Opened, c.Path)
+		return errors.Join(refused, changed(cmd, d, base, id, func(end *opened) {
+			end.Guard = without(end.Guard, []string{c.Path})
+			if added {
+				end.Guard = append(end.Guard, c.Path)
+			}
+		}, func(s *config.Saved, others config.Grants) { saveWrite(s, others, rel[0], allow, added) }))
 	}
 	if allow {
 		c.Flags().BoolVar(&yes, "yes", false, "copy a held folder to the host without asking")
 	}
 	c.Flags().BoolVar(&force, "force", false, "go on although processes use the folder")
-	return c
+	return withSave(c)
 }
 
 // ask puts a yes-or-no question on the terminal. Without one it refuses, naming the flag that answers it.
@@ -795,7 +885,7 @@ func ask(cmd *cobra.Command, question string) (bool, error) {
 // printable replaces control characters: names in a project come from the agent and must not drive the terminal.
 func printable(s string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) { // Cf: invisible marks, some of which turn the text around
 			return '?'
 		}
 		return r
@@ -804,8 +894,8 @@ func printable(s string) string {
 
 func denyCmd(d deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "deny", Short: "Withdraw access granted with allow"}
-	cmd.AddCommand(egressChangeCmd(d, "deny"), writeCmd(d, false))
-	cmd.AddCommand(&cobra.Command{
+	cmd.AddCommand(egressChangeCmd(d, "deny"), writeCmd(d, false), toolChangeCmd(d, false))
+	cmd.AddCommand(withSave(&cobra.Command{
 		Use: "port <port|range>", Short: "Close open port grants and end their connections", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			base, id, err := target(cmd, d, nil)
@@ -817,9 +907,9 @@ func denyCmd(d deps) *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "closed %s; open ports: %s\n", portList(r.Changed), orNone(intsToStrings(r.Open)))
-			return nil
+			return changed(cmd, d, base, id, nil, savesPorts(args[0], false))
 		},
-	})
+	}))
 	return cmd
 }
 
@@ -837,7 +927,7 @@ func egressChangeCmd(d deps, verb string) *cobra.Command {
 			"returns to internet). `host:NAME` and `cidr:RANGE` add an allow entry (or a deny entry with deny); a provider name\n" +
 			"(`isolait egress providers`) adds each host of its set. Changes are\n" +
 			"logged with the session and shown by `isolait status`.",
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			if len(args) == 0 {
 				return cmd.Help()
 			}
@@ -854,6 +944,20 @@ func egressChangeCmd(d deps, verb string) *cobra.Command {
 				return err
 			}
 			w := cmd.OutOrStdout()
+			var saves []func(s *config.Saved, others config.Grants)
+			defer func() { // what was done before an error counts too
+				if len(saves) == 0 {
+					return
+				}
+				e := changed(cmd, d, base, id, nil, func(s *config.Saved, others config.Grants) {
+					for _, f := range saves {
+						f(s, others)
+					}
+				})
+				if err == nil {
+					err = e
+				}
+			}()
 			for _, a := range args {
 				if pr, ok := cat.Lookup(a); ok { // a provider name: one host entry per host of the set
 					var st daemon.EgressStatus
@@ -862,6 +966,20 @@ func egressChangeCmd(d deps, verb string) *cobra.Command {
 							return err
 						}
 					}
+					saves = append(saves, func(s *config.Saved, others config.Grants) {
+						was := slices.Contains(s.EgressProviders, a)
+						s.EgressProviders = without(s.EgressProviders, []string{a})
+						for _, h := range pr.Hosts {
+							if verb == "deny" {
+								saveDeny(s, others, h.Text, was)
+							} else {
+								s.EgressDeny = without(s.EgressDeny, []string{h.Text})
+							}
+						}
+						if verb == "allow" {
+							s.EgressProviders = append(s.EgressProviders, a)
+						}
+					})
 					fmt.Fprintf(w, "%s egress %s (%d hosts) in session %s: egress %s, %d allowed, %d denied\n", verb, a, len(pr.Hosts), id, st.Level, len(st.Allow), len(st.Deny))
 					continue
 				}
@@ -869,7 +987,24 @@ func egressChangeCmd(d deps, verb string) *cobra.Command {
 				if err != nil {
 					return err
 				}
+				saves = append(saves, func(s *config.Saved, others config.Grants) {
+					_, entry, isEntry := strings.Cut(a, ":")
+					switch {
+					case !isEntry:
+						saveLevel(s, others, st.Level)
+					case verb == "allow" && slices.Contains(others.Deny, entry):
+						s.EgressDeny = without(s.EgressDeny, []string{entry})
+						fmt.Fprintf(w, "warning: %s is not saved: another file of yours denies it, and a denial wins\n", entry)
+					case verb == "allow":
+						saveAllow(s, others, entry)
+					default:
+						saveDeny(s, others, entry, false)
+					}
+				})
 				fmt.Fprintf(w, "%s egress %s in session %s: egress %s, %d allowed, %d denied\n", verb, a, id, st.Level, len(st.Allow), len(st.Deny))
+				if _, entry, _ := strings.Cut(a, ":"); verb == "allow" && slices.Contains(st.Deny, entry) {
+					fmt.Fprintf(w, "warning: %s stays closed in this session: it was denied, and a denial wins over every allow\n", entry)
+				}
 				if r, err := netd.ParseRule(strings.TrimPrefix(a, "cidr:")); verb == "allow" && err == nil {
 					if n := r.AllowNote(netd.HostAddresses()); n != "" {
 						fmt.Fprintf(w, "warning: %s %s\n", a, n)
@@ -879,7 +1014,7 @@ func egressChangeCmd(d deps, verb string) *cobra.Command {
 			return nil
 		},
 	}
-	return c
+	return withSave(c)
 }
 
 // portList renders ports compactly: a run of consecutive ports as a range.
@@ -898,4 +1033,24 @@ func portList(p []int) string {
 		i = j + 1
 	}
 	return strings.Join(parts, ",")
+}
+
+func savesPorts(spec string, open bool) func(*config.Saved, config.Grants) {
+	return func(s *config.Saved, others config.Grants) {
+		ps, _ := config.PortNumbers([]any{spec}) // the session took it
+		savePorts(s, others, ps, open)
+	}
+}
+
+// unsavedOf takes the list of a session that the user is about to stop. In the prompt it stays for the terminal below.
+func (d deps) unsavedOf(base, id string) []string {
+	p, err := d.paths()
+	if err != nil || d.prompt {
+		return nil
+	}
+	st, err := daemon.Query(base, id)
+	if err != nil {
+		return nil
+	}
+	return takeUnsaved(p, st.Workdir, id)
 }

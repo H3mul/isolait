@@ -49,7 +49,7 @@ func ResolveBinaries(o BinOptions) (Binaries, error) {
 	for _, d := range SystemDirs {
 		m.add(d) // covers merged-usr symlinks too: their targets are inside /usr
 	}
-	b.PathDirs = []string{AgentLinkDir} // has isolait itself, for `isolait whoami`
+	b.PathDirs = []string{StandInDir, AgentLinkDir} // stand-ins win over the real tools; AgentLinkDir has isolait itself, for `isolait whoami`
 	for _, d := range systemPath {
 		if fi, err := os.Stat(d); err == nil && fi.IsDir() {
 			b.PathDirs = append(b.PathDirs, d)

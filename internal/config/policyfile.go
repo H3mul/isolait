@@ -88,15 +88,21 @@ type PolicyFile struct {
 	State string // "ok", "missing" (the directory is gone), or why the file is never used
 }
 
-// Policies lists the policy files, in the order of their folders.
+// Policies lists the policy files and the saved changes beside them, in the order of their folders.
 func Policies(globalDir string) ([]PolicyFile, error) {
 	dirs, err := os.ReadDir(filepath.Join(globalDir, PolicyDir))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	var out []PolicyFile
+	var paths []string
 	for _, d := range dirs {
-		f := PolicyFile{File: filepath.Join(globalDir, PolicyDir, d.Name(), FileName), State: "ok"}
+		for _, name := range []string{FileName, SavedName} {
+			paths = append(paths, filepath.Join(globalDir, PolicyDir, d.Name(), name))
+		}
+	}
+	for _, path := range paths {
+		f := PolicyFile{File: path, State: "ok"}
 		data, err := readRegular(f.File)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -112,7 +118,7 @@ func Policies(globalDir string) ([]PolicyFile, error) {
 			f.State = "unreadable"
 		} else if want, real, err := PolicyPath(globalDir, head.Path); errors.Is(err, os.ErrNotExist) {
 			f.State = "missing"
-		} else if err != nil || real != head.Path || want != f.File {
+		} else if err != nil || real != head.Path || filepath.Dir(want) != filepath.Dir(f.File) {
 			f.State = "never used: the folder or the path does not match"
 		}
 		out = append(out, f)

@@ -76,6 +76,9 @@ func whoamiCmd(d deps) *cobra.Command {
 			row("network", "level "+p.Egress.Level)
 			row("  allowed", orNone(p.Egress.Allowed))
 			row("  denied", orNone(p.Egress.Denied))
+			for _, t := range p.Tools {
+				row("tool", t.Name+" ("+t.How+", "+t.State+")")
+			}
 			for _, f := range slices.Sorted(maps.Keys(p.Features)) {
 				if p.Features[f] {
 					row("feature", f)
@@ -85,21 +88,21 @@ func whoamiCmd(d deps) *cobra.Command {
 				row("limits", fmt.Sprintf("memory %s, cpu %s, processes %d", cmp.Or(l.Memory, "-"), cmp.Or(l.CPU, "-"), l.Pids))
 			}
 			w.Flush()
-			fmt.Fprintln(cmd.OutOrStdout(), "ask about one thing: isolait whoami check port|host|path TARGET")
+			fmt.Fprintln(cmd.OutOrStdout(), "ask about one thing: isolait whoami check port|host|path|tool TARGET")
 			return nil
 		},
 	}
 	check := &cobra.Command{
-		Use: "check port|host|path TARGET", Short: "Say whether one thing is granted, and the command that would grant it", Args: cobra.ArbitraryArgs,
+		Use: "check port|host|path|tool TARGET", Short: "Say whether one thing is granted, and the command that would grant it", Args: cobra.ArbitraryArgs,
 		Long: "Exits 0 when TARGET is granted, 1 when it is not, and 2 when it cannot say. For what is not granted it prints the command\n" +
 			"for the user, who can type it in the leader prompt or in another terminal.",
-		Example: "  isolait whoami check port 3000\n  isolait whoami check host registry.npmjs.org\n  isolait whoami check path .git/config",
+		Example: "  isolait whoami check port 3000\n  isolait whoami check host registry.npmjs.org\n  isolait whoami check path .git/config\n  isolait whoami check tool gh",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
 				return cmd.Help()
 			}
 			if len(args) != 2 {
-				return cannot(cmd, errors.New("give one of port, host or path, and one target"))
+				return cannot(cmd, errors.New("give one of port, host, path or tool, and one target"))
 			}
 			p, inside, err := policy(cmd)
 			if err != nil {

@@ -1,0 +1,529 @@
+// Package keeper is the process on the host that holds a session's secret tools: it asks the user, gets the secret, runs
+// each tool in a sandbox of its own and forgets everything when the tool locks. It runs outside the sandbox and the
+// daemon's namespaces, because the user's keyring, display and SSH agent want to see the user. It starts when the user
+// first allows a tool, so a session without one has none.
+package keeper
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"net"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/H3mul/isolait/internal/config"
+	"github.com/H3mul/isolait/internal/daemon"
+	"github.com/H3mul/isolait/internal/toolwire"
+)
+
+// Exit statuses of a stand-in that ran nothing.
+const (
+	statusRefused = 77 // EX_NOPERM: the user or the list of refused words said no
+	statusAway    = 75 // EX_TEMPFAIL: the user did not answer
+)
+
+const (
+	awayPause = 5 * time.Minute // after no answer, commands are refused at once for this long
+	maxRuns   = 32              // commands at the same time in one session
+)
+
+// box is a tool's sandbox.
+type box interface {
+	run(r toolwire.Request, files []*os.File, sig <-chan os.Signal, stop <-chan struct{}) (toolwire.Result, error)
+	close()
+}
+
+// host is what the keeper needs from the machine; tests have their own.
+type host interface {
+	now() time.Time
+	ask(ctx context.Context, title, text string) answer
+	secret(t config.SecretTool) (env []string, err error)
+	workspaces() (daemon.ToolBase, error)
+	open(t config.SecretTool, env []string, base daemon.ToolBase) (box, error)
+	direct(t config.SecretTool, env []string) (undo func(), err error)
+	standIn(name string) error // puts the stand-in where the agent finds it
+	noStandIn(name string)
+	log(entry)
+}
+
+type tool struct {
+	def config.SecretTool
+	how string
+
+	granted     bool // the user said yes, and the time is not over
+	since, last time.Time
+	denied      bool // the user said no
+	awayUntil   time.Time
+	asking      chan struct{} // closed when the open question has its answer; nil: none
+	answered    func(answer)
+	problem     string
+
+	env    []string // the secret, while the tool is unlocked
+	box    *running
+	opened chan struct{} // closed when the box that is being made is there or failed; nil: none
+	undo   func()        // leaves direct
+
+	stop chan struct{} // closed when commands must end: another treatment, a lock, the end
+	runs int
+}
+
+// running is a box and how many commands use it. One that was replaced closes after its last command.
+type running struct {
+	box
+	base toolState
+	runs int
+	old  bool
+}
+
+// toolState is what a sandbox was made like; when the session changed, a new one is made.
+type toolState = string
+
+// Keeper holds the tools of one session.
+type Keeper struct {
+	h       host
+	mu      sync.Mutex
+	setting sync.Mutex // one change of treatment at a time
+	tools   map[string]*tool
+	turn    chan struct{} // one question at a time
+	runs    int
+	ended   bool
+}
+
+func newKeeper(h host) *Keeper {
+	return &Keeper{h: h, tools: map[string]*tool{}, turn: make(chan struct{}, 1)}
+}
+
+// lock forgets the secret and ends what runs. The caller holds k.mu.
+func (k *Keeper) lock(t *tool) {
+	t.granted, t.env = false, nil
+	close(t.stop)
+	t.stop = make(chan struct{})
+	if t.box != nil {
+		go t.box.close()
+		t.box = nil
+	}
+}
+
+// unlocked applies the time limits. The caller holds k.mu.
+func (k *Keeper) unlocked(t *tool) bool {
+	now := k.h.now()
+	if t.granted && (now.Sub(t.since) >= t.def.Max || t.runs == 0 && now.Sub(t.last) >= t.def.Idle) {
+		k.lock(t)
+	}
+	return t.granted
+}
+
+// expire locks the tools whose time is over.
+func (k *Keeper) expire() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for _, t := range k.tools {
+		k.unlocked(t)
+	}
+}
+
+// set gives a tool a treatment. It holds at once: commands that run are ended. The answer is for the user.
+func (k *Keeper) set(def config.SecretTool, how string) (notes []string, err error) {
+	k.setting.Lock()
+	defer k.setting.Unlock()
+	var env []string
+	if how == config.ToolDirect { // first of all: when it fails, the tool stays as it is
+		if env, err = k.h.secret(def); err != nil {
+			return nil, err
+		}
+	}
+	k.mu.Lock()
+	if k.ended {
+		k.mu.Unlock()
+		return nil, errors.New("the session is ending")
+	}
+	if t := k.tools[def.Name]; t != nil {
+		delete(k.tools, def.Name)
+		k.lock(t)
+		if t.answered != nil {
+			t.answered(no)
+		}
+		undo := t.undo
+		k.mu.Unlock()
+		k.h.noStandIn(def.Name)
+		if undo != nil {
+			undo()
+			notes = append(notes, fmt.Sprintf("the agent had the secret of %s and may have kept it; only a new credential takes it back", def.Name))
+		}
+	} else {
+		k.mu.Unlock()
+	}
+	if how == config.ToolOff {
+		return notes, nil
+	}
+	t := &tool{def: def, how: how, stop: make(chan struct{})}
+	if how == config.ToolDirect {
+		if t.undo, err = k.h.direct(def, env); err != nil {
+			return notes, fmt.Errorf("%s is not allowed now: %w", def.Name, err)
+		}
+	} else if err := k.h.standIn(def.Name); err != nil {
+		return notes, err
+	}
+	k.mu.Lock()
+	k.tools[def.Name] = t
+	k.mu.Unlock()
+	return notes, nil
+}
+
+// approve answers the open question about a tool, or unlocks or locks it without one.
+func (k *Keeper) approve(name string, ok bool) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	t := k.tools[name]
+	switch {
+	case t == nil:
+		return fmt.Errorf("%s is not allowed in this session; `isolait allow tool %s` allows it", name, name)
+	case t.how != config.ToolAsk:
+		return fmt.Errorf("%s is allowed without a question (%s)", name, t.how)
+	}
+	a := no
+	if ok {
+		a = yes
+	}
+	if t.answered != nil {
+		t.answered(a)
+	} else {
+		k.answer(t, a)
+	}
+	return nil
+}
+
+// answer applies what the user said. The caller holds k.mu.
+func (k *Keeper) answer(t *tool, a answer) {
+	now := k.h.now()
+	switch a {
+	case yes:
+		if !t.granted {
+			t.since = now
+		}
+		t.granted, t.denied, t.awayUntil, t.last = true, false, time.Time{}, now
+	case no:
+		if t.granted {
+			k.lock(t)
+		}
+		t.denied = true
+	default:
+		t.awayUntil = now.Add(awayPause)
+	}
+}
+
+// permit waits until the tool may run, or says why not. Commands that wait for the same tool share one question.
+func (k *Keeper) permit(name, command string, gone <-chan struct{}) (t *tool, stop <-chan struct{}, no *toolwire.Result) {
+	refuse := func(code int, format string, a ...any) (*tool, <-chan struct{}, *toolwire.Result) {
+		r := toolwire.Refused(code, format, a...)
+		return nil, nil, &r
+	}
+	for {
+		k.mu.Lock()
+		t := k.tools[name]
+		if t == nil || k.ended {
+			k.mu.Unlock()
+			return refuse(statusRefused, "%s is not allowed in this sandbox; the user can allow it with: isolait allow tool %s", name, name)
+		}
+		if t.how == config.ToolNoAsk && !k.unlocked(t) {
+			k.answer(t, yes)
+		}
+		switch {
+		case k.unlocked(t):
+			t.runs++
+			k.runs++
+			stop := t.stop // with the permission: a lock from here on ends this command
+			k.mu.Unlock()
+			return t, stop, nil
+		case t.denied:
+			k.mu.Unlock()
+			return refuse(statusRefused, "the user refused %s. Do not try again; go on without it, or ask the user to run: isolait approve %s", name, name)
+		case k.h.now().Before(t.awayUntil):
+			k.mu.Unlock()
+			return refuse(statusAway, "%s needs the user's yes, and the user is away. Go on with other work and say what is left. The user can run: isolait approve %s", name, name)
+		}
+		if t.asking == nil {
+			k.question(t, command)
+		}
+		wait := t.asking
+		k.mu.Unlock()
+		select {
+		case <-wait:
+		case <-gone:
+			return refuse(statusAway, "")
+		}
+	}
+}
+
+// question puts one question to the user in the background. The caller holds k.mu.
+func (k *Keeper) question(t *tool, command string) {
+	done, got := make(chan struct{}), make(chan answer, 1)
+	t.asking = done
+	t.answered = func(a answer) {
+		select {
+		case got <- a:
+		default:
+		}
+	}
+	go func() {
+		a := unanswered
+		select {
+		case k.turn <- struct{}{}:
+			ctx, cancel := context.WithTimeout(context.Background(), t.def.Answer)
+			shown := make(chan answer, 1)
+			go func() {
+				shown <- k.h.ask(ctx, fmt.Sprintf("The agent wants to use %s with your credential.", t.def.Name), "First command: "+command)
+			}()
+			select {
+			case a = <-got:
+			case a = <-shown:
+			case <-ctx.Done():
+				select {
+				case a = <-got:
+				default:
+				}
+			}
+			cancel()
+			<-k.turn
+		case a = <-got: // answered with `isolait approve` before its turn
+		}
+		k.mu.Lock()
+		k.answer(t, a)
+		t.asking, t.answered = nil, nil
+		k.mu.Unlock()
+		close(done)
+	}()
+}
+
+// boxFor returns the tool's sandbox, made now if there is none or the session's directories changed.
+func (k *Keeper) boxFor(t *tool, stop <-chan struct{}) (*running, error) {
+	base, err := k.h.workspaces()
+	if err != nil {
+		return nil, err
+	}
+	like := fmt.Sprintf("%v %v", base.Workspaces, base.Spec.GuardOpen)
+	for {
+		k.mu.Lock()
+		select {
+		case <-stop:
+			k.mu.Unlock()
+			return nil, errors.New("locked")
+		default:
+		}
+		if t.box != nil && t.box.base == like {
+			t.box.runs++
+			b := t.box
+			k.mu.Unlock()
+			return b, nil
+		}
+		if wait := t.opened; wait != nil {
+			k.mu.Unlock()
+			<-wait
+			continue
+		}
+		done := make(chan struct{})
+		t.opened = done
+		env := t.env
+		k.mu.Unlock()
+
+		var b box
+		if env == nil {
+			env, err = k.h.secret(t.def)
+		}
+		if err == nil {
+			b, err = k.h.open(t.def, env, base)
+		}
+		k.mu.Lock()
+		t.opened = nil
+		close(done)
+		t.problem = ""
+		if err != nil {
+			t.problem = err.Error()
+			k.mu.Unlock()
+			return nil, err
+		}
+		select {
+		case <-stop: // locked in the meantime
+			k.mu.Unlock()
+			b.close()
+			return nil, errors.New("locked")
+		default:
+		}
+		if old := t.box; old != nil {
+			if old.old = true; old.runs == 0 {
+				go old.close()
+			}
+		}
+		t.env, t.box = env, &running{box: b, base: like}
+		k.mu.Unlock()
+	}
+}
+
+// serve is one command of the agent.
+func (k *Keeper) serve(c *net.UnixConn, r toolwire.Request, files []*os.File) toolwire.Result {
+	sig := toolwire.Signals(c)
+	gone, pass := make(chan struct{}), make(chan os.Signal, 8)
+	go func() { // before the tool runs, a signal means that nobody waits any more
+		defer close(gone)
+		for s := range sig {
+			select {
+			case pass <- s:
+			default:
+			}
+		}
+	}()
+	return k.command(r, files, pass, gone)
+}
+
+func (k *Keeper) command(r toolwire.Request, files []*os.File, sig <-chan os.Signal, gone <-chan struct{}) toolwire.Result {
+	e := entry{Tool: r.Tool, Args: r.Args}
+	k.mu.Lock()
+	t := k.tools[r.Tool]
+	busy := k.runs >= maxRuns
+	k.mu.Unlock()
+	if t == nil || t.how == config.ToolDirect {
+		return toolwire.Refused(statusRefused, "%s is not allowed in this sandbox", clean(r.Tool, 40))
+	}
+	if busy {
+		return toolwire.Refused(statusAway, "too many commands run at once; try again when one has ended")
+	}
+	finish := func(decision string, res toolwire.Result) toolwire.Result {
+		k.mu.Lock()
+		e.secrets = t.env
+		k.mu.Unlock()
+		e.Decision, e.Exit = decision, res.Code
+		k.h.log(e)
+		return res
+	}
+	if w := refused(t.def.Refuse, r.Args); w != "" {
+		return finish("refused", toolwire.Refused(statusRefused, "%s %s is refused in the sandbox, because it can show or change the credential. This is not an error to work around", r.Tool, w))
+	}
+	t, stop, no := k.permit(r.Tool, clean(r.Tool+" "+strings.Join(r.Args, " "), 200), gone)
+	if no != nil {
+		t = k.toolNamed(r.Tool)
+		return finish("no permission", *no)
+	}
+	defer func() {
+		k.mu.Lock()
+		t.runs--
+		k.runs--
+		t.last = k.h.now()
+		k.mu.Unlock()
+	}()
+	b, err := k.boxFor(t, stop)
+	if err != nil {
+		select {
+		case <-stop:
+			return finish("ended", toolwire.Refused(statusRefused, "the user ended the access to %s", r.Tool))
+		default:
+		}
+		return finish("failed", toolwire.Refused(1, "%s could not be started; the user sees why in `isolait status`", r.Tool))
+	}
+	end := make(chan struct{})
+	over := make(chan struct{})
+	go func() {
+		select {
+		case <-stop:
+			close(end)
+		case <-gone:
+			close(end)
+		case <-over:
+		}
+	}()
+	res, err := b.run(r, files, sig, end)
+	close(over)
+	k.mu.Lock()
+	if b.runs--; b.old && b.runs == 0 {
+		go b.close()
+	}
+	k.mu.Unlock()
+	if err != nil {
+		return finish("ended", toolwire.Refused(statusRefused, "the access to %s ended while it ran", r.Tool))
+	}
+	return finish("run", res)
+}
+
+// toolNamed never returns nil: a tool that is gone has no secret to hide.
+func (k *Keeper) toolNamed(name string) *tool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if t := k.tools[name]; t != nil {
+		return t
+	}
+	return &tool{}
+}
+
+// status lists the allowed tools.
+func (k *Keeper) status() []daemon.ToolStatus {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	var out []daemon.ToolStatus
+	for _, name := range slices.Sorted(maps.Keys(k.tools)) {
+		t := k.tools[name]
+		s := daemon.ToolStatus{Name: name, How: t.how, Last: t.problem}
+		switch {
+		case t.how != config.ToolAsk || k.unlocked(t):
+			s.State = "unlocked"
+		case t.asking != nil:
+			s.State = "waiting for the user"
+		case t.denied:
+			s.State = "refused by the user"
+		default:
+			s.State = "locked"
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// end locks everything for good.
+func (k *Keeper) end() {
+	k.setting.Lock()
+	defer k.setting.Unlock()
+	k.mu.Lock()
+	k.ended = true
+	tools := k.tools
+	k.tools = map[string]*tool{}
+	var boxes []*running
+	for _, t := range tools {
+		if t.box != nil {
+			boxes = append(boxes, t.box)
+			t.box = nil // closed below, and waited for
+		}
+		k.lock(t)
+		if t.answered != nil {
+			t.answered(no)
+		}
+	}
+	k.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, b := range boxes {
+		wg.Go(b.close)
+	}
+	for name, t := range tools {
+		k.h.noStandIn(name)
+		if t.undo != nil {
+			t.undo()
+		}
+	}
+	wg.Wait()
+}
+
+// clean makes text of the agent safe to show: no control characters, one line, not endless.
+func clean(s string, limit int) string {
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || r >= 0x80 && r < 0xa0 || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 {
+			return '?'
+		}
+		return r
+	}, s)
+	if rs := []rune(s); len(rs) > limit {
+		return string(rs[:limit]) + " …"
+	}
+	return s
+}

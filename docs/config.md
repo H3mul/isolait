@@ -3,7 +3,7 @@
 isolait reads TOML from up to four files. Precedence, highest first:
 
 1. command-line flags
-2. your own policy file for the directory you start the session in (see [Your policy for one project](#your-policy-for-one-project))
+2. what you saved with `--save` in a session (see [Saving a change](#saving-a-change-of-a-running-session)), then your own policy file for the directory you start the session in (see [Your policy for one project](#your-policy-for-one-project))
 3. `<workspace>/.isolait/config` (the project's file in that directory), **only if trusted**
 4. the profile's `profile.toml` (see [Profiles](#profiles)), with its parent profiles first
 5. `$XDG_CONFIG_HOME/isolait/config` (default `~/.config/isolait/config`)
@@ -25,6 +25,8 @@ is read: never sub-directories, never directories added later with `isolait moun
 | `inherit_path` | bool | `false` | Add filtered host `PATH` entries to the sandbox `PATH` |
 | `guard_files` | list of paths | none | More files and directories of a project to make read-only in the sandbox, relative to its root (see the README, [Files your own tools run](../README.md#files-your-own-tools-run)) |
 | `guard_open` | list of paths | none | Guarded paths to leave writable and held folders to let out, exactly as listed by `isolait status` but relative to the project's root. Wins over `guard_files`. Global config and policy file only |
+| `ports` | list of ports and ranges | none | Ports of your machine that a session starts with, as `isolait allow port` takes them, such as `[3000, "8000-8010"]`. One that cannot be opened gives a warning. Global config and policy file only |
+| `mounts` | list of tables | none | More directories that a session starts with: `path`, and optionally `ro = true` and `as = "name"`, as `isolait mount` takes them. One that cannot be mounted gives a warning. Global config and policy file only |
 | `agent_notes` | bool | `true` | Tell Claude Code and OpenCode, through their files under `/etc` in the sandbox, to ask `isolait whoami` before they take a refusal for a bug. Not in a workspace config |
 | `snapshots` | string | `auto` | The copy of a git project that each start makes (see the README, [A way back](../README.md#a-way-back)): `auto` saves projects with less git data than `snapshots_auto_limit`, `on` always, `off` never. Global config and policy file only |
 | `snapshots_auto_limit` | string | `"2G"` | Up to how much git data `snapshots = "auto"` saves a project; ignored, untracked and Git LFS files do not count (global config only) |
@@ -41,6 +43,12 @@ is read: never sub-directories, never directories added later with `isolait moun
 | `egress_allow_wildcards_ok` | list of entries | none | Wildcard entries under user-content platforms that the global config accepts (global config only) |
 | `egress_providers` | list of names | `[]` in a workspace or flags; `["anthropic", "openrouter"]` in a new profile | Named endpoint sets the session may reach at level `tool` (extends across tiers; `isolait egress providers` lists them) |
 | `egress_tool_providers` | table: command name to list of provider names | none | Overrides the command's provider mapping for that command name, e.g. `aider = ["openrouter"]` (not in a workspace config; replaces the shipped entry for that name) |
+| `tool_access` | table: tool name to `ask`, `no-ask`, `direct` or `off` | none | Which tools with a credential a session starts with (see [secret-tools.md](secret-tools.md)); in a workspace config only `off` |
+| `tool_rules.default` | string | `ask` | What `isolait allow tool NAME` means without an option: `ask`, `no-ask` or `direct` (global config only) |
+| `tool_rules.idle` | string | `"15m"` | A tool asks again after this time without use (global config only) |
+| `tool_rules.max` | string | `"8h"` | A tool asks again after this time at the latest (global config only) |
+| `tool_rules.answer` | string | `"60s"` | How long a command waits for your answer (global config only) |
+| `secret_tool` | table: tool name to its definition | `gh`, `kubectl` and `ssh` are known | Adds a tool that needs a credential, or changes a known one (global config only; keys in [secret-tools.md](secret-tools.md)) |
 | `egress_provider` | table: provider name to `description` and `hosts` | none | Adds a provider, or extends a shipped one with more hosts (global config only; hosts follow the `egress_allow` grammar, no user-content platforms) |
 
 Example with every key:
@@ -54,6 +62,8 @@ inherit_env = false
 inherit_path = false
 guard_files = ["scripts/release.sh"]
 guard_open = []
+ports = [3000]
+mounts = [{ path = "/home/me/work/lib", ro = true }]
 agent_notes = true
 snapshots = "auto"
 snapshots_auto_limit = "2G"
@@ -67,12 +77,20 @@ egress_allow_wildcards_ok = []
 egress_providers = ["anthropic"]
 egress_tool_providers = { aider = ["openrouter"] }
 egress_provider = { corp = { description = "company model gateway", hosts = ["llm.corp.example"] } }
+tool_access = { gh = "ask" }
+secret_tool = { kubectl = { egress_allow = ["10.0.0.5"] } }
 
 [limits]
 pids = 4096
 memory = "8G"
 cpu = "200%"
 required = false
+
+[tool_rules]
+default = "ask"
+idle = "15m"
+max = "8h"
+answer = "60s"
 ```
 
 ## Your policy for one project
@@ -101,11 +119,30 @@ The start line names the file when one applies.
 |---|---|---|---|---|
 | `env`, `tools`, `limits.*`, `egress` up to `internet`, public `egress_allow`, `egress_deny`, `egress_providers`, `guard_files` | yes | yes | yes | yes |
 | the choice of a profile (`profile`) | yes | yes | no | yes |
-| `egress = "lan"`, private `egress_allow`, `inherit_path`, `egress_tool_providers`, `agent_notes` | no | yes | yes | yes |
-| `allow_userns`, `inherit_env`, `guard_open`, `snapshots` | no | yes | no | yes |
-| `leader`, `hints`, `allow_sensitive_link`, `egress_allow_wildcards_ok`, `egress_provider`, `snapshots_auto_limit` | no | no | no | yes |
+| `egress = "lan"`, private `egress_allow`, `inherit_path`, `egress_tool_providers`, `agent_notes`, `tool_access` (`.isolait/config` may only turn a tool `off`) | no | yes | yes | yes |
+| `allow_userns`, `inherit_env`, `guard_open`, `snapshots`, `ports`, `mounts` | no | yes | no | yes |
+| `leader`, `hints`, `allow_sensitive_link`, `egress_allow_wildcards_ok`, `egress_provider`, `snapshots_auto_limit`, `tool_rules`, `secret_tool` | no | no | no | yes |
 
 A key in a file that does not accept it is an error naming the file and the key.
+
+### Saving a change of a running session
+
+`allow` and `deny` (egress, port, write, tool), `mount` and `unmount` change the running session only. With `--save` the change also
+holds in each later session in the project:
+
+```
+isolait allow port 3000 --save
+isolait deny port 3000 --save        # closes it now, and takes it back
+isolait workspace saved              # shows what is saved
+isolait workspace saved --clear      # drops all of it
+```
+
+isolait keeps these in a file `saved` beside your policy file and never writes your policy file. What is saved wins over it. The start
+lists what comes from it. Nothing in a sandbox can save. A host that you denied stays closed until the session ends, also when you
+allow it again: a denial wins. With `--save`, the later command decides about the next sessions.
+
+When a session ends with changes that were not saved, isolait prints them as lines for your policy file. If no terminal is there, the next
+start in the project prints them, once.
 
 ## Profiles
 
@@ -168,8 +205,8 @@ exactly in `egress_allow_wildcards_ok` in the global config. Exact host names ar
 
 **Changing a running session** uses `isolait allow egress` and `isolait deny egress` (see the README's Network egress
 section). `allow egress` raises the level or adds an entry; `deny egress LEVEL` lowers the level to the one below
-LEVEL; `deny egress host:NAME` and `cidr:RANGE` add a deny entry. These change the session only; they are not written to
-any file.
+LEVEL; `deny egress host:NAME` and `cidr:RANGE` add a deny entry. They change the session only; `--save` keeps
+them.
 
 **Providers.** `egress_providers` names endpoint sets (`isolait egress providers` lists them); the set's hosts join the
 tool set, so at level `tool` they are reachable and nothing else is. A profile's `egress_providers` is written with

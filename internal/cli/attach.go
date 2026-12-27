@@ -73,6 +73,7 @@ func attachTo(cmd *cobra.Command, d deps, base, id string, hello attach.HelloMsg
 	case res.Exit != nil && hello.Mode == attach.ModeAgent:
 		fmt.Fprintf(stderr, "[%s: the agent exited with status %d; the session has ended]\n", id, exitStatus(res.Exit))
 		reviewEnd(cmd, d, base, before)
+		showUnsaved(cmd, d, base, before)
 		if code := exitStatus(res.Exit); code != 0 {
 			return &ExitError{Code: code}
 		}
@@ -82,6 +83,9 @@ func attachTo(cmd *cobra.Command, d deps, base, id string, hello attach.HelloMsg
 		}
 	default:
 		fmt.Fprintf(stderr, "[connection to %s closed]\n", id)
+		if hello.Mode == attach.ModeAgent {
+			showUnsaved(cmd, d, base, before)
+		}
 	}
 	return nil
 }

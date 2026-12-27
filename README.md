@@ -141,6 +141,18 @@ state or runtime directory.
 
 Every command prints its help when you run it without the arguments it needs (`isolait allow`, `isolait mount`, `isolait deny port`, `isolait exec` all do, with exit status 0); a wrong number of arguments or an unknown subcommand prints the usage line and the `--help` hint with exit status 1. `isolait --help` lists everything.
 
+### Keeping a change for the next session
+
+`allow`, `deny`, `mount` and `unmount` change the session that runs. With `--save` they also hold in each later session in this project:
+
+```
+isolait allow port 3000 --save
+isolait workspace saved              # what is saved for this project; --clear drops it
+```
+
+What you changed without `--save` is listed when the session ends, as lines for `isolait workspace edit`. More:
+[docs/config.md](docs/config.md#saving-a-change-of-a-running-session).
+
 ### Targeting a session
 
 `attach`, `exec`, `list`, `status` and `stop` take a session id (`isolait stop <sid>`), or `--sid <sid>`. Without
@@ -226,7 +238,8 @@ has a read-only directory `/isolait/env` that says what is granted, always curre
 isolait whoami                              # mounts, guarded files, open ports, network policy
 isolait whoami check port 3000              # granted or not, and the exact command that would grant it
 isolait whoami check host registry.npmjs.org
-isolait whoami check path .git/config       # --json for all of them
+isolait whoami check path .git/config
+isolait whoami check tool gh                # --json for all of them
 ```
 
 `check` exits 0 when the target is granted, 1 when it is not and 2 when it cannot say. You can run the same commands in the
@@ -302,7 +315,7 @@ isolait status                       # lists what is read-only and what is opene
 ```
 
 Look at what the agent changed in `.git/config` before you use git outside: settings in it can run commands. To keep a
-path open in one project, set `guard_open` in `isolait workspace edit`; to guard more, set `guard_files` in any config file.
+path open in one project, add `--save` or set `guard_open` in `isolait workspace edit`; to guard more, set `guard_files` in any config file.
 You can change guarded files yourself at any time. The session sees the new content and, after a moment, cannot write it.
 
 The limits:
@@ -404,7 +417,7 @@ isolait workspace forget DIR    # delete them for one project, after asking
 ```
 
 After `allow write` the folder is your own one for the rest of the session: later writes reach it directly. For a project
-where you always want that, name the folder in `guard_open` in `isolait workspace edit`. `allow write` and `deny write` refuse
+where you always want that, add `--save` or name the folder in `guard_open` in `isolait workspace edit`. `allow write` and `deny write` refuse
 while a program in the sandbox uses the folder; `--force` goes on anyway. `--yes` answers the question.
 
 The limits:
@@ -442,6 +455,22 @@ isolait deny port 3000-3010      # closes the open ones and ends their connectio
   (from `127.0.0.1`, as your user). It cannot tell the agent from you, so it cannot apply a different policy or
   log who connected. Grant only services you would let the agent use with your own authority; a service with no
   authentication of its own is fully open to the agent for as long as the port is granted.
+
+### Tools that need your credential
+
+```
+isolait allow tool gh        # the agent can use gh; your token stays out of its sandbox
+isolait approve gh           # answer from another terminal, or unlock before the first use
+isolait deny tool gh
+```
+
+`gh`, `kubectl` and `ssh` (also for `git` over ssh) run in a second sandbox that has the credential, and only the output comes back.
+You are asked at the first use and again after 15 minutes without use, or 8 hours at the latest. When you do not answer, the agent is told to go on with other
+work. `--no-ask` leaves the question out; `--direct` gives the agent the tool and the credential itself. Commands are logged, except those
+with `--direct`.
+
+This keeps the credential from an agent that makes mistakes. It is no wall against one that attacks: use credentials with
+narrow rights. How to add a tool, and the limits: [docs/secret-tools.md](docs/secret-tools.md).
 
 ### Network egress
 

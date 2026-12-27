@@ -13,6 +13,10 @@ import (
 // takeHold prepares the layers for the folders of the workspace dst. What cannot be held is said, never silently
 // writable. A folder in guard_open is not held; what an earlier session left in its layer is copied to the host now.
 func (h *hotMounts) takeHold(dst, src string, ro bool, hold Hold) (layers []mounts.Hold, notes []string) {
+	if h.asked == nil {
+		h.asked = map[string]Hold{}
+	}
+	h.asked[dst] = hold
 	if ro || hold.Dir == "" || len(hold.Folders) == 0 {
 		return nil, nil
 	}

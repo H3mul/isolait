@@ -299,7 +299,7 @@ func ServeControl(r io.Reader, w io.Writer, f *PortForwarder, eng *Engine) {
 			}
 			b, _ := json.Marshal(eng.refusals.Recent(n))
 			reply("ok %s", b)
-		case "egress-set", "egress-allow", "egress-deny":
+		case "egress-set", "egress-allow", "egress-deny", "egress-revoke":
 			if eng == nil {
 				reply("err %s is not available here", verb)
 			} else if err := eng.EgressCommand(verb, arg); err != nil {
