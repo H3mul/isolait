@@ -86,8 +86,8 @@ func (f *fake) pass(d time.Duration) {
 	f.clock = f.clock.Add(d)
 	f.mu.Unlock()
 }
-func (f *fake) ask(ctx context.Context, _, text string) answer {
-	f.questions <- text
+func (f *fake) ask(ctx context.Context, q attach.Question) answer {
+	f.questions <- strings.Join(append([]string{q.Title}, q.Lines...), "\n")
 	select {
 	case a := <-f.replies:
 		if a == yes && !f.early {
@@ -131,11 +131,12 @@ func (f *fake) standIn(n string) error { f.mu.Lock(); f.standIns[n] = true; f.mu
 func (f *fake) noStandIn(n string)     { f.mu.Lock(); delete(f.standIns, n); f.mu.Unlock() }
 func (f *fake) log(e entry)            { f.mu.Lock(); f.logged = append(f.logged, e); f.mu.Unlock() }
 
-func (f *fake) look(kind, target string) (*change, toolwire.Result) {
+func (f *fake) look(a toolwire.Ask) (*change, toolwire.Result) {
+	kind, target := a.Kind, a.Target
 	if kind != "port" {
 		return nil, toolwire.Refused(1, "type it")
 	}
-	return &change{name: "port " + target, title: "port " + target, text: "port " + target, fix: "allow port " + target,
+	return &change{name: "port " + target, fix: "allow port " + target,
 		do: func() toolwire.Result { return f.do }}, toolwire.Result{}
 }
 func (f *fake) changed() { f.changes++ }
@@ -208,12 +209,12 @@ func TestNoAndNobody(t *testing.T) {
 	k, f, def := setup(t, config.ToolAsk)
 	def.Answer = 20 * time.Millisecond
 	k.set(def, config.ToolAsk)
-	if r := use(k, "gh", "x"); r.Code != statusAway || !strings.Contains(r.Text, "user is away") {
+	if r := use(k, "gh", "x"); r.Code != statusAway || !strings.Contains(r.Text, "did not answer") {
 		t.Fatalf("nobody there: %+v", r)
 	}
 	start := time.Now()
-	if r := use(k, "gh", "x"); r.Code != statusAway || len(f.questions) != 1 || time.Since(start) > time.Second {
-		t.Errorf("a second question right after nobody answered: %+v", r)
+	if r := use(k, "gh", "x"); r.Code != statusAway || len(f.questions) != 2 || time.Since(start) > time.Second {
+		t.Errorf("no second question after nobody answered: %+v", r)
 	}
 	f.pass(awayPause)
 	f.replies <- no
@@ -221,8 +222,9 @@ func TestNoAndNobody(t *testing.T) {
 		t.Errorf("after a no: %+v", r)
 	}
 	f.pass(24 * time.Hour)
-	<-f.questions
-	<-f.questions
+	for range 3 {
+		<-f.questions
+	}
 	if r := use(k, "gh", "x"); r.Code != statusRefused || len(f.questions) != 0 {
 		t.Errorf("asked again after a no: %+v", r)
 	}

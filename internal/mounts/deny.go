@@ -26,6 +26,7 @@ type DenyList struct {
 	list []denied
 	ids  []map[id]bool // per entry: the ids of the directory and all its ancestors
 	self []id
+	only string // when set, the one source that is accepted
 }
 
 // NewDenyList resolves the given paths now. Paths that do not exist are skipped: they cannot be mounted
@@ -114,6 +115,9 @@ func (d *DenyList) Check(fd int) error {
 		return fmt.Errorf("refusing to mount the filesystem root")
 	}
 	src := chain[0]
+	if err := d.checkOnly(src); err != nil {
+		return err
+	}
 	ancestors := map[id]bool{}
 	for _, c := range chain {
 		ancestors[c] = true
@@ -131,7 +135,7 @@ func (d *DenyList) Check(fd int) error {
 	return nil
 }
 
-// OpenSource opens src as a directory without following a final symlink, after resolving the path once, and
+// OpenSource opens src, a directory or a regular file, without following a final symlink, after resolving the path once, and
 // returns the descriptor. Everything after this (validation, clone) uses the descriptor, so replacing the path
 // with a symlink between the check and the mount changes nothing.
 func OpenSource(src string) (int, error) {
@@ -139,9 +143,13 @@ func OpenSource(src string) (int, error) {
 	if err != nil {
 		return -1, err
 	}
-	fd, err := syscall.Open(real, oPath|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	fd, err := syscall.Open(real, oPath|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	if err != nil {
-		return -1, fmt.Errorf("open %s: %w (a mount source must be a directory)", src, err)
+		return -1, fmt.Errorf("open %s: %w", src, err)
+	}
+	if t, err := typeOf(fd); err != nil || t != syscall.S_IFDIR && t != syscall.S_IFREG {
+		syscall.Close(fd)
+		return -1, fmt.Errorf("%s is not a directory or a regular file", src)
 	}
 	return fd, nil
 }
@@ -153,5 +161,14 @@ func (d *DenyList) CheckPath(dir string) error {
 		return err
 	}
 	defer syscall.Close(fd)
+	if t, err := typeOf(fd); err != nil || t != syscall.S_IFDIR {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
 	return d.Check(fd)
+}
+
+func typeOf(fd int) (uint32, error) {
+	var st syscall.Stat_t
+	err := syscall.Fstat(fd, &st)
+	return st.Mode & syscall.S_IFMT, err
 }

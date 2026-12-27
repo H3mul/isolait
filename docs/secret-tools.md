@@ -15,11 +15,12 @@ the second sandbox ends and the token is forgotten.
 ## Answering
 
 - The question appears at the bottom of the session's terminal. For the first 5 seconds it ignores every key, so that nothing you
-  are typing answers it. Then pick *Refuse* or *Allow* with the arrow keys and press Enter.
+  are typing answers it. Then `n` or Escape denies and `y` allows.
 - Without an attached terminal: `isolait approve request` shows the same question in another one, or `isolait approve gh`
   answers it at once. `approve gh` before the first use unlocks in advance, `approve gh --no` refuses until you approve.
 - When you do not answer within 60 seconds, the command fails with status 75 and a text that tells the agent to go on with
-  other work. For the next 5 minutes it is not asked again.
+  other work. It may try again later; after 20 questions in a row
+  without an answer, nothing is asked for 5 minutes.
 
 isolait only ever asks for a yes. **Never type a password into the session's own terminal:** the agent draws that screen. If
 the token is in a store with a password, such as `pass` or KeePassXC, that store asks in its own window.

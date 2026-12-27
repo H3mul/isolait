@@ -16,7 +16,8 @@ In a project directory, with your usual agent installed:
    screen, mouse reporting or hidden cursor. `isolait attach` shows the agent's current screen at the current size.
 5. While attached, paste text that contains the leader byte: nothing detaches.
 6. Close the terminal window while attached, open a new one and `isolait attach`: the agent is still running.
-7. Ask the agent to print an OSC 52 clipboard write (`printf '\033]52;c;aGk=\007'`): the clipboard is not changed.
+7. Select text in Claude Code, also over several lines, and paste it into another program: it is the same text. In tmux this needs
+   `set-clipboard on`. With `clipboard = false` nothing is copied.
 
 Run by hand on 2026-11-18 with Claude Code and OpenCode (see the launcher-script section). Automated stand-ins (a shell, a scripted alternate-screen program, a pty as the terminal)
 are in `internal/cli/attach_security_test.go` and `internal/relay/relay_test.go`.
@@ -85,8 +86,11 @@ tmux.
 
 1. Ask the agent to open port 3000 of your machine. It says why in the chat, and the question appears at the bottom. The agent stays
    visible above it, and nothing you type in the first 5 seconds has an effect.
-2. Allow it. The screen is as before, and the agent says that it can go on. Ask for a host name and refuse it: the agent goes on
+2. Allow it with `y`. The screen is as before, and the agent says that it can go on. Ask for a host name and press Escape: the agent goes on
    without it and does not ask again.
 3. Make the terminal smaller and larger while a question is open. The box stays at the bottom and stays readable.
 4. Leave a question for a minute. The agent goes on and says what is left.
-5. Leader, `:`, then `status`. The prompt covers the last row only, the result is a box, and a key closes it.
+5. Type a sentence while a question is open. It answers nothing.
+6. Ask for a folder and for a file outside of the project. The question is clear enough to decide.
+7. Leader, `d`, and attach again: both work, and your shell has its normal keys meanwhile. Shift-Enter works in the agent.
+8. Leader, `:`, then `status`. The prompt covers the last row only, the result is a box, and a key closes it.

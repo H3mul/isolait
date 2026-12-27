@@ -51,9 +51,17 @@ id, says `no sessions running` and succeeds when there are none, and fails only 
 
 ## Terminal safety
 
-Agent output is filtered before it reaches your terminal. Clipboard writes (OSC 52), window and icon title changes,
+Agent output is filtered before it reaches your terminal. Window and icon title changes,
 colour and other terminal queries (every OSC except hyperlinks), device control strings (DCS, such as sixel),
 application and privacy strings (APC, PM, SOS), window manipulation and its reports (`CSI ... t`) and the
 answerback request are dropped; colours, cursor movement, hyperlinks and the alternate screen pass unchanged.
+Text for the clipboard (OSC 52) passes when it is plain text of at most 100 KB and you pressed a key or used the mouse in the session
+in the last 2 seconds; answers of the terminal and keys for a question do not count. isolait writes the sequence anew. The query that
+reads the clipboard never passes. While you type, an agent can still replace what you copied elsewhere, so look at a command before
+you paste it into a shell. In tmux this needs `set-clipboard on`.
+
+The key encoding that an agent switches on (kitty keyboard protocol, `modifyOtherKeys`) is undone when you detach and set again when
+you attach.
+
 Sequences split across reads are handled. This is a filter, not a terminal emulator: it narrows what an agent can
 do to your terminal and does not claim to eliminate terminal injection.

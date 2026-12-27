@@ -423,8 +423,12 @@ func (t *terminals) serveAgent(c *client, h attach.HelloMsg) {
 		t.mu.Lock()
 		modes := t.tracker.Modes()
 		t.mu.Unlock()
+		on := modes.Keys.On(false)
 		if modes.AltScreen {
-			c.conn.Send(attach.Frame{Type: attach.Data, Payload: []byte("\x1b[?1049h")})
+			on += "\x1b[?1049h" + modes.Keys.On(true)
+		}
+		if on != "" {
+			c.conn.Send(attach.Frame{Type: attach.Data, Payload: []byte(on)})
 		}
 		t.cl.Signal(a.id, int(syscall.SIGWINCH))
 	}

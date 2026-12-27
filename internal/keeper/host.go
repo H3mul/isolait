@@ -30,6 +30,16 @@ import (
 // secretWait is how long the command that prints a secret may take: a store may ask for its password first.
 const secretWait = 2 * time.Minute
 
+// Hooks is what the typed commands do, for a change that the agent asked for.
+type Hooks struct {
+	Home       string                             // the user's
+	Own        []string                           // isolait's own directories
+	Changed    func()                             // a request was granted
+	Saved      func(kind, target string) []string // how the saved settings would differ with --save
+	SavedMount func(config.Mount) []string
+	Mount      func(m config.Mount, same string) (daemon.MountInfo, error)
+}
+
 // machine is the real host.
 type machine struct {
 	base, id string
@@ -37,10 +47,10 @@ type machine struct {
 	logFile  string
 	workdir  string
 	logMu    sync.Mutex
-	onChange func()
+	hooks    Hooks
 }
 
-func (m *machine) changed() { m.onChange() }
+func (m *machine) changed() { m.hooks.Changed() }
 
 func (m *machine) now() time.Time { return time.Now().Round(0) } // the wall clock: a night asleep counts
 
@@ -319,12 +329,12 @@ func (m *machine) log(e entry) {
 func LogPath(stateDir string) string { return filepath.Join(stateDir, "tools.log") }
 
 // Main is the keeper process of the session id. It ends with the session. It calls changed when the user granted a request.
-func Main(base, id, stateDir, exe string, changed func()) error {
+func Main(base, id, stateDir, exe string, hooks Hooks) error {
 	st, err := daemon.Query(base, id)
 	if err != nil {
 		return err
 	}
-	m := &machine{base: base, id: id, exe: exe, logFile: LogPath(stateDir), workdir: st.Workdir, onChange: changed}
+	m := &machine{base: base, id: id, exe: exe, logFile: LogPath(stateDir), workdir: st.Workdir, hooks: hooks}
 	srv, err := ctl.Listen(daemon.KeeperPath(base, id))
 	if err != nil {
 		return err

@@ -80,7 +80,7 @@ func TestAnEarlyYesDoesNotCount(t *testing.T) {
 	})
 	k.tools["gh"].def.Answer = 300 * time.Millisecond
 	f.replies <- yes
-	want(t, use(k, "gh", "x"), statusAway, "away")
+	want(t, use(k, "gh", "x"), statusAway, "did not answer")
 	_ = ask
 }
 
@@ -105,7 +105,7 @@ func TestRequestsDoNotNag(t *testing.T) {
 	want(t, ask("2"), statusAway, "another question")
 	close(gone) // the agent ends its command, and starts it again to ring the bell
 	want(t, <-res, statusAway, "did not answer")
-	want(t, ask("1"), statusAway, "a short time ago")
+	want(t, ask("1"), statusAway, "the next 5 minutes")
 	if len(f.questions) != 0 {
 		t.Error("asked again at once")
 	}
@@ -119,4 +119,48 @@ func TestRequestsDoNotNag(t *testing.T) {
 		t.Error("the question outlives the session")
 	}
 	want(t, ask("3"), statusAway, "ending")
+}
+
+// popup-controls 3.1, 3.2: a question that nobody answered may come again, twenty times.
+func TestTwentyQuestionsWithoutAnAnswer(t *testing.T) {
+	defer func(d time.Duration) { requestWait = d }(requestWait)
+	requestWait = 5 * time.Millisecond
+	k, f, ask := asking(t)
+	go func() {
+		for range f.questions {
+		}
+	}()
+	defer func() { close(f.questions) }()
+	missed := func(n int) {
+		t.Helper()
+		for i := range n {
+			if r := ask("1"); r.Code != statusAway || !strings.Contains(r.Text, "ask again if you still need it") {
+				t.Fatalf("%d: %+v", i+1, r)
+			}
+		}
+	}
+	missed(maxAway - 1)
+	requestWait = 3 * time.Second
+	f.replies <- no
+	want(t, ask("2"), statusRefused, "refused")
+	requestWait = 5 * time.Millisecond
+	missed(maxAway - 1) // counted anew
+	want(t, ask("1"), statusAway, "Nothing is asked for the next 5 minutes")
+	f.pass(2 * time.Minute)
+	want(t, ask("1"), statusAway, "the last question had no answer. Nothing is asked for the next 3 minutes")
+	f.pass(3 * time.Minute)
+	want(t, ask("1"), statusAway, "the user did not answer. Nothing is asked for the next 5 minutes") // one, and again a pause
+
+	gh := k.tools["gh"]
+	gh.def.Answer = 5 * time.Millisecond
+	for i := range maxAway {
+		if r := use(k, "gh", "x"); strings.Contains(r.Text, "for the next") != (i == maxAway-1) {
+			t.Fatalf("tool, %d: %+v", i+1, r)
+		}
+	}
+	want(t, use(k, "gh", "x"), statusAway, "for the next 5 minutes")
+	k.approve("gh", true)
+	if gh.unanswered != 0 {
+		t.Error("an answer does not start the count anew")
+	}
 }

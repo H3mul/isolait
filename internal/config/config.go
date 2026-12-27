@@ -46,6 +46,7 @@ type Layer struct {
 	Snapshots          *string `toml:"snapshots"`
 	SnapshotsAutoLimit *string `toml:"snapshots_auto_limit"`
 
+	Clipboard     *bool `toml:"clipboard"`      // false: nothing in the sandbox sets the clipboard (a workspace config can only say false)
 	AgentRequests *bool `toml:"agent_requests"` // false: the agent cannot ask the user (a workspace config can only say false)
 	AgentNotes    *bool `toml:"agent_notes"`    // false: agents are not told about the sandbox (not in a workspace config)
 
@@ -106,6 +107,7 @@ type Config struct {
 	Ports                 []int
 	Mounts                []Mount
 	Snapshots             string // auto, on or off
+	Clipboard             bool   // programs in the sandbox may set the clipboard, never read it
 	AgentRequests         bool   // the agent may ask the user for a port, a host name or a held folder
 	AgentNotes            bool   // tell Claude Code and OpenCode how the sandbox answers
 	SnapshotsAutoLimit    string // a size: auto saves only projects with less git data
@@ -136,7 +138,7 @@ type ProviderUse struct {
 // Defaults returns the built-in configuration. Memory and CPU stay unset: a default cap would kill
 // legitimate builds, so it is the user's decision.
 func Defaults() Config {
-	return Config{Leader: `ctrl-\`, Limits: Limits{Pids: 4096}, Hints: true, AgentRequests: true, AgentNotes: true, Snapshots: "auto", SnapshotsAutoLimit: "2G", Egress: EgressConfig{Level: string(netd.DefaultLevel)}}
+	return Config{Leader: `ctrl-\`, Limits: Limits{Pids: 4096}, Hints: true, AgentRequests: true, Clipboard: true, AgentNotes: true, Snapshots: "auto", SnapshotsAutoLimit: "2G", Egress: EgressConfig{Level: string(netd.DefaultLevel)}}
 }
 
 // Resolve applies layers in order (lowest precedence first) on top of the defaults: a set scalar replaces
@@ -158,6 +160,9 @@ func Resolve(layers ...Layer) Config {
 		}
 		if l.Hints != nil {
 			c.Hints = *l.Hints
+		}
+		if l.Clipboard != nil {
+			c.Clipboard = *l.Clipboard
 		}
 		if l.AgentRequests != nil {
 			c.AgentRequests = *l.AgentRequests

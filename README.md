@@ -208,9 +208,10 @@ again.
 
 #### Terminal safety
 
-Agent output is filtered before it reaches your terminal: clipboard writes (OSC 52), title changes, terminal
-queries, device control strings and window manipulation are dropped; colours, cursor movement, hyperlinks and the
-alternate screen pass. This narrows what an agent can do to your terminal; it is a filter, not a terminal
+Agent output is filtered before it reaches your terminal: title changes, terminal
+queries that read something, device control strings and window manipulation are dropped; colours, cursor movement, hyperlinks and the
+alternate screen pass. A program in the session can put text on your clipboard (OSC 52) within 2 seconds of your last key or
+mouse action there, never read it; `clipboard = false` in the [config](docs/config.md) turns that off. This narrows what an agent can do to your terminal; it is a filter, not a terminal
 emulator, and does not claim to eliminate terminal injection. Full list: [docs/sandbox-internals.md](docs/sandbox-internals.md#terminal-safety).
 
 ### What the agent sees
@@ -255,29 +256,58 @@ your policy file or the global config leaves the two files in `/etc` out.
 
 ### Requests of the agent
 
-For three things the agent can ask you directly, and its command waits for your answer:
+For four things the agent can ask you directly, and its command waits for your answer:
 
 ```
 isolait request port 3000                   # a port of your machine
 isolait request host docs.example.com       # a host name
 isolait request write dist                  # a folder that is held in the sandbox, such as build output
+isolait request mount ~/dev/shared-lib      # a file or folder of your machine, read-only; --rw for a writable folder
 ```
 
-The question appears at the bottom of the session's terminal, over the agent. isolait writes it, and it says what a yes does; the
-agent's reasons are in the chat. **For the first 5 seconds it ignores every key**, and what you type goes nowhere. Then the arrow
-keys pick *Refuse* or *Allow*, and Enter confirms. A yes changes this session only, outside the agent's control, as if you had
-typed the command. Without an attached terminal, `isolait approve request` shows the question in another one (`--no` refuses).
+The question appears at the bottom of the session's terminal, over the agent:
+
+```
+╭─ isolait session permission request ─────────────────────────╮
+│ isolait allow port 3000                                      │
+│                                                              │
+│ with --save:                                                 │
+│ - ports = [40100]                                            │
+│ + ports = [40100, 3000]                                      │
+│                                                              │
+│ [ Deny (n) ]  [ Allow (y) ]                                  │
+│ Esc denies · ←/→ and Enter work too                          │
+╰──────────────────────────────────────────────────────────────╯
+```
+
+It shows the command that does the same; the agent's reasons are in the chat. A yes changes this session only, outside the
+agent's control, as if you had typed the command. The lines below `with --save:` are not applied: they show what would keep the
+change for later sessions.
+
+**For the first 5 seconds the question ignores every key**, and what you type goes nowhere. Then `n`, `1` or Escape denies and `y`
+or `2` allows, when nothing else is typed for half a second before and after it. The arrow keys with Enter work too. Without
+an attached terminal, `isolait approve request` shows the question in another one (`--no` denies).
 
 | Your answer | Exit status for the agent | What it is told |
 |---|---|---|
 | Allow | 0 | granted |
-| Refuse | 77 | do not ask again, go on without it; isolait does not show the same request again |
-| none within a minute | 75 | you are away, go on with other work; nothing is asked for the next 5 minutes |
+| Deny | 77 | do not ask again, go on without it; isolait does not show the same request again |
+| none within a minute | 75 | go on with other work, and ask again if it is still needed; after 20 in a row, nothing is asked for 5 minutes |
 | Allow, but it failed | 1 | that it failed |
 
+What an allowed port, host or folder gives: a port lets the agent use whatever answers there, as you can. A host can receive data.
+A folder that is let out (`write`) is on your disk at once, and your own tools may run what is in it.
+
+**Files and folders of your machine.** The agent cannot ask for your home itself, for anything hidden in it (`~/.ssh`, `~/.config`
+and every other `~/.*`), for isolait's own directories, for system directories such as `/run`, or for files that look like a login.
+A folder on a Windows drive can only be asked for read-only. All of these you can still mount by typing `isolait mount`. The agent
+gets the same answer for a path that does not exist, but a path that brings up a question exists. Programs of Windows do not run in a
+session, wherever they are: run an MCP server that is one on the host, make it answer on a port (`supergateway` does that, for
+example as a systemd unit), and allow the port.
+
 After three refusals the agent cannot ask any more in that session. Everything else stays a command that you type: network
-levels, wildcards, addresses, hosts where anyone can publish, directories, files that your own tools run, tools with a
-credential, and `--save`. Requests are logged in `tools.log` in isolait's state directory. `agent_requests = false` turns them off
+levels, wildcards, addresses, hosts where anyone can publish, files that your own tools run, tools with a credential, and
+`--save`. Requests are logged in `tools.log` in isolait's state directory. `agent_requests = false` turns them off
 ([config](docs/config.md)).
 
 Two things to know: an agent can draw something that looks like a question, but what you type there goes to the agent and grants
@@ -291,13 +321,15 @@ or type them in the leader prompt:
 ```sh
 isolait mount ../shared-lib              # at /workspaces/shared-lib, read-write
 isolait mount --ro --as docs ~/notes     # at /workspaces/docs, read-only
+isolait mount ~/Downloads/spec.pdf       # a single file, always read-only
 isolait unmount docs                     # refuses while a process uses it
 isolait unmount --force docs             # detach anyway
 ```
 
 `isolait status` lists every mount. The agent sees a new mount immediately; a read-only mount is never visible
 as writable, and every mount is `nosuid` and `nodev`. Names follow the directory's name unless you pass `--as`,
-and a name that is taken is an error.
+and a name that is taken is an error. A program that replaces a mounted file on the host, as many editors do, leaves the session
+with the old one: unmount it and mount it again.
 
 What is refused: the filesystem root, your home directory and every directory that contains it (but not
 directories inside it), and isolait's own config, state and runtime directories and anything inside them or

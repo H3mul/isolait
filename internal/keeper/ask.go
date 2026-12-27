@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"fmt"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/H3mul/isolait/internal/attach"
@@ -22,8 +21,8 @@ const (
 
 // ask puts a question on the session's terminal, or on one that attaches in time. Without a terminal it stays open for
 // `isolait approve`.
-func (m *machine) ask(ctx context.Context, title, text string) answer {
-	q := attach.Question{ID: rand.Text(), Title: title, Lines: append(strings.Split(text, "\n"), "Session "+m.id+" in "+clean(m.workdir, 200))}
+func (m *machine) ask(ctx context.Context, q attach.Question) answer {
+	q.ID = rand.Text()
 	wait := time.Minute
 	if t, ok := ctx.Deadline(); ok {
 		wait = time.Until(t)
@@ -44,9 +43,9 @@ func (m *machine) ask(ctx context.Context, title, text string) answer {
 
 // shown asks, and does not count a yes that came sooner than anybody can read. The terminal ignores early keys already;
 // this is the check on this side.
-func (k *Keeper) shown(ctx context.Context, title, text string) answer {
+func (k *Keeper) shown(ctx context.Context, q attach.Question) answer {
 	start := k.h.now()
-	a := k.h.ask(ctx, title, text)
+	a := k.h.ask(ctx, q)
 	if a == yes && k.h.now().Sub(start) < attach.AskGuard {
 		<-ctx.Done()
 		return unanswered

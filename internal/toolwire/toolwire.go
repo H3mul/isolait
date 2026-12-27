@@ -27,10 +27,11 @@ type Request struct {
 	Term string   `json:"term,omitempty"`
 }
 
-// Ask names one change of the session that the user may approve: a port, a host or write, and one target.
+// Ask names one change of the session that the user may approve: a port, a host, write or mount, and one target.
 type Ask struct {
 	Kind   string `json:"kind"`
 	Target string `json:"target"`
+	RW     bool   `json:"rw,omitempty"` // mount: writable
 }
 
 // Signal is sent after the request.

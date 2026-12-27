@@ -81,7 +81,7 @@ func TestSecretToolStaysOutsideTheAgentsSandbox(t *testing.T) {
 		t.Errorf("before: %d %s", code, out)
 	}
 	must("allow", "tool", "mytool")
-	if out, code := in("mytool x"); code != 75 || !strings.Contains(out, "user is away") {
+	if out, code := in("mytool x"); code != 75 || !strings.Contains(out, "did not answer") {
 		t.Errorf("nobody there: %d %s", code, out)
 	}
 	must("approve", "mytool")
@@ -194,7 +194,7 @@ func TestSecretToolDirectAndBack(t *testing.T) {
 	if err != nil || !strings.Contains(out, "may have kept it") {
 		t.Errorf("leaving direct: %v %s", err, out)
 	}
-	if out, _ := in("grep -r MADEUP /isolait; ls -A /isolait/stand-ins; mytool x"); strings.Contains(out, "MADEUP") || strings.Contains(out, ".mytool") || !strings.Contains(out, "user is away") {
+	if out, _ := in("grep -r MADEUP /isolait; ls -A /isolait/stand-ins; mytool x"); strings.Contains(out, "MADEUP") || strings.Contains(out, ".mytool") || !strings.Contains(out, "did not answer") {
 		t.Errorf("the secret stayed: %s", out)
 	}
 	if st, _ := e.plain("status", sid); strings.Contains(st, "allow     tool.example") || !strings.Contains(st, "allow     mine.example") {

@@ -15,13 +15,16 @@ import (
 )
 
 const (
-	allowKey  = "\x1b[C"
-	refuseKey = "\x1b[D"
+	allowKey = "y"
+	denyKey  = "\x1b[27u" // Escape, as Claude Code has the terminal send it
 )
 
 // agent-requests: the agent asks in a real session, the user answers in its terminal, and the change holds at once.
 func TestRequestsInARealSession(t *testing.T) {
 	e := newE2E(t)
+	home := e.at("home")
+	os.MkdirAll(home, 0o755)
+	e.env = append(e.env, "HOME="+home)
 	gitProject(t, e.proj)
 	os.WriteFile(filepath.Join(e.proj, ".git/info/exclude"), []byte("build/\n"), 0o644)
 	os.Mkdir(filepath.Join(e.proj, "build"), 0o755)
@@ -71,20 +74,19 @@ func TestRequestsInARealSession(t *testing.T) {
 	answered := func(title, key string) {
 		t.Helper()
 		user.waitFor(title)
-		user.type_(key + "\r") // too early: ignored
-		n := strings.Count(user.shown.String(), "Enter confirms")
-		for i := 0; i < 300 && strings.Count(user.shown.String(), "Enter confirms") == n; i++ {
+		user.type_(key) // too early: ignored
+		n := strings.Count(user.shown.String(), "Esc denies")
+		for i := 0; i < 300 && strings.Count(user.shown.String(), "Esc denies") == n; i++ {
 			time.Sleep(25 * time.Millisecond)
 		}
 		user.type_(key)
-		time.Sleep(200 * time.Millisecond)
-		user.type_("\r")
 	}
 
 	quick(1, "isolait whoami check port "+port, "isolait request port "+port, "say why in the chat")
 	start := time.Now()
 	p := agent("isolait request port " + port + " && curl -s http://127.0.0.1:" + port)
-	answered("The agent asks for port "+port, allowKey)
+	answered("isolait allow port "+port, allowKey)
+	user.waitFor("+ ports = [" + port + "]")
 	ends(p, 0, "granted", "from-the-host")
 	if time.Since(start) < 5*time.Second {
 		t.Error("a yes counted in the first 5 seconds")
@@ -95,7 +97,8 @@ func TestRequestsInARealSession(t *testing.T) {
 	p = agent("echo a > build/new; isolait request write build")
 	user.waitFor("1 files added, 0 replaced, 0 deleted")
 	ends(agent("echo b > build/later"), 0)
-	answered("asks to write to /workspaces/api/build", allowKey)
+	answered("isolait allow write /workspaces/api/build", allowKey)
+	user.waitFor("+ guard_open = [")
 	ends(p, 75, "changed after they were asked")
 	if _, err := os.Stat(filepath.Join(e.proj, "build/new")); err == nil {
 		t.Error("the folder was let out although it changed")
@@ -118,8 +121,12 @@ func TestRequestsInARealSession(t *testing.T) {
 		"host '*.example.com'":           "",
 		"host x.github.io":               "allow egress host:x.github.io",
 		"host 10.0.0.1":                  "allow egress cidr:10.0.0.1",
-		"level lan":                      "only a port, a host or write",
-		"tool gh":                        "only a port, a host or write",
+		"level lan":                      "only a port, a host, write or mount",
+		"tool gh":                        "only a port, a host, write or mount",
+		"mount ~/.ssh":                   "cannot be requested",
+		"mount ~/nothing-there":          "cannot be requested",
+		"mount ~":                        "cannot be requested",
+		"mount /run --rw":                "cannot be requested",
 		"port \"$(printf '3000\\007')\"": "",
 	} {
 		code := 1
@@ -129,9 +136,42 @@ func TestRequestsInARealSession(t *testing.T) {
 		quick(code, "isolait request "+script, want)
 	}
 
+	// request-mounts: a folder and a file of the host, and what was shown is what is mounted
+	lib := filepath.Join(home, "dev/my lib")
+	os.MkdirAll(filepath.Join(home, ".ssh"), 0o700)
+	os.MkdirAll(lib, 0o755)
+	os.WriteFile(filepath.Join(lib, "a.txt"), []byte("in-the-lib\n"), 0o644)
+	os.WriteFile(filepath.Join(lib, "one.txt"), []byte("one-file\n"), 0o644)
+	os.Symlink(lib, filepath.Join(home, "dev/link"))
+	quick(1, "isolait whoami check path ~/dev/link", "isolait request mount "+filepath.Join(home, "dev/link"))
+	p = agent("isolait request mount ~/dev/link && cat '/workspaces/my-lib/a.txt'; touch /workspaces/my-lib/x || echo read-only")
+	answered("isolait mount --ro '"+lib+"/'", allowKey)
+	ends(p, 0, "granted: it is /workspaces/my-lib now", "in-the-lib", "read-only")
+	quick(0, "isolait request mount ~/dev/link/a.txt", "granted already: it is /workspaces/my-lib/a.txt")
+	quick(1, "isolait request mount ~/dev/link --rw", "read-only")
+	if out, err := e.plain("unmount", "--sid", sid, "my-lib"); err != nil {
+		t.Fatal(err, out)
+	}
+	p = agent("isolait request mount ~/dev/link/one.txt && cat /workspaces/one.txt; echo x >> /workspaces/one.txt || echo read-only")
+	answered("isolait mount --ro '"+lib+"/one.txt'", allowKey)
+	ends(p, 0, "one-file", "read-only")
+	p = agent("isolait request mount ~/dev/link --rw && echo w > /workspaces/my-lib/w")
+	user.waitFor("isolait mount --rw")
+	os.Rename(lib, lib+"-old")
+	os.Symlink(filepath.Join(home, ".ssh"), lib)
+	answered("isolait mount --rw '"+lib+"/'", allowKey)
+	ends(p, 1, "it failed")
+	if out, _ := e.plain("status", sid); strings.Contains(out, ".ssh") {
+		t.Errorf("mounted what a link was turned to: %s", out)
+	}
+
+	if fi, err := os.Stat("/mnt/c/Windows/Fonts"); err == nil && fi.IsDir() {
+		quick(1, "isolait request mount /mnt/c/Windows/Fonts --rw", "read-only only")
+	}
+
 	// a no holds; the answer can also come from another terminal
 	p = agent("isolait request host docs.example.com")
-	answered("asks for the host docs.example.com", refuseKey)
+	answered("isolait allow egress host:docs.example.com", denyKey)
 	ends(p, 77, "Do not ask again")
 	quick(77, "isolait request host docs.example.com", "Do not ask again")
 	user.type_("\x1cd")
@@ -147,14 +187,12 @@ func TestRequestsInARealSession(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	other := e.onPTY("approve", "request", "--sid", sid)
-	other.waitFor("asks for the host more.example.com")
-	other.type_(allowKey + "\r") // too early
-	other.waitFor("Enter confirms")
+	other.waitFor("isolait --sid " + sid + " allow egress host:more.example.com")
+	other.type_(allowKey) // too early
+	other.waitFor("Esc denies")
 	other.type_(allowKey)
-	time.Sleep(200 * time.Millisecond)
-	other.type_("\r")
 	ends(p, 0, "granted: more.example.com")
-	if code := other.exitCode(); code != 0 || !strings.Contains(other.shown.String(), "approved") {
+	if code := other.exitCode(); code != 0 || !strings.Contains(other.shown.String(), "allowed: isolait") {
 		t.Errorf("approve request: %d %s", code, other.shown.String())
 	}
 
@@ -164,7 +202,7 @@ func TestRequestsInARealSession(t *testing.T) {
 	if out := p.shown.String(); !strings.Contains(out, "answered 1") {
 		t.Errorf("the sandbox answered: %s", out)
 	}
-	quick(75, "isolait request port 9", "a short time ago") // it ended its own question, and may not ring again
+	quick(75, "isolait request port 9", "the next 5 minutes") // it ended its own question, and may not ring again
 
 	if log, _ := os.ReadFile(e.at("state/isolait/tools.log")); !strings.Contains(string(log), `"args":["port","`+port+`"],"decision":"granted"`) {
 		t.Errorf("log: %s", log)

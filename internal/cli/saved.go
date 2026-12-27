@@ -138,6 +138,67 @@ func changed(cmd *cobra.Command, d deps, base, id string, note func(end *opened)
 	return nil
 }
 
+type saveFunc = func(s *config.Saved, others config.Grants)
+
+// savesRequest is what the typed command would save for a request; it is told the project's directory.
+func savesRequest(kind, target string) func(workdir string) saveFunc {
+	return func(workdir string) saveFunc {
+		switch kind {
+		case "port":
+			return savesPorts(target, true)
+		case "host":
+			return func(s *config.Saved, others config.Grants) { saveAllow(s, others, target) }
+		case "write":
+			if rel, _ := inProject(workdir, []string{target}); len(rel) == 1 {
+				return func(s *config.Saved, others config.Grants) { saveWrite(s, others, rel[0], true, false) }
+			}
+		}
+		return nil
+	}
+}
+
+// wouldSave says how the saved settings of a session's project would differ with a change, and writes nothing. It is empty
+// when they would not, or cannot be read.
+func wouldSave(p config.Paths, base, id string, change func(workdir string) saveFunc) []string {
+	st, err := daemon.Query(base, id)
+	if err != nil {
+		return nil
+	}
+	return savedDiff(p, st.Workdir, change(st.Workdir))
+}
+
+func savedDiff(p config.Paths, workdir string, save saveFunc) []string {
+	if save == nil {
+		return nil
+	}
+	res, err := config.LoadUnsaved(p, workdir, trust.Open(p.StateDir))
+	if err != nil {
+		return nil
+	}
+	others, err := res.Grants()
+	if err != nil {
+		return nil
+	}
+	s, err := config.ReadSaved(p.GlobalDir, workdir)
+	if err != nil {
+		return nil
+	}
+	if s == nil {
+		s = &config.Saved{}
+	}
+	before := s.Lines()
+	save(s, others)
+	after := s.Lines()
+	var out []string
+	for _, l := range without(before, after) {
+		out = append(out, "- "+l)
+	}
+	for _, l := range without(after, before) {
+		out = append(out, "+ "+l)
+	}
+	return out
+}
+
 // withSave adds --save to a command that changes a running session.
 func withSave(c *cobra.Command) *cobra.Command {
 	c.Flags().Bool("save", false, "also apply this in each later session in this project")
@@ -395,11 +456,16 @@ func saveLevel(s *config.Saved, others config.Grants, level string) {
 	}
 }
 
-func saveAllow(s *config.Saved, others config.Grants, entry string) {
+// saveAllow reports false when another file of the user denies entry: a denial wins, so saving it would do nothing.
+func saveAllow(s *config.Saved, others config.Grants, entry string) bool {
 	s.EgressDeny = without(s.EgressDeny, []string{entry})
+	if slices.Contains(others.Deny, entry) {
+		return false
+	}
 	if !slices.Contains(others.Allow, entry) {
 		s.EgressAllow = append(without(s.EgressAllow, []string{entry}), entry)
 	}
+	return true
 }
 
 // saveDeny takes back what was saved for entry. It writes a denial when something else may still open it.

@@ -72,7 +72,7 @@ func (s *sessionState) status() Status {
 	st := Status{ID: s.spec.ID, State: s.state(), Profile: s.spec.Profile, ProfileSource: s.spec.ProfileSource, Ephemeral: s.spec.Ephemeral, PID: os.Getpid(), Started: s.spec.Started, Workdir: s.spec.Workdir,
 		Roots: s.bins.Roots, Ports: []int{}, EnvNames: s.envNames, Warnings: append(append([]string{}, s.bins.Warnings...), s.seedWarn...), Links: s.links}
 	st.Network, st.Tools, st.Requests = s.net(), keeper.Tools, keeper.Requests
-	st.RequestsWanted = s.spec.Requests
+	st.RequestsWanted, st.NoClipboard = s.spec.Requests, s.spec.NoClipboard
 	st.Guard = s.guard()
 	st.Egress = s.egress
 	if s.refusals != nil {
@@ -357,7 +357,13 @@ func Run(spec Spec) error {
 			p, _ := st.about()
 			return p, nil
 		case "mount": // args: absolute source, name (may be empty), "ro" or "rw", and the folders to hold as JSON
+			// and, for one the agent asked for, which file or folder the user was shown
 			var hold Hold
+			only := deny
+			if len(r.Args) == 5 {
+				only = deny.Only(r.Args[4])
+				r.Args = r.Args[:4]
+			}
 			if len(r.Args) == 4 {
 				if err := json.Unmarshal([]byte(r.Args[3]), &hold); err != nil {
 					return nil, err
@@ -369,7 +375,7 @@ func Run(spec Spec) error {
 			}
 			st.mu.Lock()
 			defer st.mu.Unlock()
-			return hm.Add(r.Args[0], r.Args[1], r.Args[2] == "ro", hold)
+			return hm.add(r.Args[0], r.Args[1], r.Args[2] == "ro", hold, only)
 		case "unmount": // args: name, "force" or ""
 			if len(r.Args) != 2 {
 				return nil, fmt.Errorf("unmount needs a name")

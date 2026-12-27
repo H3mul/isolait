@@ -168,7 +168,7 @@ func (s *state) openPrompt() {
 }
 
 // overlayInput takes the keys that do not go to the agent.
-func (s *state) overlayInput(data []byte) {
+func (s *state) overlayInput(data []byte, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch s.over.kind {
@@ -192,15 +192,26 @@ func (s *state) overlayInput(data []byte) {
 		s.closeLocked()
 	case question:
 		p := s.over.pop
-		if answered, yes := p.feed(data, time.Now()); answered {
-			b, _ := json.Marshal(attach.AnswerMsg{ID: p.q.ID, Yes: yes})
-			s.conn.Send(attach.Frame{Type: attach.Answer, Payload: b})
-			s.asked = nil
-			s.closeLocked()
+		if answered, yes := p.feed(data, now); answered {
+			s.answerLocked(yes)
 			return
+		}
+		if p.alone {
+			time.AfterFunc(aloneFor, s.unless(func() {
+				if answered, yes := p.settled(time.Now()); answered {
+					s.answerLocked(yes)
+				}
+			}))
 		}
 		s.redrawLocked()
 	}
+}
+
+func (s *state) answerLocked(yes bool) {
+	b, _ := json.Marshal(attach.AnswerMsg{ID: s.over.pop.q.ID, Yes: yes})
+	s.conn.Send(attach.Frame{Type: attach.Answer, Payload: b})
+	s.asked = nil
+	s.closeLocked()
 }
 
 func (s *state) runPrompt(line string) {

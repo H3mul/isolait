@@ -70,6 +70,10 @@ func (e *BusyError) Error() string {
 
 // Add mounts src as /workspaces/<name> (named after the directory when name is empty).
 func (h *hotMounts) Add(src, name string, ro bool, hold Hold) (MountInfo, error) {
+	return h.add(src, name, ro, hold, h.deny)
+}
+
+func (h *hotMounts) add(src, name string, ro bool, hold Hold, deny *mounts.DenyList) (MountInfo, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if name == "" {
@@ -86,7 +90,7 @@ func (h *hotMounts) Add(src, name string, ro bool, hold Hold) (MountInfo, error)
 	}
 	h.restore()
 	layers, holdNotes := h.takeHold(dst, src, ro, hold)
-	m, err := mounts.MountWorkspace(h.stage, name, src, ro, h.empty, h.deny, h.guard, layers...)
+	m, err := mounts.MountWorkspace(h.stage, name, src, ro, h.empty, deny, h.guard, layers...)
 	if err != nil {
 		h.dropHold(dst)
 		return MountInfo{}, err

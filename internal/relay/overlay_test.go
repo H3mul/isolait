@@ -3,6 +3,7 @@ package relay
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -48,7 +49,7 @@ func (r *ttyRelay) waitLook(t *testing.T, what string, ok func(rows []string) bo
 func has(rows []string, text string) bool { return strings.Contains(strings.Join(rows, "\n"), text) }
 
 func (r *ttyRelay) ask(id string) {
-	r.d.conn.SendJSON(attach.Ask, attach.Question{ID: id, Title: "The agent asks for port 3000", Lines: []string{"what it means"}})
+	r.d.conn.SendJSON(attach.Ask, attach.Question{ID: id, Title: "isolait allow port 3000", Lines: []string{"what it means"}})
 }
 
 func (r *ttyRelay) answer(t *testing.T) attach.AnswerMsg {
@@ -108,23 +109,22 @@ func TestOverlayOverTheAgentAndBack(t *testing.T) {
 	}
 }
 
-// 1.3: what the user types when a question appears neither answers it nor reaches the agent.
+// agent-requests 1.3, popup-controls 2.1: what the user types when a question appears neither answers it nor reaches the agent.
 func TestAQuestionIsNotAnsweredByAccident(t *testing.T) {
 	r := newTTYRelay(t, nil)
 	r.ask("1")
 	r.waitShown(t, "keys work in")
-	r.type_("\x1b[C\r") // the right keys, too early
+	r.type_("y") // too early
 	r.noFrame(t, attach.Answer, "answered while the keys were off")
-	r.waitShown(t, "Enter confirms")
-	r.type_("yes y\r\n \r\x1b[200~\x1b[C\r\x1b[201~\x1b[<0;5;5M\x1b[57;1u\x1b[1;1:3C\x1b\r")
-	r.noFrame(t, attach.Answer, "answered without a choice")
-	r.type_("\x1b[C")
-	r.noFrame(t, attach.Answer, "answered without a confirmation")
+	r.waitShown(t, "Esc denies")
+	for _, in := range []string{"yes y\r\n \r", "\x1b[200~y\x1b[201~", "\x1by", "\x1b[121;1:3u", "\x1b[<0;5;5M", "\x1b[1;1:3C\r", "\x1b[C\r", "\x1b[C\x1b[13u"} {
+		r.type_(in)
+		time.Sleep(aloneFor + 200*time.Millisecond)
+		r.noFrame(t, attach.Answer, "answered by "+strconv.Quote(in))
+	}
 	r.type_(leader + ":")
-	r.waitLook(t, "the leader prompt closed the question", func(l []string) bool { return has(l, "Enter confirms") })
-	r.type_("\x1b[D\x1b[C\r")
-	r.noFrame(t, attach.Answer, "picked and confirmed in one piece, as a paste would be")
-	r.type_("\r")
+	r.waitLook(t, "the leader prompt closed the question", func(l []string) bool { return has(l, "Esc denies") })
+	r.type_("y")
 	if a := r.answer(t); a.ID != "1" || !a.Yes {
 		t.Errorf("%+v", a)
 	}
@@ -132,20 +132,19 @@ func TestAQuestionIsNotAnsweredByAccident(t *testing.T) {
 	if f := r.d.frame(attach.Data); string(f.Payload) != "z" {
 		t.Errorf("the agent got %q, and only z was meant for it", f.Payload)
 	}
-
-	for in, yes := range map[string]bool{"\x1bOD\r": false, "\x1bOC\r": true, "\t\r": false, "\t\t\x1b[13u": true} {
+	for in, yes := range map[string]bool{"\x1b": false, "\x1b[27u": false, "\x1b[27;2;89~": true, "\x1bOD|\r": false, "\x1b|[C|\r": true, "\t|\t|\x1b[13u": true} {
 		r.ask(in)
 		time.Sleep(testGuard + 100*time.Millisecond)
-		i := strings.LastIndexAny(in, "\r\x1b")
-		r.type_(in[:i])
-		time.Sleep(100 * time.Millisecond) // a read of its own
-		r.type_(in[i:])
+		for _, part := range strings.Split(in, "|") {
+			r.type_(part)
+			time.Sleep(100 * time.Millisecond) // a read of its own
+		}
 		if a := r.answer(t); a.ID != in || a.Yes != yes {
 			t.Errorf("%q: %+v", in, a)
 		}
 	}
 	r.ask("5")
-	r.type_(leader + "d")
+	r.type_("\x1b[92;5u" + "d")
 	if res := <-r.res; !res.Detached {
 		t.Errorf("leader, d while a question is open: %+v", res)
 	}
@@ -202,24 +201,181 @@ func TestAQuestionWaitsForThePromptAndForRoom(t *testing.T) {
 	eventually(t, "the question to come back", func() bool { return strings.Count(r.shown.String(), "keys work in") > n || n > 1 })
 }
 
-func TestBoxCutsTheExplanationFirst(t *testing.T) {
-	p := &popup{q: attach.Question{Title: "title\x1b[2J\u202e", Lines: []string{"first", "second"}}, since: time.Now()}
-	for _, c := range []struct {
-		cols, rows int
-		want, not  string
-	}{{80, 24, "second", "larger"}, {80, 6, "larger", "second"}, {34, 9, "title", "\x1b[2J"}} {
-		b := strings.Join(p.box(c.cols, c.rows, p.since), "\n")
-		if !strings.Contains(b, c.want) || strings.Contains(b, c.not) || !strings.Contains(b, "Refuse") || !strings.Contains(b, "Allow") {
-			t.Errorf("%dx%d:\n%s", c.cols, c.rows, b)
-		}
-		for _, l := range strings.Split(b, "\n") {
-			if ansi.StringWidth(l) > c.cols {
-				t.Errorf("%dx%d: a row of %d", c.cols, c.rows, ansi.StringWidth(l))
+// popup-controls 1.1, 1.2: the settings go first, then the hint; the command, the counts and the answers stay whole.
+func TestWhatTheBoxKeeps(t *testing.T) {
+	long := "isolait allow write /workspaces/api/" + strings.Repeat("deep/", 12) + "end"
+	p := &popup{q: attach.Question{Title: long + "\x1b[2J\u202e", Lines: []string{"12 files added 日本"}, Saved: []string{"+ guard_open = ['dist']"}}, since: time.Now()}
+	now := p.since.Add(time.Minute)
+	flat := func(b []string) string {
+		return strings.NewReplacer("│", "", " ", "", "\n", "").Replace(ansi.Strip(strings.Join(b, "\n")))
+	}
+	for _, cols := range []int{100, 80, 34} {
+		seen := ""
+		for rows := 40; rows > 0; rows-- {
+			b := p.box(cols, rows, now)
+			if b == nil {
+				seen += "-"
+				break
+			}
+			f := flat(b)
+			if !strings.Contains(f, strings.ReplaceAll(long, " ", "")) || !strings.Contains(f, "12filesadded日本") || !strings.Contains(f, "[Deny(n)][Allow(y)]") || strings.Contains(strings.Join(b, ""), "\x1b[2J") {
+				t.Errorf("%dx%d:\n%s", cols, rows, strings.Join(b, "\n"))
+			}
+			if !strings.Contains(b[0], "isolait session permission") {
+				t.Errorf("no heading: %s", b[0])
+			}
+			for _, l := range b {
+				if ansi.StringWidth(l) != cols || len(b) > rows {
+					t.Errorf("%dx%d: %d rows, one of %d: %s", cols, rows, len(b), ansi.StringWidth(l), ansi.Strip(l))
+				}
+			}
+			now := map[[2]bool]string{{true, true}: "s", {false, true}: "h", {false, false}: "b", {true, false}: "?"}[[2]bool{strings.Contains(f, "guard_open=['dist']"), strings.Contains(f, "Escdenies")}]
+			if !strings.HasSuffix(seen, now) {
+				seen += now
 			}
 		}
+		if seen != "shb-" {
+			t.Errorf("%d columns: what goes first: %s", cols, seen)
+		}
 	}
-	if p.box(33, 24, p.since) != nil || p.box(80, 5, p.since) != nil {
+	if p.box(33, 24, now) != nil || p.box(80, 5, now) != nil {
 		t.Error("shown without room for the answers")
+	}
+	faint := func(b []string, text string) bool {
+		for _, l := range b {
+			if i := strings.Index(l, text); i >= 0 {
+				return strings.HasSuffix(l[:i], "\x1b[2m")
+			}
+		}
+		return false
+	}
+	if b := p.box(80, 24, now); !faint(b, "Esc denies") || faint(b, "[ Deny") || faint(b, "[ Allow") || !faint(b, "with --save:") {
+		t.Errorf("%q", b)
+	}
+	if b := resultLines("one\ntwo", 60, 24); !strings.Contains(ansi.Strip(b[0]), "╭─ isolait ─") {
+		t.Errorf("%s", b[0])
+	}
+}
+
+// popup-controls 2.1, 2.2: which keys answer, with a false clock. "|" is a pause of 100 ms, "_" one of a second.
+func TestWhichKeysAnswer(t *testing.T) {
+	run := func(in string, early bool) string {
+		at := time.Unix(1000, 0)
+		p := &popup{since: at, guard: 5 * time.Second}
+		if !early {
+			at = at.Add(6 * time.Second)
+		}
+		say := func(yes bool) string {
+			if yes {
+				return "allow"
+			}
+			return "deny"
+		}
+		wait := func(d time.Duration) string {
+			for end := at.Add(d); at.Before(end); {
+				at = at.Add(50 * time.Millisecond)
+				if done, yes := p.settled(at); done {
+					return say(yes)
+				}
+			}
+			return ""
+		}
+		for len(in) > 0 {
+			i := strings.IndexAny(in, "|_")
+			if i < 0 {
+				i = len(in)
+			}
+			if done, yes := p.feed([]byte(in[:i]), at); done {
+				return say(yes)
+			}
+			if i < len(in) {
+				if a := wait(map[byte]time.Duration{'|': 100 * time.Millisecond, '_': time.Second}[in[i]]); a != "" {
+					return a
+				}
+				i++
+			}
+			in = in[i:]
+		}
+		return wait(2 * time.Second)
+	}
+	for in, want := range map[string]string{
+		"1": "deny", "n": "deny", "N": "deny", "\x1b": "deny", "\x1bOq": "deny",
+		"2": "allow", "y": "allow", "Y": "allow", "\x1bOr": "allow",
+		"\x1b[C|\r": "allow", "\x1b[D|\r": "deny", "\t|\r": "deny", "\t|\t|\r": "allow", "\x1bOC|\x1bOM": "allow",
+		"\x1b|[C|\r": "allow", "\x1b[|C|\r": "allow", // an arrow key in two pieces
+		"\x1b|[C": "", "\x1b[C": "", "\r": "", "\x1b[C\r": "", "y\r": "", "y|\r": "", "yy": "", "y|y|y|y|y": "",
+		"y|e|s|\x20|p|l|e|a|s|e": "", "o|k|n": "", "x|y": "", "\x1b[C|x|\r": "", "\x1by": "", "3": "",
+		"x_y": "allow", "y|x_n": "deny",
+		"\x1b[1;1:3C|\r": "", "\x1b[<35;5;5M|y": "allow", "y|\x1b[<35;5;5M": "allow", "\x1b[M yy": "",
+	} {
+		if got := run(in, false); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+	held := strings.Repeat("y|", 60) // held down from before the keys work
+	for _, in := range []string{"y", "n", "\x1b", "1", "2", "\x1b[C|\r", held} {
+		if got := run(in, true); got != "" {
+			t.Errorf("%q in the first seconds: %q", in, got)
+		}
+	}
+}
+
+// leader-key-encodings 1.4: a terminal gets its own keys back, however the client ends, and the agent's when it attaches.
+func TestTheKeyEncodingEndsWithTheClient(t *testing.T) {
+	r := newTTYRelay(t, nil)
+	r.d.send("\x1b[>5u\x1b[>4;2m\x1b[?1049h\x1b[>1ufull")
+	r.waitShown(t, "full")
+	r.type_("\x1b[92;5u\x1b[100u")
+	if res := <-r.res; !res.Detached {
+		t.Fatalf("%+v", res)
+	}
+	r.waitShown(t, "\x1b[<1u\x1b[>4m\x1b[?1049l\x1b[<1u")
+
+	r = newTTYRelay(t, nil)
+	r.d.send("\x1b[>5uup")
+	r.waitShown(t, "up")
+	syscall.Kill(syscall.Getpid(), syscall.SIGHUP)
+	<-r.res
+	r.waitShown(t, "\x1b[<1u")
+}
+
+// clipboard-write 1.3: only after the user did something in the session, and not from behind a popup.
+func TestTheClipboardIsSetOnlyAfterTheUser(t *testing.T) {
+	r := newTTYRelay(t, nil)
+	const set, got = "\x1b]52;c;aGk=\x07", "\x1b]52;c;aGk=\a"
+	n := func() int { return strings.Count(r.shown.String(), got) }
+	r.d.send(set + "one")
+	r.waitShown(t, "one")
+	if n() != 0 {
+		t.Error("set before the user did anything")
+	}
+	r.type_("\x1b[?62;22c") // an answer of the terminal, which the agent can cause
+	r.d.frame(attach.Data)
+	r.d.send(set + "two")
+	r.waitShown(t, "two")
+	if n() != 0 {
+		t.Error("an answer of the terminal counts as the user")
+	}
+	r.type_("\x1b[<0;5;5m")
+	r.d.frame(attach.Data)
+	r.d.send(set + "three")
+	r.waitShown(t, "three")
+	if n() != 1 {
+		t.Error("not set after the mouse")
+	}
+	r.ask("1")
+	r.waitShown(t, "keys work in")
+	r.d.send(set + "four")
+	r.d.conn.SendJSON(attach.Ask, attach.Question{})
+	r.waitShown(t, "four")
+	if n() != 1 {
+		t.Error("set from behind a question")
+	}
+	time.Sleep(clipAfter)
+	r.d.send(set + "five")
+	r.waitShown(t, "five")
+	if n() != 1 {
+		t.Error("set long after the last key")
 	}
 }
 

@@ -13,6 +13,18 @@
 - **The leader prompt covers only the last row**, and the agent stays visible above it. A result of several lines gets a box that
   stays until you press a key.
 
+- **The question shows the command and the settings** that `--save` would write, below the heading `isolait session permission
+  request`. `n`, `1` or Escape denies, `y` or `2` allows. A question without an answer can be asked again at once, 20 times in a row.
+- **`isolait request mount PATH [--rw]`**: the agent can ask for a file or folder of your machine, but not for hidden ones of your home.
+  `isolait mount` takes a single file too, read-only.
+
+### Terminal
+
+- **Fix: the leader key works in Claude Code and OpenCode** in terminals with a newer key encoding (Windows Terminal, kitty, Ghostty).
+  After a detach, or when isolait is ended by a signal, your shell has its normal keys again.
+- **Behaviour change: programs in a session can set your clipboard**, with plain text and only shortly after you did something in the
+  session. They can never read it. `clipboard = false` turns it off.
+
 ### Feature: keeping what you change in a session
 
 - **`--save`** on `allow`, `deny`, `mount` and `unmount` keeps the change for each later session in the project. New:
