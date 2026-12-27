@@ -202,9 +202,9 @@ func TestProfileSetupCleansUpAfterAFailure(t *testing.T) {
 	setupHome(t)
 	d, base := testDeps(t)
 	os.MkdirAll(base+"/cfg", 0o755)
-	os.WriteFile(base+"/state", nil, 0o644) // the live home cannot be made
-	if out, err := runSetup(t, d, "\n\n\nn\nn\ny\n", "work"); err == nil {
-		t.Fatalf("no error:\n%s", out)
+	os.MkdirAll(base+"/state", 0o500) // the live home cannot be made
+	if out, err := runSetup(t, d, "\n\n\nn\nn\ny\n", "work"); err == nil || !strings.Contains(out, "Create it?") {
+		t.Fatalf("no error, or not while writing (%v):\n%s", err, out)
 	}
 	if profile.Exists(base+"/cfg", "work") {
 		t.Error("half a profile was left")

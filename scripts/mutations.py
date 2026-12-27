@@ -507,7 +507,7 @@ M = [
      './internal/cli', 'TestProfileSetupCopiesTheWholeSetupAndNothingElse', False, 60),
     ('M243', 'internal/cli/setup.go', 'opencodeLeave = []string{"service.json"}', 'opencodeLeave = []string{}',
      './internal/cli', 'TestProfileSetupCopiesTheWholeSetupAndNothingElse', False, 60),
-    ('M244', 'internal/cli/setup.go', 'live = err != nil || secretKey.Match(b)', 'live = err != nil',
+    ('M244', 'internal/cli/setup.go', 'live = err != nil || secretKey.Match(b)', 'live = err != nil || false && secretKey.Match(b)',
      './internal/cli', 'TestProfileSetupCopiesTheWholeSetupAndNothingElse', False, 60),
     ('M245', 'internal/cli/setup.go', 'if !slices.Contains(claudeParts, e.Name()) {', 'if false {',
      './internal/cli', 'TestProfileSetupCopiesTheWholeSetupAndNothingElse', False, 60),
