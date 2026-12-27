@@ -130,6 +130,18 @@ func TestSaveAndTakeBack(t *testing.T) {
 	})
 }
 
+func TestSaveAGuardThatAnotherFileLeavesOpen(t *testing.T) {
+	p, proj, _, load := savedBed(t, "", everyKey)
+	save(t, p, proj, func(s *config.Saved, o config.Grants) { saveWrite(s, o, ".envrc", false, true) })
+	if g := load(); len(g.GuardOpen) != 0 || !slices.Contains(g.GuardFiles, ".envrc") {
+		t.Errorf("%+v", g)
+	}
+	save(t, p, proj, func(s *config.Saved, o config.Grants) { saveWrite(s, o, ".envrc", true, false) })
+	if s, err := config.ReadSaved(p.GlobalDir, proj); s != nil || err != nil {
+		t.Errorf("left: %+v %v", s, err)
+	}
+}
+
 func TestSavedFileIsSafeToShareAndToBreak(t *testing.T) {
 	p, proj, _, load := savedBed(t, "", "")
 	var wg sync.WaitGroup
@@ -184,6 +196,9 @@ func TestPrintedLinesGiveTheSameState(t *testing.T) {
 			o.Mounts, o.Open = append(o.Mounts, config.Mount{Path: "/srv/b"}), append(o.Open, "/workspaces/api/dist")
 			o.Tools = map[string]string{"ssh": "ask"}
 		}, []string{"mine.example", "'off'"}},
+		"guards what the file leaves open": {"", everyKey, func(o *opened) {
+			o.Open, o.Guard = nil, []string{"/workspaces/api/.envrc", "/workspaces/api/run.sh"}
+		}, []string{"guard_open = []", "run.sh"}},
 		"closed": {"", everyKey, func(o *opened) {
 			o.Ports, o.Mounts, o.Open, o.Deny = nil, nil, nil, []string{"mine.example"}
 		}, []string{"ports = []", "mounts = []", "guard_open = []"}},

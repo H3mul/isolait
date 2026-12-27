@@ -222,11 +222,14 @@ func stopCmd(d deps) *cobra.Command {
 				return err
 			}
 			unsaved := d.unsavedOf(base, id)
-			if err := daemon.Stop(base, id); err != nil {
+			err = daemon.Stop(base, id)
+			if err == nil {
+				fmt.Fprintf(cmd.OutOrStdout(), "stopped %s\n", id)
+			}
+			printLines(cmd.ErrOrStderr(), unsaved) // also after an error: a session that did not answer was killed
+			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "stopped %s\n", id)
-			printLines(cmd.ErrOrStderr(), unsaved)
 			return nil
 		},
 	}
@@ -250,7 +253,9 @@ func killServerCmd(d deps) *cobra.Command {
 			stopped, errs := daemon.StopAll(base)
 			for _, id := range stopped {
 				fmt.Fprintf(cmd.OutOrStdout(), "stopped %s\n", id)
-				printLines(cmd.ErrOrStderr(), unsaved[id])
+			}
+			for _, e := range es {
+				printLines(cmd.ErrOrStderr(), unsaved[e.ID])
 			}
 			if len(stopped) == 0 && len(errs) == 0 {
 				fmt.Fprintln(cmd.OutOrStdout(), "no sessions running")
@@ -845,16 +850,18 @@ func writeCmd(d deps, allow bool) *cobra.Command {
 			}
 		}
 		rel, _ := inProject(before.Workdir, []string{c.Path})
+		var refused error
 		if save, _ := cmd.Flags().GetBool("save"); save && len(rel) == 0 {
-			return fmt.Errorf("the change holds for this session, but only paths in the session's own directory can be saved, and %s is not", p)
+			cmd.Flags().Set("save", "false") // it is still listed at the end
+			refused = fmt.Errorf("the change holds for this session, but only paths in the session's own directory can be saved, and %s is not", p)
 		}
 		added := !allow && !slices.Contains(before.Guard.Opened, c.Path)
-		return changed(cmd, d, base, id, func(end *opened) {
+		return errors.Join(refused, changed(cmd, d, base, id, func(end *opened) {
 			end.Guard = without(end.Guard, []string{c.Path})
 			if added {
 				end.Guard = append(end.Guard, c.Path)
 			}
-		}, func(s *config.Saved, others config.Grants) { saveWrite(s, others, rel[0], allow, added) })
+		}, func(s *config.Saved, others config.Grants) { saveWrite(s, others, rel[0], allow, added) }))
 	}
 	if allow {
 		c.Flags().BoolVar(&yes, "yes", false, "copy a held folder to the host without asking")
@@ -878,7 +885,7 @@ func ask(cmd *cobra.Command, question string) (bool, error) {
 // printable replaces control characters: names in a project come from the agent and must not drive the terminal.
 func printable(s string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) { // Cf: invisible marks, some of which turn the text around
 			return '?'
 		}
 		return r
@@ -985,6 +992,9 @@ func egressChangeCmd(d deps, verb string) *cobra.Command {
 					switch {
 					case !isEntry:
 						saveLevel(s, others, st.Level)
+					case verb == "allow" && slices.Contains(others.Deny, entry):
+						s.EgressDeny = without(s.EgressDeny, []string{entry})
+						fmt.Fprintf(w, "warning: %s is not saved: another file of yours denies it, and a denial wins\n", entry)
 					case verb == "allow":
 						saveAllow(s, others, entry)
 					default:
@@ -992,6 +1002,9 @@ func egressChangeCmd(d deps, verb string) *cobra.Command {
 					}
 				})
 				fmt.Fprintf(w, "%s egress %s in session %s: egress %s, %d allowed, %d denied\n", verb, a, id, st.Level, len(st.Allow), len(st.Deny))
+				if _, entry, _ := strings.Cut(a, ":"); verb == "allow" && slices.Contains(st.Deny, entry) {
+					fmt.Fprintf(w, "warning: %s stays closed in this session: it was denied, and a denial wins over every allow\n", entry)
+				}
 				if r, err := netd.ParseRule(strings.TrimPrefix(a, "cidr:")); verb == "allow" && err == nil {
 					if n := r.AllowNote(netd.HostAddresses()); n != "" {
 						fmt.Fprintf(w, "warning: %s %s\n", a, n)

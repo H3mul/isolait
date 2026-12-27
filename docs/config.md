@@ -138,7 +138,8 @@ isolait workspace saved --clear      # drops all of it
 ```
 
 isolait keeps these in a file `saved` beside your policy file and never writes your policy file. What is saved wins over it. The start
-lists what comes from it. Nothing in a sandbox can save.
+lists what comes from it. Nothing in a sandbox can save. A host that you denied stays closed until the session ends, also when you
+allow it again: a denial wins. With `--save`, the later command decides about the next sessions.
 
 When a session ends with changes that were not saved, isolait prints them as lines for your policy file. If no terminal is there, the next
 start in the project prints them, once.

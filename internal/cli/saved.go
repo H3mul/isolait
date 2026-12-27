@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/H3mul/isolait/internal/config"
 	"github.com/H3mul/isolait/internal/daemon"
@@ -290,9 +291,14 @@ func notSaved(c changes, now config.Grants, own config.Layer, saved config.Saved
 
 	open, far := inProject(c.Workdir, without(c.End.Open, c.Start.Open))
 	shut, _ := inProject(c.Workdir, without(c.Start.Open, c.End.Open))
-	open, shut = without(open, now.GuardOpen), both(shut, now.GuardOpen)
+	guard, _ := inProject(c.Workdir, c.End.Guard)
+	open, shut = without(open, now.GuardOpen), both(append(shut, guard...), now.GuardOpen)
 	if len(open) > 0 || len(both(shut, own.GuardOpen)) > 0 {
-		add(config.Line("guard_open", append(without(own.GuardOpen, shut, open), open...)), "lets the agent write what your own tools run, or what is held back from the host")
+		remark := ""
+		if len(open) > 0 {
+			remark = "lets the agent write what your own tools run, or what is held back from the host"
+		}
+		add(config.Line("guard_open", append(without(own.GuardOpen, shut, open), open...)), remark)
 	}
 	for _, g := range without(shut, own.GuardOpen) {
 		closedElsewhere(g, slices.Contains(saved.GuardOpen, g))
@@ -300,7 +306,6 @@ func notSaved(c changes, now config.Grants, own config.Layer, saved config.Saved
 	for _, g := range far {
 		add("# "+g+" was writable; it is in a directory that was added, which has no setting here", "")
 	}
-	guard, _ := inProject(c.Workdir, without(c.End.Guard, c.Start.Guard))
 	if guard = without(guard, now.GuardFiles); len(guard) > 0 {
 		add(config.Line("guard_files", append(without(own.GuardFiles, guard), guard...)), "")
 	}
@@ -434,10 +439,13 @@ func saveWrite(s *config.Saved, others config.Grants, path string, open, added b
 	switch {
 	case open && !mine && !elsewhere:
 		s.GuardOpen = append(s.GuardOpen, path)
-	case !open && elsewhere:
-		s.Without.GuardOpen = append(s.Without.GuardOpen, path)
-	case !open && added && !slices.Contains(others.GuardFiles, path):
-		s.GuardFiles = append(s.GuardFiles, path)
+	case !open:
+		if elsewhere {
+			s.Without.GuardOpen = append(s.Without.GuardOpen, path)
+		}
+		if added && !slices.Contains(others.GuardFiles, path) {
+			s.GuardFiles = append(s.GuardFiles, path)
+		}
 	}
 }
 
@@ -502,8 +510,14 @@ func workspaceSavedCmd(d deps) *cobra.Command {
 // showUnsaved prints the list of a session that ended under this terminal.
 func showUnsaved(cmd *cobra.Command, d deps, base string, st daemon.Status) {
 	p, err := d.paths()
-	if err != nil || st.ID == "" || alive(base, st.ID) {
+	if err != nil || st.ID == "" {
 		return
+	}
+	for i := 0; alive(base, st.ID); i++ { // it may still be shutting down
+		if i == 40 {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	printLines(cmd.ErrOrStderr(), takeUnsaved(p, st.Workdir, st.ID))
 }

@@ -16,6 +16,7 @@ func TestSavedChangesInRealSessions(t *testing.T) {
 	e, sid, in := toolTestbed(t, "")
 	lib, gone := e.at("lib"), e.at("gone")
 	os.Mkdir(lib, 0o755)
+	gitProject(t, e.at("api2"))
 	run := func(args ...string) string {
 		t.Helper()
 		out, err := e.plain(args...)
@@ -115,6 +116,37 @@ func TestSavedChangesInRealSessions(t *testing.T) {
 	}
 	if out := run("workspace", "list"); !strings.Contains(out, saved) {
 		t.Errorf("workspace list: %s", out)
+	}
+	e.plain("kill-server")
+
+	// changes and stop typed in the leader prompt: the list appears in the terminal below it
+	p = e.onPTY("start", "--no-review", "sh", "-c", "read x")
+	p.waitFor("\x1b[?2004h")
+	p.type_("\x1c:allow port 40600\r")
+	p.waitFor("opened 40600")
+	p.type_("\x1c:allow egress host:mine.example --save\r")
+	p.waitFor("host:mine.example in session")
+	p.type_("\x1c:stop\r")
+	p.waitFor("not saved, gone with this session")
+	p.waitFor("isolait workspace edit")
+	if out := p.shown.String(); strings.Count(out, "not saved, gone") != 1 || strings.Contains(out[strings.LastIndex(out, "not saved, gone"):], "mine.example") {
+		t.Errorf("the prompt's stop: %q", out)
+	}
+
+	// a denial wins in the running session, and the command says so
+	id, _ = start()
+	run("deny", "egress", "host:back.example", "--save", "--sid", id)
+	if out := run("allow", "egress", "host:back.example", "--save", "--sid", id); !strings.Contains(out, "stays closed in this session") {
+		t.Errorf("allow after deny: %s", out)
+	}
+	// what cannot be saved is still listed
+	run("mount", e.at("api2"), "--sid", id)
+	if out, err := e.plain("deny", "write", "/workspaces/api2/a.txt", "--save", "--sid", id); err == nil || !strings.Contains(out, "can be saved") {
+		t.Errorf("a path of another directory: %v %s", err, out)
+	}
+	run("allow", "write", "/workspaces/api2/.git/hooks", "--sid", id)
+	if out := run("stop", id); !strings.Contains(out, "# /workspaces/api2/.git/hooks was writable") {
+		t.Errorf("the other directory is not listed: %s", out)
 	}
 	run("workspace", "saved", "--clear")
 	if out := run("workspace", "saved"); !strings.Contains(out, "nothing is saved") {
