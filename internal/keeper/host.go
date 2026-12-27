@@ -208,15 +208,8 @@ func (m *machine) direct(t config.SecretTool, env []string) (undo func(), err er
 		}
 		prog = inside + "/prog"
 	}
-	st, err := daemon.Query(m.base, m.id)
-	if err != nil {
-		return nil, err
-	}
 	for _, h := range append(slices.Clone(t.Hosts), t.Allow...) {
-		if slices.Contains(st.Egress.Allow, h) || slices.Contains(st.Egress.Names, h) || slices.Contains(opened, h) {
-			continue
-		}
-		if _, err := daemon.EgressChange(m.base, m.id, "allow", "host:"+h); err != nil {
+		if _, err := daemon.EgressChange(m.base, m.id, "lend", "host:"+h); err != nil {
 			return nil, err
 		}
 		opened = append(opened, h)

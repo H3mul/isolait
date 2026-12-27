@@ -15,6 +15,7 @@ var notInPrompt = map[string]bool{"start": true, "attach": true, "exec": true, "
 // promptRunner returns the function behind the leader prompt: it runs a line of the isolait command grammar in
 // this process with the given session as the target, and returns its output (or its error) as text.
 func promptRunner(d deps, id string) func(line string) string {
+	d.prompt = true
 	return func(line string) string {
 		args, err := tokenize(line)
 		if err != nil {

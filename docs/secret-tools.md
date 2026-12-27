@@ -36,7 +36,7 @@ You can change it at any time in a running session; a command that runs is ended
 into the agent's sandbox and opens the tool's hosts for everything in it. It is the way out when a tool does not work from a
 sandbox of its own. The agent may keep the credential, so after `--direct` only a new credential takes it back.
 
-To start sessions with a tool, set it in the global config or, for one project, in `isolait workspace edit`:
+To start sessions with a tool, add `--save` to the command, or set it in the global config or, for one project, in `isolait workspace edit`:
 
 ```toml
 tool_access = { gh = "ask", ssh = "no-ask" }

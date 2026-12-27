@@ -547,6 +547,20 @@ M = [
      './internal/cli', 'TestSecretToolStaysOutsideTheAgentsSandbox', True, 120),
     ('M263', 'internal/keeper/host.go', '\t\tfor _, h := range opened {', '\t\tfor _, h := range opened[:0] {',
      './internal/cli', 'TestSecretToolDirectAndBack', True, 120),
+    ('M264', 'internal/config/saved.go', 'syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)', 'syscall.Flock(int(lock.Fd()), syscall.LOCK_SH)',
+     './internal/cli', 'TestSavedFileIsSafeToShareAndToBreak', False, 60),
+    ('M265', 'internal/config/saved.go', '\tif _, err := load(p, workdir, Layer{}, tr, s); err != nil {', '\tif _, err := load(p, workdir, Layer{}, tr, s); false {',
+     './internal/cli', 'TestSavedFileIsSafeToShareAndToBreak', False, 60),
+    ('M266', 'internal/config/load.go', '\t\tc.Ports = slices.DeleteFunc(c.Ports, func(p int) bool { return slices.Contains(ports, p) })', '\t\t_ = ports',
+     './internal/cli', 'TestSaveAndTakeBack', False, 60),
+    ('M267', 'internal/cli/saved.go', '\tif !wasSaved || !named || ', '\tif !wasSaved && !named && ',
+     './internal/cli', 'TestSaveAndTakeBack', False, 60),
+    ('M268', 'internal/cli/saved.go', 'without(allowed, c.End.Deny, now.Allow', 'without(allowed, now.Allow',
+     './internal/cli', 'TestPrintedLinesGiveTheSameState', False, 60),
+    ('M269', 'internal/cli/saved.go', 'if err != nil || os.Remove(file) != nil {', 'if err != nil {',
+     './internal/cli', 'TestSavedChangesInRealSessions', True, 120),
+    ('M270', 'internal/config/profile.go', '"snapshots", "ports", "mounts"}', '"snapshots"}',
+     './internal/config', 'TestKeyPlacement', False, 60),
 ]
 
 

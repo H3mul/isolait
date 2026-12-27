@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -35,6 +36,10 @@ type Layer struct {
 	// the workspace guard: more paths to make read-only (any file), paths to leave writable (global and policy file only)
 	GuardFiles []string `toml:"guard_files"`
 	GuardOpen  []string `toml:"guard_open"`
+
+	// ports of the host and more directories that a session starts with (global and policy file only)
+	Ports  []any   `toml:"ports"`
+	Mounts []Mount `toml:"mounts"`
 
 	// the copy of a project that a start makes: auto, on or off (global and policy file only), and up to how much git data
 	// auto saves (global only)
@@ -97,9 +102,11 @@ type Config struct {
 	AllowSensitiveLink    []string
 	Hints                 bool     // print the reminder to push when the declared part changed
 	GuardFiles, GuardOpen []string // paths in a workspace to make read-only, and to leave writable
-	Snapshots             string   // auto, on or off
-	AgentNotes            bool     // tell Claude Code and OpenCode how the sandbox answers
-	SnapshotsAutoLimit    string   // a size: auto saves only projects with less git data
+	Ports                 []int
+	Mounts                []Mount
+	Snapshots             string // auto, on or off
+	AgentNotes            bool   // tell Claude Code and OpenCode how the sandbox answers
+	SnapshotsAutoLimit    string // a size: auto saves only projects with less git data
 	Egress                EgressConfig
 }
 
@@ -181,6 +188,15 @@ func Resolve(layers ...Layer) Config {
 		c.AllowSensitiveLink = extend(c.AllowSensitiveLink, l.AllowSensitiveLink)
 		c.GuardFiles = extend(c.GuardFiles, l.GuardFiles)
 		c.GuardOpen = extend(c.GuardOpen, l.GuardOpen)
+		ps, _ := PortNumbers(l.Ports) // validated with the file
+		for _, p := range ps {
+			if !slices.Contains(c.Ports, p) {
+				c.Ports = append(c.Ports, p)
+			}
+		}
+		for _, m := range l.Mounts {
+			c.Mounts = append(slices.DeleteFunc(c.Mounts, func(o Mount) bool { return o.Path == m.Path }), m)
+		}
 		c.Egress.Allow = extend(c.Egress.Allow, l.EgressAllow)
 		c.Egress.Deny = extend(c.Egress.Deny, l.EgressDeny)
 		c.Egress.WildcardsOK = extend(c.Egress.WildcardsOK, l.EgressAllowWildcardsOK)
@@ -297,6 +313,14 @@ func (l Layer) validate(src string) error {
 			if !filepath.IsLocal(g) || filepath.Clean(g) == "." || strings.ContainsRune(g, 0) {
 				return bad(key, fmt.Sprintf("%q must be a path inside the project, relative to its root", g))
 			}
+		}
+	}
+	if _, err := PortNumbers(l.Ports); err != nil {
+		return bad("ports", err.Error())
+	}
+	for _, m := range l.Mounts {
+		if !filepath.IsAbs(m.Path) || filepath.Clean(m.Path) != m.Path {
+			return bad("mounts", fmt.Sprintf("path %q must be a clean absolute path", m.Path))
 		}
 	}
 	for _, e := range l.Env {

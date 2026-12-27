@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 
 	"github.com/H3mul/isolait/internal/netd"
@@ -50,6 +51,7 @@ type Result struct {
 	Profile       string // the profile the session uses
 	ProfileSource string // where the selection came from: --profile, the policy file, .isolait/config, global config or default
 	PolicyFile    string // the user's policy file for the directory, or "" when there is none
+	Saved         *Saved // what the user changed in sessions with --save, or nil
 
 	tiers   []tier        // the layers, lowest precedence first (see Result.Egress)
 	catalog *netd.Catalog // the provider table in force
@@ -63,9 +65,17 @@ const (
 	SourceDefault   = "default"
 )
 
-// Load resolves flags > the user's workspace policy file > trusted workspace config > profile > global config > defaults for a session starting in
+// Load resolves flags > saved changes > the user's workspace policy file > trusted workspace config > profile > global config > defaults for a session starting in
 // workdir. Only workdir's own .isolait/config is ever read (never sub-directories or hot-added mounts).
 func Load(p Paths, workdir string, flags Layer, tr *trust.Store) (Result, error) {
+	s, err := ReadSaved(p.GlobalDir, workdir)
+	if err != nil {
+		return Result{}, err
+	}
+	return load(p, workdir, flags, tr, s)
+}
+
+func load(p Paths, workdir string, flags Layer, tr *trust.Store, saved *Saved) (Result, error) {
 	var res Result
 	var global, ws *Layer
 	var chain []ProfileFile
@@ -107,7 +117,8 @@ func Load(p Paths, workdir string, flags Layer, tr *trust.Store) (Result, error)
 	if err != nil {
 		return Result{}, err
 	}
-	res.PolicyFile = policyFile
+	res.PolicyFile, res.Saved = policyFile, saved
+	savedFile, _, _ := SavedPath(p.GlobalDir, workdir)
 
 	if err := selectProfile(&res, p, flags, global, ws, policy); err != nil {
 		return Result{}, err
@@ -121,7 +132,7 @@ func Load(p Paths, workdir string, flags Layer, tr *trust.Store) (Result, error)
 	}
 	// precedence, lowest first: global config, profile chain (parent first), trusted workspace config, the
 	// user's policy file for this directory, flags
-	res.tiers = tiersOf(global, gpath, chain, ws, wpath, policy, policyFile, flags, p.GlobalDir)
+	res.tiers = tiersOf(global, gpath, chain, ws, wpath, policy, policyFile, saved, savedFile, flags, p.GlobalDir)
 	all := make([]Layer, len(res.tiers))
 	for i, t := range res.tiers {
 		all[i] = t.layer
@@ -133,6 +144,13 @@ func Load(p Paths, workdir string, flags Layer, tr *trust.Store) (Result, error)
 		return Result{}, err
 	}
 	res.Config = Resolve(all...)
+	if saved != nil {
+		w, c := saved.Without, &res.Config
+		ports, _ := PortNumbers(w.Ports) // checked with the file
+		c.Ports = slices.DeleteFunc(c.Ports, func(p int) bool { return slices.Contains(ports, p) })
+		c.Mounts = slices.DeleteFunc(c.Mounts, func(m Mount) bool { return slices.Contains(w.Mounts, m.Path) })
+		c.GuardOpen = slices.DeleteFunc(c.GuardOpen, func(g string) bool { return slices.Contains(w.GuardOpen, g) })
+	}
 	return res, nil
 }
 

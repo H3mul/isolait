@@ -141,6 +141,18 @@ state or runtime directory.
 
 Every command prints its help when you run it without the arguments it needs (`isolait allow`, `isolait mount`, `isolait deny port`, `isolait exec` all do, with exit status 0); a wrong number of arguments or an unknown subcommand prints the usage line and the `--help` hint with exit status 1. `isolait --help` lists everything.
 
+### Keeping a change for the next session
+
+`allow`, `deny`, `mount` and `unmount` change the session that runs. With `--save` they also hold in each later session in this project:
+
+```
+isolait allow port 3000 --save
+isolait workspace saved              # what is saved for this project; --clear drops it
+```
+
+What you changed without `--save` is listed when the session ends, as lines for `isolait workspace edit`. More:
+[docs/config.md](docs/config.md#saving-a-change-of-a-running-session).
+
 ### Targeting a session
 
 `attach`, `exec`, `list`, `status` and `stop` take a session id (`isolait stop <sid>`), or `--sid <sid>`. Without
@@ -303,7 +315,7 @@ isolait status                       # lists what is read-only and what is opene
 ```
 
 Look at what the agent changed in `.git/config` before you use git outside: settings in it can run commands. To keep a
-path open in one project, set `guard_open` in `isolait workspace edit`; to guard more, set `guard_files` in any config file.
+path open in one project, add `--save` or set `guard_open` in `isolait workspace edit`; to guard more, set `guard_files` in any config file.
 You can change guarded files yourself at any time. The session sees the new content and, after a moment, cannot write it.
 
 The limits:
@@ -405,7 +417,7 @@ isolait workspace forget DIR    # delete them for one project, after asking
 ```
 
 After `allow write` the folder is your own one for the rest of the session: later writes reach it directly. For a project
-where you always want that, name the folder in `guard_open` in `isolait workspace edit`. `allow write` and `deny write` refuse
+where you always want that, add `--save` or name the folder in `guard_open` in `isolait workspace edit`. `allow write` and `deny write` refuse
 while a program in the sandbox uses the folder; `--force` goes on anyway. `--yes` answers the question.
 
 The limits:
