@@ -108,7 +108,7 @@ func shortNumbers(b []byte) []byte {
 	for i, c := range b {
 		switch {
 		case !in:
-			in, digits, most = c == '[' && i > 0 && b[i-1] == 0x1b || c == 0x9b, 0, 3
+			in, digits, most = c == '[' && i > 0 && b[i-1] == 0x1b || c == 0x9b && (i == 0 || b[i-1] < 0x80), 0, 3 // 0x9b also ends some letters
 		case c >= '0' && c <= '9':
 			if digits++; digits > most {
 				continue

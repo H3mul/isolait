@@ -256,6 +256,7 @@ func TestTheCopyFollowsBothScreens(t *testing.T) {
 
 func TestShortNumbers(t *testing.T) {
 	for in, want := range map[string]string{
+		"ś123456":                       "ś123456",
 		"a12345\x1b[12345;6789b99999":   "a12345\x1b[123;678b99999",
 		"\x1b[?1049h\x1b[38;2;255;0;9m": "\x1b[?1049h\x1b[38;2;255;0;9m",
 		"\x1b[12\n345b":                 "\x1b[12\n3b",
@@ -264,5 +265,14 @@ func TestShortNumbers(t *testing.T) {
 		if got := string(shortNumbers([]byte(in))); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
 		}
+	}
+}
+
+// A sequence that would keep the emulator busy for ever costs nothing, not even the copy.
+func TestAHugeCountLeavesTheCopy(t *testing.T) {
+	s := newScreen(20, 2)
+	s.write([]byte("a\x1b[99999999999999999999b"))
+	if r := s.rows(); r == nil || !strings.Contains(r[0], "a") {
+		t.Errorf("no copy: %q", r)
 	}
 }

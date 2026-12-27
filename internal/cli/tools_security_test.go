@@ -282,6 +282,10 @@ send(b'\x00' * 1000); send(b'{'); send(json.dumps({'tool': 'mytool', 'args': []}
 f = [0, 1, 2]
 for tool in ('sh', '../../bin/sh', '/bin/sh', '', '_tool', 'mytool\n'): send(json.dumps({'tool': tool, 'args': ['-c', 'echo ESCAPED'], 'cwd': '/'}).encode(), f)
 send(json.dumps({'tool': 'mytool', 'args': ['x']}).encode(), f * 3)
+port = {'kind': 'port', 'target': '39123'}
+for r in ({'ask': port, 'tool': 'mytool', 'args': []}, {'ask': dict(port, kind='level', target='lan')}, {'ask': dict(port, kind='port\n')}, {'ask': {}}, {'ask': 'port 39123'},
+          {'ask': dict(port, target='39123 --save')}, {'ask': dict(port, kind='host', target='x.example\nAllowed: yes')}, {'op': 'ask-answer', 'args': ['', 'yes']}):
+    send(json.dumps(r).encode(), f)
 try: open('/isolait/stand-ins/mytool', 'w')
 except OSError as x: print('read-only' if x.errno == 30 else x)
 `), 0o644)
@@ -289,7 +293,7 @@ except OSError as x: print('read-only' if x.errno == 30 else x)
 	if strings.Contains(out, "ESCAPED") || strings.Contains(out, `"code":0`) || !strings.Contains(out, "read-only") {
 		t.Errorf("%s", out)
 	}
-	if st, _ := e.plain("status", sid); !strings.Contains(st, "mytool: ask, locked") {
+	if st, _ := e.plain("status", sid); !strings.Contains(st, "mytool: ask, locked") || !strings.Contains(st, "ports       none") || strings.Contains(st, "waiting") {
 		t.Errorf("a request changed something: %s", st)
 	}
 }

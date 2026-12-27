@@ -16,10 +16,9 @@ import (
 // The agent may ask the user for one port, one host name or one held folder. It only names it: the question is written
 // here, and a yes runs the code of the typed command.
 
-const (
-	requestWait = time.Minute // how long a question waits for the user
-	maxNoes     = 3           // after so many refusals the agent may not ask in this session any more
-)
+const maxNoes = 3 // after so many refusals the agent may not ask in this session any more
+
+var requestWait = time.Minute // how long a question waits for the user; shorter in tests
 
 // change is what a request would do.
 type change struct {

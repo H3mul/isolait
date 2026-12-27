@@ -10,6 +10,8 @@ import (
 	"github.com/H3mul/isolait/internal/toolwire"
 )
 
+func init() { requestWait = 3 * time.Second }
+
 func asking(t *testing.T) (*Keeper, *fake, func(target string) toolwire.Result) {
 	k, f, _ := setup(t, config.ToolAsk)
 	k.requests.on = true
@@ -98,6 +100,10 @@ func TestRequestsDoNotNag(t *testing.T) {
 	go func() { res <- ask("1") }()
 	<-f.questions
 	k.end() // the session ends while the question is open
+	start := time.Now()
 	want(t, <-res, statusAway, "")
+	if time.Since(start) > requestWait/2 {
+		t.Error("the question outlives the session")
+	}
 	want(t, ask("3"), statusAway, "ending")
 }

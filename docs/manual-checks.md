@@ -77,3 +77,16 @@ records it and reviews it. Expected: the first record takes a few seconds, a lat
 2026-12-26, same machine: the first snapshot of these files 43 s (1 GB, nothing compresses), a later one 0.12 to 0.17 s.
 
 2026-12-25, WSL2 kernel 6.18.58.1, ext4: first record 5.6 to 6.1 s, later ones 0.85 to 0.95 s, the record 5.4 MB.
+
+## Questions over a real agent (agent-requests 1.13)
+
+In a git project with a held folder, start `isolait start claude` (then the same with OpenCode), in Windows Terminal and once inside
+tmux.
+
+1. Ask the agent to open port 3000 of your machine. It says why in the chat, and the question appears at the bottom. The agent stays
+   visible above it, and nothing you type in the first 5 seconds has an effect.
+2. Allow it. The screen is as before, and the agent says that it can go on. Ask for a host name and refuse it: the agent goes on
+   without it and does not ask again.
+3. Make the terminal smaller and larger while a question is open. The box stays at the bottom and stays readable.
+4. Leave a question for a minute. The agent goes on and says what is left.
+5. Leader, `:`, then `status`. The prompt covers the last row only, the result is a box, and a key closes it.
