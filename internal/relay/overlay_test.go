@@ -254,7 +254,8 @@ func TestHostileOutputDoesNotStopTheTerminal(t *testing.T) {
 // The copy follows the agent from one screen to the other and back.
 func TestTheCopyFollowsBothScreens(t *testing.T) {
 	r := newTTYRelay(t, nil)
-	r.d.send("\x1b[Hbelow\x1b[?1049h\x1b[Hfull\x1b[?1049l")
+	r.d.send("\x1b[Hbelow\x1b[?1049h\x1b[Hfull\x1b[?1049l\x1b[2;1Hlast")
+	r.waitLook(t, "no output", func(l []string) bool { return l[1] == "last" })
 	r.type_(leader + ":x")
 	r.waitLook(t, "the copy shows the wrong screen", func(l []string) bool { return l[0] == "below" && l[29] == ":x" })
 }
