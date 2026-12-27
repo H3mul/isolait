@@ -127,7 +127,7 @@ func (k *Keeper) expire() {
 	}
 }
 
-// Set gives a tool a treatment. It holds at once: commands that run are ended. The answer is for the user.
+// set gives a tool a treatment. It holds at once: commands that run are ended. The answer is for the user.
 func (k *Keeper) set(def config.SecretTool, how string) (notes []string, err error) {
 	k.setting.Lock()
 	defer k.setting.Unlock()
@@ -216,10 +216,10 @@ func (k *Keeper) answer(t *tool, a answer) {
 }
 
 // permit waits until the tool may run, or says why not. Commands that wait for the same tool share one question.
-func (k *Keeper) permit(name, command string, gone <-chan struct{}) (*tool, *toolwire.Result) {
-	refuse := func(code int, format string, a ...any) (*tool, *toolwire.Result) {
+func (k *Keeper) permit(name, command string, gone <-chan struct{}) (t *tool, stop <-chan struct{}, no *toolwire.Result) {
+	refuse := func(code int, format string, a ...any) (*tool, <-chan struct{}, *toolwire.Result) {
 		r := toolwire.Refused(code, format, a...)
-		return nil, &r
+		return nil, nil, &r
 	}
 	for {
 		k.mu.Lock()
@@ -235,8 +235,9 @@ func (k *Keeper) permit(name, command string, gone <-chan struct{}) (*tool, *too
 		case k.unlocked(t):
 			t.runs++
 			k.runs++
+			stop := t.stop // with the permission: a lock from here on ends this command
 			k.mu.Unlock()
-			return t, nil
+			return t, stop, nil
 		case t.denied:
 			k.mu.Unlock()
 			return refuse(statusRefused, "the user refused %s. Do not try again; go on without it, or ask the user to run: isolait approve %s", name, name)
@@ -361,7 +362,7 @@ func (k *Keeper) boxFor(t *tool, stop <-chan struct{}) (*running, error) {
 	}
 }
 
-// Run is one command of the agent.
+// serve is one command of the agent.
 func (k *Keeper) serve(c *net.UnixConn, r toolwire.Request, files []*os.File) toolwire.Result {
 	sig := toolwire.Signals(c)
 	gone, pass := make(chan struct{}), make(chan os.Signal, 8)
@@ -400,14 +401,11 @@ func (k *Keeper) command(r toolwire.Request, files []*os.File, sig <-chan os.Sig
 	if w := refused(t.def.Refuse, r.Args); w != "" {
 		return finish("refused", toolwire.Refused(statusRefused, "%s %s is refused in the sandbox, because it can show or change the credential. This is not an error to work around", r.Tool, w))
 	}
-	t, no := k.permit(r.Tool, clean(r.Tool+" "+strings.Join(r.Args, " "), 200), gone)
+	t, stop, no := k.permit(r.Tool, clean(r.Tool+" "+strings.Join(r.Args, " "), 200), gone)
 	if no != nil {
 		t = k.toolNamed(r.Tool)
 		return finish("no permission", *no)
 	}
-	k.mu.Lock()
-	stop := t.stop
-	k.mu.Unlock()
 	defer func() {
 		k.mu.Lock()
 		t.runs--
@@ -470,9 +468,9 @@ func (k *Keeper) status() []daemon.ToolStatus {
 		case t.how != config.ToolAsk || k.unlocked(t):
 			s.State = "unlocked"
 		case t.asking != nil:
-			s.State = "waiting for your answer"
+			s.State = "waiting for the user"
 		case t.denied:
-			s.State = "refused by you"
+			s.State = "refused by the user"
 		default:
 			s.State = "locked"
 		}

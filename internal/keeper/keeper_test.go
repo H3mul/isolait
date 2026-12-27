@@ -1,0 +1,390 @@
+package keeper
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/H3mul/isolait/internal/config"
+	"github.com/H3mul/isolait/internal/daemon"
+	"github.com/H3mul/isolait/internal/toolwire"
+)
+
+func TestRefused(t *testing.T) {
+	gh, kube := []string{"auth", "alias", "config"}, []string{"config", "proxy", "--kubeconfig"}
+	for _, c := range []struct {
+		list []string
+		args string
+		want string
+	}{
+		{gh, "auth token", "auth"},
+		{gh, "-R o/r auth token", "auth"},
+		{gh, "--repo=o/r auth token", "auth"},
+		{gh, "-- auth token", "auth"},
+		{gh, "issue list --label config", ""},
+		{gh, "pr create --title auth", ""},
+		{gh, "", ""},
+		{kube, "-n x config view --raw", "config"},
+		{kube, "-v 3 -n x config view", "config"},
+		{kube, "get pods --kubeconfig=x", "--kubeconfig"},
+		{kube, "get pods --kubeconfig x", "--kubeconfig"},
+		{kube, "exec pod -- app --kubeconfig=x", ""},
+		{kube, "get configmaps", ""},
+	} {
+		if got := refused(c.list, strings.Fields(c.args)); got != c.want {
+			t.Errorf("%q: %q, want %q", c.args, got, c.want)
+		}
+	}
+}
+
+// fake is a host with a clock that the test moves.
+type fake struct {
+	mu        sync.Mutex
+	clock     time.Time
+	questions chan string // one for each question that is shown
+	replies   chan answer
+	secrets   int
+	opened    []*fakeBox
+	standIns  map[string]bool
+	undone    int
+	like      daemon.ToolBase
+	logged    []entry
+	fail      error
+}
+
+type fakeBox struct {
+	env    []string
+	closed chan struct{}
+	block  chan struct{} // when set, commands run until it closes
+}
+
+func (b *fakeBox) run(_ toolwire.Request, _ []*os.File, _ <-chan os.Signal, stop <-chan struct{}) (toolwire.Result, error) {
+	if b.block != nil {
+		select {
+		case <-b.block:
+		case <-stop:
+			return toolwire.Result{}, errors.New("closed")
+		}
+	}
+	return toolwire.Result{Code: 7}, nil
+}
+func (b *fakeBox) close() { close(b.closed) }
+
+func (f *fake) now() time.Time { f.mu.Lock(); defer f.mu.Unlock(); return f.clock }
+func (f *fake) pass(d time.Duration) {
+	f.mu.Lock()
+	f.clock = f.clock.Add(d)
+	f.mu.Unlock()
+}
+func (f *fake) ask(ctx context.Context, _, text string) answer {
+	f.questions <- text
+	select {
+	case a := <-f.replies:
+		return a
+	case <-ctx.Done():
+		return unanswered
+	}
+}
+func (f *fake) secret(config.SecretTool) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.secrets++
+	return []string{"T=made-up-secret"}, f.fail
+}
+func (f *fake) workspaces() (daemon.ToolBase, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.like, nil
+}
+func (f *fake) open(_ config.SecretTool, env []string, _ daemon.ToolBase) (box, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b := &fakeBox{env: env, closed: make(chan struct{})}
+	if len(f.opened) == 0 {
+		b.block = f.block()
+	}
+	f.opened = append(f.opened, b)
+	return b, nil
+}
+
+var blockFirst chan struct{}
+
+func (f *fake) block() chan struct{} { return blockFirst }
+
+func (f *fake) direct(config.SecretTool, []string) (func(), error) {
+	return func() { f.undone++ }, nil
+}
+func (f *fake) standIn(n string) error { f.mu.Lock(); f.standIns[n] = true; f.mu.Unlock(); return nil }
+func (f *fake) noStandIn(n string)     { f.mu.Lock(); delete(f.standIns, n); f.mu.Unlock() }
+func (f *fake) log(e entry)            { f.mu.Lock(); f.logged = append(f.logged, e); f.mu.Unlock() }
+
+func setup(t *testing.T, how string) (*Keeper, *fake, config.SecretTool) {
+	t.Helper()
+	blockFirst = nil
+	f := &fake{clock: time.Unix(1e9, 0), questions: make(chan string, 50), replies: make(chan answer, 50), standIns: map[string]bool{}}
+	k := newKeeper(f)
+	def := config.SecretTool{Name: "gh", Refuse: []string{"auth"}, Idle: 15 * time.Minute, Max: 8 * time.Hour, Answer: 5 * time.Second}
+	if _, err := k.set(def, how); err != nil {
+		t.Fatal(err)
+	}
+	return k, f, def
+}
+
+func use(k *Keeper, tool string, args ...string) toolwire.Result {
+	return k.command(toolwire.Request{Tool: tool, Args: args}, nil, nil, make(chan struct{}))
+}
+
+func gone(t *testing.T, b *fakeBox, what string) {
+	t.Helper()
+	select {
+	case <-b.closed:
+	case <-time.After(5 * time.Second):
+		t.Errorf("the tool's sandbox lives on after %s", what)
+	}
+}
+
+func TestYesHoldsUntilIdleOrTheEnd(t *testing.T) {
+	k, f, _ := setup(t, config.ToolAsk)
+	f.replies <- yes
+	if r := use(k, "gh", "pr", "list"); r.Code != 7 {
+		t.Fatalf("after a yes: %+v", r)
+	}
+	if q := <-f.questions; !strings.Contains(q, "gh pr list") {
+		t.Errorf("the question does not show the command: %q", q)
+	}
+	f.pass(14 * time.Minute)
+	use(k, "gh", "x")
+	if len(f.questions) != 0 || f.secrets != 1 || len(f.opened) != 1 {
+		t.Errorf("asked again within the time: %d questions, %d secrets", len(f.questions), f.secrets)
+	}
+	f.pass(15 * time.Minute)
+	k.expire()
+	gone(t, f.opened[0], "the idle time")
+	if k.tools["gh"].env != nil {
+		t.Error("the secret is still in memory")
+	}
+	f.replies <- yes
+	use(k, "gh", "x")
+	if len(f.questions) != 1 || f.secrets != 2 {
+		t.Error("no new question after the idle time")
+	}
+	<-f.questions
+	for range 40 { // always in use, and still over after the maximum
+		f.pass(14 * time.Minute)
+		if len(f.questions) > 0 {
+			break
+		}
+		f.replies <- yes
+		use(k, "gh", "x")
+	}
+	if len(f.questions) == 0 {
+		t.Error("no new question after the maximum time")
+	}
+}
+
+func TestNoAndNobody(t *testing.T) {
+	k, f, def := setup(t, config.ToolAsk)
+	def.Answer = 20 * time.Millisecond
+	k.set(def, config.ToolAsk)
+	if r := use(k, "gh", "x"); r.Code != statusAway || !strings.Contains(r.Text, "user is away") {
+		t.Fatalf("nobody there: %+v", r)
+	}
+	start := time.Now()
+	if r := use(k, "gh", "x"); r.Code != statusAway || len(f.questions) != 1 || time.Since(start) > time.Second {
+		t.Errorf("a second question right after nobody answered: %+v", r)
+	}
+	f.pass(awayPause)
+	f.replies <- no
+	if r := use(k, "gh", "x"); r.Code != statusRefused || !strings.Contains(r.Text, "refused") {
+		t.Errorf("after a no: %+v", r)
+	}
+	f.pass(24 * time.Hour)
+	<-f.questions
+	<-f.questions
+	if r := use(k, "gh", "x"); r.Code != statusRefused || len(f.questions) != 0 {
+		t.Errorf("asked again after a no: %+v", r)
+	}
+	if len(f.opened) != 0 || f.secrets != 0 {
+		t.Error("the secret was fetched without a yes")
+	}
+	if err := k.approve("gh", true); err != nil {
+		t.Fatal(err)
+	}
+	if r := use(k, "gh", "x"); r.Code != 7 || len(f.questions) != 0 {
+		t.Errorf("after approve: %+v", r)
+	}
+	k.approve("gh", false)
+	gone(t, f.opened[0], "approve --no")
+	if err := k.approve("nope", true); err == nil {
+		t.Error("approved a tool that is not allowed")
+	}
+}
+
+func TestWaitingCommandsShareOneQuestionAndToolsTakeTurns(t *testing.T) {
+	k, f, def := setup(t, config.ToolAsk)
+	def.Name = "ssh"
+	k.set(def, config.ToolAsk)
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() {
+			if r := use(k, "gh", "x"); r.Code != 7 {
+				t.Errorf("gh: %+v", r)
+			}
+		})
+	}
+	<-f.questions
+	wg.Go(func() {
+		if r := use(k, "ssh", "x"); r.Code != statusRefused {
+			t.Errorf("ssh: %+v", r)
+		}
+	})
+	time.Sleep(100 * time.Millisecond)
+	if len(f.questions) != 0 {
+		t.Error("a second question while one is open")
+	}
+	f.replies <- yes
+	if q := <-f.questions; !strings.Contains(q, "ssh") {
+		t.Errorf("the second tool's question: %q", q)
+	}
+	if err := k.approve("ssh", false); err != nil { // the other way to answer
+		t.Fatal(err)
+	}
+	wg.Wait()
+	if f.secrets != 1 || len(f.opened) != 1 {
+		t.Errorf("%d secrets, %d sandboxes for one tool", f.secrets, len(f.opened))
+	}
+}
+
+func TestTreatments(t *testing.T) {
+	blockFirst = make(chan struct{})
+	b := blockFirst
+	k, f, def := setup(t, config.ToolNoAsk)
+	blockFirst = b
+	done := make(chan toolwire.Result)
+	go func() { done <- use(k, "gh", "watch") }()
+	for i := 0; i < 500 && k.runsOf("gh") == 0; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if notes, err := k.set(def, config.ToolDirect); err != nil || len(notes) != 0 {
+		t.Fatal(notes, err)
+	}
+	if r := <-done; r.Code != statusRefused {
+		t.Errorf("a running command goes on after a change: %+v", r)
+	}
+	if len(f.opened) > 0 {
+		gone(t, f.opened[0], "a change of the treatment")
+	}
+	if len(f.questions) != 0 {
+		t.Error("no-ask asked")
+	}
+	if r := use(k, "gh", "x"); r.Code != statusRefused {
+		t.Errorf("the stand-in works beside direct: %+v", r)
+	}
+	notes, err := k.set(def, config.ToolAsk)
+	if err != nil || f.undone != 1 || len(notes) != 1 || !strings.Contains(notes[0], "may have kept it") {
+		t.Errorf("leaving direct: %v %v", notes, err)
+	}
+	if s := k.status(); len(s) != 1 || s[0].How != config.ToolAsk || s[0].State != "locked" {
+		t.Errorf("status: %+v", s)
+	}
+	k.set(def, config.ToolOff)
+	if len(k.status()) != 0 || len(f.standIns) != 0 {
+		t.Error("off left something")
+	}
+	if r := use(k, "gh", "x"); r.Code != statusRefused {
+		t.Errorf("off: %+v", r)
+	}
+}
+
+// A command that has its permission ends when the tool is taken away before it starts, and opens no sandbox.
+func TestDenyBetweenPermissionAndStart(t *testing.T) {
+	k, f, def := setup(t, config.ToolNoAsk)
+	tl, stop, refusal := k.permit("gh", "gh x", nil)
+	if refusal != nil {
+		t.Fatal(refusal)
+	}
+	k.set(def, config.ToolOff)
+	if _, err := k.boxFor(tl, stop); err == nil || f.secrets != 0 || len(f.opened) != 0 {
+		t.Errorf("%v, %d secrets, %d sandboxes", err, f.secrets, len(f.opened))
+	}
+}
+
+func (k *Keeper) runsOf(n string) int {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if t := k.tools[n]; t != nil && t.box != nil {
+		return t.box.runs
+	}
+	return 0
+}
+
+func TestNewDirectoryMakesANewSandbox(t *testing.T) {
+	k, f, _ := setup(t, config.ToolNoAsk)
+	use(k, "gh", "x")
+	f.mu.Lock()
+	f.like.Workspaces = []daemon.Workspace{{Name: "other"}}
+	f.mu.Unlock()
+	use(k, "gh", "x")
+	if len(f.opened) != 2 || f.secrets != 1 {
+		t.Fatalf("%d sandboxes, %d secrets", len(f.opened), f.secrets)
+	}
+	gone(t, f.opened[0], "a change of the directories")
+	k.end()
+	gone(t, f.opened[1], "the end of the session")
+	if r := use(k, "gh", "x"); r.Code != statusRefused {
+		t.Errorf("after the end: %+v", r)
+	}
+}
+
+func TestRefusedWordsAndTheLog(t *testing.T) {
+	k, f, _ := setup(t, config.ToolNoAsk)
+	if r := use(k, "gh", "auth", "token"); r.Code != statusRefused || f.secrets != 0 {
+		t.Errorf("auth: %+v", r)
+	}
+	use(k, "gh", "api", "-H", "x: made-up-secret", "a\x1b[2Jb\nc")
+	line := string(f.logged[1].line())
+	if strings.Contains(line, "made-up-secret") || !strings.Contains(line, "***") || strings.Contains(line, `\u001b`) || strings.Count(line, "\n") != 1 {
+		t.Errorf("log: %s", line)
+	}
+	if f.logged[0].Decision != "refused" || f.logged[1].Decision != "run" || f.logged[1].Exit != 7 {
+		t.Errorf("log: %+v", f.logged)
+	}
+	f.fail = errors.New("store says made-up things")
+	k2, f2, _ := setup(t, config.ToolNoAsk)
+	f2.fail = f.fail
+	if r := use(k2, "gh", "x"); r.Code != 1 || strings.Contains(r.Text, "store") || k2.status()[0].Last != f.fail.Error() {
+		t.Errorf("a failed secret: %+v %+v", r, k2.status())
+	}
+}
+
+// The real question, with a program that answers like pinentry.
+func TestPinentry(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	t.Setenv("DISPLAY", ":made-up")
+	for reply, want := range map[string]answer{"OK": yes, "ERR 83886179 cancelled <Pinentry>": no, "ERR 83886194 not confirmed": no, "ERR 83918950 no tty": unanswered} {
+		os.WriteFile(filepath.Join(dir, "pinentry"), []byte("#!/bin/sh\necho OK hello\nwhile read -r l; do echo \"$l\" >> "+dir+"/log; case $l in CONFIRM) echo '"+reply+"';; *) echo OK;; esac; done\n"), 0o755)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		if got := pinentry(ctx, "title", "first\nGETPIN 100%"); got != want {
+			t.Errorf("%s: %v, want %v", reply, got, want)
+		}
+		cancel()
+	}
+	b, _ := os.ReadFile(dir + "/log")
+	if lines := strings.Split(string(b), "\n"); slices.Contains(lines, "GETPIN 100%") || !strings.Contains(string(b), "first%0AGETPIN 100%25") {
+		t.Errorf("text of the agent became a command: %s", b)
+	}
+	t.Setenv("DISPLAY", "")
+	t.Setenv("WAYLAND_DISPLAY", "")
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if got := pinentry(ctx, "t", "x"); got != unanswered {
+		t.Errorf("without a display: %v", got)
+	}
+}

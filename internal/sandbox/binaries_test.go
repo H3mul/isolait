@@ -57,7 +57,7 @@ func TestAgentBehindSymlink(t *testing.T) {
 	if want := []string{filepath.Dir(real)}; !slices.Equal(b.Roots, want) {
 		t.Errorf("Roots %v want %v", b.Roots, want)
 	}
-	if b.PathDirs[0] != "/isolait/bin" {
+	if b.PathDirs[0] != "/isolait/stand-ins" || b.PathDirs[1] != "/isolait/bin" {
 		t.Errorf("agent link dir not first on PATH: %v", b.PathDirs)
 	}
 	var link plan.Entry
@@ -103,7 +103,7 @@ func TestAgentAlreadyInSystemDirs(t *testing.T) {
 	if len(b.Roots) != 0 || len(b.Entries) != 0 {
 		t.Errorf("system agent needs no extra exposure: %+v", b)
 	}
-	for _, d := range b.PathDirs[1:] {
+	for _, d := range b.PathDirs[2:] {
 		if !strings.HasPrefix(d, "/usr/") && d != "/bin" && d != "/sbin" {
 			t.Errorf("PATH entry %q is not a system directory", d)
 		}

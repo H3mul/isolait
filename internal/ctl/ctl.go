@@ -109,6 +109,7 @@ func serveConn(c *net.UnixConn, h Handler) {
 		return
 	}
 	data, err := h(req)
+	c.SetDeadline(time.Now().Add(30 * time.Second)) // an operation may have waited for the user
 	resp := Response{OK: err == nil}
 	if err != nil {
 		resp.Error = err.Error()
@@ -121,13 +122,16 @@ func serveConn(c *net.UnixConn, h Handler) {
 }
 
 // Call sends one request and returns the response; a daemon-side error comes back as the error.
-func Call(path string, req Request) (Response, error) {
+func Call(path string, req Request) (Response, error) { return CallWait(path, req, 30*time.Second) }
+
+// CallWait is Call for an operation that may take longer.
+func CallWait(path string, req Request, wait time.Duration) (Response, error) {
 	c, err := net.DialTimeout("unix", path, 2*time.Second)
 	if err != nil {
 		return Response{}, err
 	}
 	defer c.Close()
-	c.SetDeadline(time.Now().Add(30 * time.Second))
+	c.SetDeadline(time.Now().Add(wait))
 	if err := json.NewEncoder(c).Encode(req); err != nil {
 		return Response{}, err
 	}

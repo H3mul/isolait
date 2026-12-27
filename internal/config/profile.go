@@ -13,7 +13,7 @@ import (
 )
 
 // globalOnly are the keys only the user's global config may carry: they describe the host or the user, not a project.
-var globalOnly = []string{"secret_tool", "tool_rules", "leader", "allow_sensitive_link", "hints", "egress_allow_wildcards_ok", "egress_provider", "snapshots_auto_limit", "secret_tool", "tool_rules"}
+var globalOnly = []string{"secret_tool", "tool_rules", "leader", "allow_sensitive_link", "hints", "egress_allow_wildcards_ok", "egress_provider", "snapshots_auto_limit"}
 
 // userOnly are the keys that weaken isolation for one project, or decide about the user's way back: the global config and the user's policy file for that
 // project may set them, a profile and a committed config never.

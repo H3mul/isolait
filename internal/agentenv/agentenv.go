@@ -139,8 +139,10 @@ func (p Policy) Check(kind, target string, local bool) (Answer, error) {
 		return p.host(target)
 	case "path":
 		return p.path(target, local)
+	case "tool":
+		return p.tool(target)
 	}
-	return Answer{}, fmt.Errorf("%q is not something to check: use port, host or path", kind)
+	return Answer{}, fmt.Errorf("%q is not something to check: use port, host, path or tool", kind)
 }
 
 func (p Policy) port(target string) (Answer, error) {
@@ -176,6 +178,22 @@ func (p Policy) host(target string) (Answer, error) {
 	}
 	a.Why, a.Fix = why, strings.TrimPrefix(fix, "isolait ")
 	return a, nil
+}
+
+func (p Policy) tool(target string) (Answer, error) {
+	if !regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$`).MatchString(target) {
+		return Answer{}, errors.New("that is not the name of a tool")
+	}
+	for _, t := range p.Tools {
+		if t.Name != target {
+			continue
+		}
+		if t.State == "locked" || t.State == "unlocked" {
+			return Answer{Granted: true, Target: target, Why: "run it as usual; the user may be asked first"}, nil
+		}
+		return Answer{Target: target, Why: t.State, Fix: "approve " + target}, nil
+	}
+	return Answer{Target: target, Why: "it has no credential here", Fix: "allow tool " + target}, nil
 }
 
 func (p Policy) path(target string, local bool) (Answer, error) {
