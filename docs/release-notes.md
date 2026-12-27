@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Feature: a profile from your own home
+
+- **`isolait profile setup [NAME]`** makes a profile by asking a few questions: copy your whole Claude Code and OpenCode setup or
+  start empty, link `~/.gitconfig`, permission prompts off, default profile. It writes only after you agree to its plan, changes
+  nothing in your home and copies no logins (README, "A profile from your own home").
+
 ### Review fixes: profiles, committed configs and private addresses
 
 - **Behaviour change: a trusted `.isolait/config` cannot set `leader`, `allow_userns`, `inherit_env` or `inherit_path`.** A

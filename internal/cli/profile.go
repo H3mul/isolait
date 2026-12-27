@@ -24,7 +24,7 @@ import (
 // would use, and say which one that is.
 func profileCmd(d deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "profile", Short: "Manage home profiles (declared setups and their live homes)", Args: cobra.NoArgs}
-	cmd.AddCommand(profileListCmd(d), profileShowCmd(d), profilePathCmd(d), profileCreateCmd(d), profileEditCmd(d), profileDeleteCmd(d),
+	cmd.AddCommand(profileListCmd(d), profileShowCmd(d), profilePathCmd(d), profileSetupCmd(d), profileCreateCmd(d), profileEditCmd(d), profileDeleteCmd(d),
 		profileDiffCmd(d), profilePushCmd(d), profilePullCmd(d), profileResetCmd(d))
 	return cmd
 }
