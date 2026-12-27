@@ -282,7 +282,7 @@ func (k *Keeper) question(t *tool, command string) {
 			ctx, cancel := context.WithTimeout(context.Background(), t.def.Answer)
 			shown := make(chan answer, 1)
 			go func() {
-				shown <- k.shown(ctx, fmt.Sprintf("The agent wants to use %s with your credential.", t.def.Name), "First command: "+command)
+				shown <- k.shown(ctx, fmt.Sprintf("The agent wants to use %s with your credential.", t.def.Name), "A yes covers everything it does with "+t.def.Name+" until that locks again.\nFirst command: "+command)
 			}()
 			select {
 			case a = <-got:

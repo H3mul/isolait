@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	allowKeys  = "\x1b[C\r"
-	refuseKeys = "\x1b[D\r"
+	allowKey  = "\x1b[C"
+	refuseKey = "\x1b[D"
 )
 
 // agent-requests: the agent asks in a real session, the user answers in its terminal, and the change holds at once.
@@ -68,21 +68,23 @@ func TestRequestsInARealSession(t *testing.T) {
 	user.type_("echo the-agent\n")
 	user.waitFor("the-agent")
 	// answered waits for the question and answers it as soon as its keys work
-	answered := func(title, keys string) {
+	answered := func(title, key string) {
 		t.Helper()
 		user.waitFor(title)
-		user.type_(keys) // too early: ignored
+		user.type_(key + "\r") // too early: ignored
 		n := strings.Count(user.shown.String(), "Enter confirms")
 		for i := 0; i < 300 && strings.Count(user.shown.String(), "Enter confirms") == n; i++ {
 			time.Sleep(25 * time.Millisecond)
 		}
-		user.type_(keys)
+		user.type_(key)
+		time.Sleep(200 * time.Millisecond)
+		user.type_("\r")
 	}
 
 	quick(1, "isolait whoami check port "+port, "isolait request port "+port, "say why in the chat")
 	start := time.Now()
 	p := agent("isolait request port " + port + " && curl -s http://127.0.0.1:" + port)
-	answered("The agent asks for port "+port, allowKeys)
+	answered("The agent asks for port "+port, allowKey)
 	ends(p, 0, "granted", "from-the-host")
 	if time.Since(start) < 5*time.Second {
 		t.Error("a yes counted in the first 5 seconds")
@@ -93,7 +95,7 @@ func TestRequestsInARealSession(t *testing.T) {
 	p = agent("echo a > build/new; isolait request write build")
 	user.waitFor("1 files added, 0 replaced, 0 deleted")
 	ends(agent("echo b > build/later"), 0)
-	answered("asks to write to /workspaces/api/build", allowKeys)
+	answered("asks to write to /workspaces/api/build", allowKey)
 	ends(p, 75, "changed after they were asked")
 	if _, err := os.Stat(filepath.Join(e.proj, "build/new")); err == nil {
 		t.Error("the folder was let out although it changed")
@@ -101,7 +103,7 @@ func TestRequestsInARealSession(t *testing.T) {
 	quick(1, "cd build && isolait request write .", "works in it")
 	p = agent("isolait request write build")
 	user.waitFor("2 files added, 0 replaced")
-	answered("2 files added", allowKeys)
+	answered("2 files added", allowKey)
 	ends(p, 0, "granted")
 	if b, _ := os.ReadFile(filepath.Join(e.proj, "build/later")); string(b) != "b\n" {
 		t.Errorf("not on the host: %q", b)
@@ -129,9 +131,9 @@ func TestRequestsInARealSession(t *testing.T) {
 
 	// a no holds; the answer can also come from another terminal
 	p = agent("isolait request host docs.example.com")
-	answered("asks for the host docs.example.com", refuseKeys)
+	answered("asks for the host docs.example.com", refuseKey)
 	ends(p, 77, "Do not ask again")
-	quick(77, "isolait request host docs.example.com", "isolait allow egress host:docs.example.com")
+	quick(77, "isolait request host docs.example.com", "Do not ask again")
 	user.type_("\x1cd")
 	user.waitFor("detached")
 	if out, err := e.plain("approve", "request", "--sid", sid); err == nil || !strings.Contains(out, "no question is waiting") {
@@ -146,9 +148,11 @@ func TestRequestsInARealSession(t *testing.T) {
 	}
 	other := e.onPTY("approve", "request", "--sid", sid)
 	other.waitFor("asks for the host more.example.com")
-	other.type_(allowKeys)
+	other.type_(allowKey + "\r") // too early
 	other.waitFor("Enter confirms")
-	other.type_(allowKeys)
+	other.type_(allowKey)
+	time.Sleep(200 * time.Millisecond)
+	other.type_("\r")
 	ends(p, 0, "granted: more.example.com")
 	if code := other.exitCode(); code != 0 || !strings.Contains(other.shown.String(), "approved") {
 		t.Errorf("approve request: %d %s", code, other.shown.String())

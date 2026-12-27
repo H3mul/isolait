@@ -48,7 +48,7 @@ func (k *Keeper) refusal(c *change) *toolwire.Result {
 	case k.ended:
 		r = toolwire.Refused(statusAway, "the session is ending")
 	case q.refused[c.name]:
-		r = toolwire.Refused(statusRefused, "the user refused %s. Do not ask again; go on without it."+typeIt, c.name, c.fix)
+		r = toolwire.Refused(statusRefused, "the user refused %s. Do not ask again; go on without it.", c.name)
 	case q.noes >= maxNoes:
 		r = toolwire.Refused(statusRefused, "the user refused %d requests, so none is shown any more in this session. "+goOn+typeIt, q.noes, c.fix)
 	case k.h.now().Before(q.away):
@@ -94,6 +94,11 @@ func (k *Keeper) request(a toolwire.Ask, gone <-chan struct{}) toolwire.Result {
 		cancel()
 	}()
 	ans := k.shown(ctx, c.title, c.text)
+	select {
+	case <-gone: // nobody waits for it any more, so a yes in this moment grants nothing
+		ans = unanswered
+	default:
+	}
 	cancel()
 	<-k.turn
 
@@ -111,6 +116,9 @@ func (k *Keeper) request(a toolwire.Ask, gone <-chan struct{}) toolwire.Result {
 	switch ans {
 	case yes:
 		r := c.do()
+		if r.Code == statusAway {
+			return finish("folder changed", r)
+		}
 		if r.Code != 0 {
 			return finish("failed", r)
 		}

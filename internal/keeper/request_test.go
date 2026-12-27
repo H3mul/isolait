@@ -44,7 +44,7 @@ func TestRequestOutcomes(t *testing.T) {
 	n := len(f.questions)
 	f.replies <- no
 	want(t, ask("2"), statusRefused, "Do not ask again")
-	want(t, ask("2"), statusRefused, "isolait allow port 2")
+	want(t, ask("2"), statusRefused, "go on without it")
 	if len(f.questions) != n+1 {
 		t.Error("the same request was shown again after a no")
 	}
@@ -82,6 +82,19 @@ func TestAnEarlyYesDoesNotCount(t *testing.T) {
 	f.replies <- yes
 	want(t, use(k, "gh", "x"), statusAway, "away")
 	_ = ask
+}
+
+// A yes for a command that has ended grants nothing.
+func TestAYesForAnEndedCommand(t *testing.T) {
+	k, f, _ := asking(t)
+	f.do = toolwire.Result{Text: "granted"}
+	gone := make(chan struct{})
+	close(gone)
+	f.replies <- yes
+	want(t, k.request(toolwire.Ask{Kind: "port", Target: "1"}, gone), statusAway, "")
+	if f.changes != 0 {
+		t.Error("granted")
+	}
 }
 
 func TestRequestsDoNotNag(t *testing.T) {

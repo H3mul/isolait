@@ -27,7 +27,7 @@ func requestCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dir := os.Getenv("ISOLAIT_ENV")
 			if dir == "" {
-				return errors.New("this is not inside an isolait session; the user can type isolait allow")
+				return errors.New("isolait request is for an agent inside a session; here, type isolait allow")
 			}
 			p, err := agentenv.Load(dir)
 			if err != nil {

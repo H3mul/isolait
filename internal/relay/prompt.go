@@ -53,7 +53,7 @@ func (s *state) openLocked(k kind) {
 	s.over = overlay{kind: k, own: !s.san.Modes().AltScreen, behind: s.screen.rows()}
 	if s.over.own {
 		s.over.covered = -1
-		s.writeOut([]byte("\x1b[?1049h\x1b[2J"))
+		s.writeOut([]byte("\x1b[?1049h\x1b[?6l\x1b[2J"))
 	} else {
 		s.writeOut([]byte("\x1b7\x1b[?6l")) // rows count from the top of the screen, also when the agent scrolls a part of it
 	}

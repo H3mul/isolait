@@ -54,13 +54,16 @@ const (
 )
 
 // feed applies keyboard bytes: the arrow keys and Tab pick, Enter confirms. Everything else does nothing.
+// Enter confirms only what an earlier read picked: a terminal without paste markers hands over a paste in one piece.
 func (p *popup) feed(b []byte, now time.Time) (answered, yes bool) {
 	if now.Sub(p.since) < p.guard {
 		return false, false
 	}
+	picked := false // in this read
 	for len(b) > 0 {
 		key, n := nextKey(b)
 		b = b[n:]
+		picked = picked || key == keyLeft || key == keyRight || key == keyTab
 		switch key {
 		case keyLeft:
 			p.pick = refuse
@@ -73,7 +76,7 @@ func (p *popup) feed(b []byte, now time.Time) (answered, yes bool) {
 				p.pick = refuse
 			}
 		case keyEnter:
-			if p.pick != undecided {
+			if p.pick != undecided && !picked {
 				return true, p.pick == allow
 			}
 		}

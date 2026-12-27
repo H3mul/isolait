@@ -566,7 +566,7 @@ M = [
      './internal/cli', 'TestSecretToolDirectAndBack', True, 120),
     ('M274', 'internal/relay/popup.go', 'if now.Sub(p.since) < p.guard {', 'if false {',
      './internal/relay', 'TestAQuestionIsNotAnsweredByAccident', False, 60),
-    ('M275', 'internal/relay/popup.go', '\t\t\tif p.pick != undecided {', '\t\t\tif true {',
+    ('M275', 'internal/relay/popup.go', 'if p.pick != undecided && !picked {', 'if !picked {',
      './internal/relay', 'TestAQuestionIsNotAnsweredByAccident', False, 60),
     ('M276', 'internal/relay/screen.go', '\tb = shortNumbers(b)\n', '',
      './internal/relay', 'TestAHugeCountLeavesTheCopy', False, 60),
@@ -590,6 +590,10 @@ M = [
      './internal/daemon', 'TestAQuestionFindsTheUser', False, 60),
     ('M286', 'internal/keeper/host.go', '\t\t\t\tos.Setenv(v, val)', '\t\t\t\t_, _ = v, val',
      './internal/cli', 'TestGitOverTheStandInForSSH', True, 120),
+    ('M287', 'internal/relay/popup.go', 'if p.pick != undecided && !picked {', 'if p.pick != undecided {',
+     './internal/relay', 'TestAQuestionIsNotAnsweredByAccident', False, 60),
+    ('M288', 'internal/keeper/request.go', 'grants nothing\n\t\tans = unanswered', 'grants nothing',
+     './internal/keeper', 'TestAYesForAnEndedCommand', False, 60),
 ]
 
 

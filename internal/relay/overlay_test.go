@@ -123,6 +123,8 @@ func TestAQuestionIsNotAnsweredByAccident(t *testing.T) {
 	r.type_(leader + ":")
 	r.waitLook(t, "the leader prompt closed the question", func(l []string) bool { return has(l, "Enter confirms") })
 	r.type_("\x1b[D\x1b[C\r")
+	r.noFrame(t, attach.Answer, "picked and confirmed in one piece, as a paste would be")
+	r.type_("\r")
 	if a := r.answer(t); a.ID != "1" || !a.Yes {
 		t.Errorf("%+v", a)
 	}
@@ -134,7 +136,10 @@ func TestAQuestionIsNotAnsweredByAccident(t *testing.T) {
 	for in, yes := range map[string]bool{"\x1bOD\r": false, "\x1bOC\r": true, "\t\r": false, "\t\t\x1b[13u": true} {
 		r.ask(in)
 		time.Sleep(testGuard + 100*time.Millisecond)
-		r.type_(in)
+		i := strings.LastIndexAny(in, "\r\x1b")
+		r.type_(in[:i])
+		time.Sleep(100 * time.Millisecond) // a read of its own
+		r.type_(in[i:])
 		if a := r.answer(t); a.ID != in || a.Yes != yes {
 			t.Errorf("%q: %+v", in, a)
 		}

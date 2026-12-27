@@ -29,7 +29,7 @@ denied.json   the last names and addresses the network policy refused, with the 
 AGENTS.md     what an agent should do with this
 
 Read it with "isolait whoami", or ask about one thing: "isolait whoami check port 3000".
-A process here cannot change what is granted. It can ask the user for some of it, with "isolait request"; only the user can say yes.
+A process here cannot change what is granted. Only the user can. If the check prints an "isolait request" command, that asks them.
 `
 
 // opencodeJSON adds the text to the instructions of OpenCode, next to the user's own.
