@@ -30,9 +30,13 @@ import (
 var (
 	claudeParts   = []string{"settings.json", "CLAUDE.md", "skills", "commands", "agents", "plugins"}
 	opencodeLeave = []string{"service.json"} // the password of the user's own opencode server
-	// secretKey finds a setting whose name ends like a secret's: such a file stays out of the declared part, which users
-	// keep in git.
-	secretKey = regexp.MustCompile(`(?i)"[^"]*(token|secret|password|api_?key)"\s*:`)
+	// secretText and secretNames find files that seem to hold a secret: they stay out of the declared part, which users
+	// keep in git. Wrong guesses cost little: the file is then in the live home only.
+	secretText  = regexp.MustCompile(`(?i)(token|secret|password|passwd|api_?key|authorization|bearer)["']?\s*[:=]|bearer\s+\S{8}`)
+	secretNames = regexp.MustCompile(`(?i)^\.env|^\.(npmrc|pypirc|pgpass)$|token|secret|password|credential`)
+	// loginNames are not copied at all, not even within a plugin. Unlike profile.LooksLikeCredential this leaves out
+	// names such as *.pem, which packages use for public certificates.
+	loginNames = regexp.MustCompile(`^(\.credentials\.json|\.claude\.json|auth\.json|credentials|\.netrc|\.git-credentials|id_(rsa|dsa|ecdsa|ed25519)(_sk)?)$`)
 )
 
 // The declared part is for small files (profile.Declared refuses more); anything beyond goes to the live home only.
@@ -54,6 +58,7 @@ type setupItem struct {
 // setupPlan is everything the wizard will write. It is made from reading only.
 type setupPlan struct {
 	pol     profile.Policy
+	claude  string // ~/.claude, resolved: links into its state are not followed
 	items   []setupItem
 	total   int64    // bytes on their way to the declared part
 	skipped []string // files left out, with the reason
@@ -82,6 +87,10 @@ func (p *setupPlan) add(src, dst, root string, live bool, seen []string) {
 			skip("links to a credential or a protected folder")
 			return
 		}
+		if rel, err := filepath.Rel(p.claude, real); err == nil && filepath.IsLocal(rel) && !slices.Contains(claudeParts, strings.Split(rel, "/")[0]) {
+			skip("links to history, logs or caches in ~/.claude")
+			return
+		}
 		root = real
 		if fi, err = os.Stat(real); err != nil {
 			skip("cannot be read")
@@ -104,7 +113,7 @@ func (p *setupPlan) add(src, dst, root string, live bool, seen []string) {
 			p.add(filepath.Join(real, e.Name()), filepath.Join(dst, e.Name()), root, live, append(slices.Clone(seen), real))
 		}
 	case fi.Mode().IsRegular():
-		if !live && profile.LooksLikeCredential(filepath.Base(real)) {
+		if loginNames.MatchString(filepath.Base(real)) || !live && profile.LooksLikeCredential(filepath.Base(real)) {
 			skip("looks like a credential")
 			return
 		}
@@ -112,9 +121,9 @@ func (p *setupPlan) add(src, dst, root string, live bool, seen []string) {
 			skip("cannot be read")
 			return
 		}
-		if ext := filepath.Ext(dst); !live && (ext == ".json" || ext == ".jsonc") && fi.Size() <= setupFile {
+		if !live && fi.Size() <= setupFile {
 			b, err := os.ReadFile(real)
-			live = err != nil || secretKey.Match(b)
+			live = err != nil || secretNames.MatchString(filepath.Base(real)) || filepath.Ext(real) != ".md" && secretText.Match(b) // instructions talk about keys
 		}
 		if live = live || fi.Size() > setupFile || p.total+fi.Size() > setupTotal; !live {
 			p.total += fi.Size()
@@ -152,7 +161,7 @@ func (p *setupPlan) setKeys(dst string, keys map[string]any) error {
 	}
 	top := map[string]json.RawMessage{}
 	if err := json.Unmarshal(b, &top); err != nil {
-		return fmt.Errorf("%s: %w", it.src, err)
+		return fmt.Errorf("%s cannot be changed, so nothing was written: %w", it.src, err)
 	}
 	for k, v := range keys {
 		val, err := json.Marshal(v)
@@ -312,6 +321,10 @@ func setupProfile(cmd *cobra.Command, d deps, name string) (err error) {
 		return a
 	}
 	plan := &setupPlan{pol: profile.Policy{HostHome: home, Protect: []string{p.GlobalDir, p.StateDir, base}, Allow: res.Config.AllowSensitiveLink}}
+	plan.claude = filepath.Join(home, ".claude")
+	if real, err := filepath.EvalSymlinks(plan.claude); err == nil {
+		plan.claude = real
+	}
 	isDir := func(rel string) bool { fi, err := os.Stat(filepath.Join(home, rel)); return err == nil && fi.IsDir() }
 	var notes []string
 	say := func(format string, a ...any) { notes = append(notes, "  "+fmt.Sprintf(format, a...)) }
@@ -344,6 +357,15 @@ func setupProfile(cmd *cobra.Command, d deps, name string) (err error) {
 			}
 		}
 		say("Claude Code: your setup, with hooks for %d events and %d MCP servers", len(hooks), len(servers))
+		projects := map[string]struct{ McpServers map[string]json.RawMessage }{}
+		readKey(filepath.Join(home, ".claude.json"), "projects", &projects)
+		single := 0
+		for _, p := range projects {
+			single += len(p.McpServers)
+		}
+		if single > 0 {
+			say("  not copied: %d MCP servers that you set up for single projects", single)
+		}
 		if len(left) > 0 {
 			say("  not copied from ~/.claude: %s", strings.Join(left, ", "))
 		}
@@ -382,6 +404,12 @@ func setupProfile(cmd *cobra.Command, d deps, name string) (err error) {
 		if err := plan.setKeys(".claude/settings.json", map[string]any{"permissions.defaultMode": "bypassPermissions",
 			"skipDangerousModePermissionPrompt": true, "disableClaudeAiConnectors": true, "sandbox.enabled": false}); err != nil {
 			return err
+		}
+		if it := plan.find(".config/opencode/opencode.json"); it != nil {
+			var own json.RawMessage
+			if readKey(it.src, "permission", &own); own != nil {
+				say(`  this replaces "permission" of your opencode.json`)
+			}
 		}
 		if err := plan.setKeys(".config/opencode/opencode.json", map[string]any{"permission": "allow"}); err != nil {
 			return err
@@ -433,8 +461,10 @@ func setupProfile(cmd *cobra.Command, d deps, name string) (err error) {
 	defer stop()
 	defer func() {
 		if err != nil { // both were absent above, so they are ours
-			os.RemoveAll(declared)
-			os.RemoveAll(live)
+			for _, dir := range []string{declared, live} {
+				os.RemoveAll(dir)
+				os.Remove(filepath.Dir(dir)) // only when nothing else is in it
+			}
 		}
 	}()
 	if err := plan.create(ctx, p, name, gitconfig, noPrompts); err != nil {
@@ -459,14 +489,12 @@ func (pl *setupPlan) create(ctx context.Context, p config.Paths, name, gitconfig
 	if err := os.MkdirAll(dh, 0o755); err != nil {
 		return err
 	}
-	if err := profile.SeedNew(p.GlobalDir, name); err != nil {
-		return err
-	}
+	toml := append(profile.SeedText(), "egress = \"tool\"   # also when the global config opens more\n"...)
 	if noPrompts {
-		toml := append(profile.SeedText(), "egress_deny = [\"mcp-proxy.anthropic.com\"]   # the connectors of the Claude account\n"...)
-		if err := profile.WriteAtomic(profile.ProfileToml(p.GlobalDir, name), toml, 0o644); err != nil {
-			return err
-		}
+		toml = append(toml, "egress_deny = [\"mcp-proxy.anthropic.com\"]   # the connectors of the Claude account\n"...)
+	}
+	if err := profile.WriteAtomic(profile.ProfileToml(p.GlobalDir, name), toml, 0o644); err != nil {
+		return err
 	}
 	if gitconfig != "" {
 		if err := os.Symlink(gitconfig, filepath.Join(dh, ".gitconfig")); err != nil {
@@ -514,11 +542,15 @@ func writeDefaultProfile(p config.Paths, name string) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
+	mode := fs.FileMode(0o644)
+	if fi, err := os.Stat(file); err == nil {
+		mode = fi.Mode().Perm()
+	}
 	b := setProfileKey(old, name)
 	if l, err := config.Parse(file, b); err != nil || l.Profile == nil || *l.Profile != name {
 		return fmt.Errorf("could not set the default profile in %s; add `profile = %q` at its top yourself", file, name)
 	}
-	return profile.WriteAtomic(file, b, 0o644)
+	return profile.WriteAtomic(file, b, mode)
 }
 
 // readKey decodes one top-level key of a JSON file into v; a missing file or key leaves v empty.
