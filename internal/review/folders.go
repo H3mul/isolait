@@ -64,8 +64,10 @@ func (s *Store) Folders() (folders, notes []string, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	slices.Sort(dirs) // a folder before what is in it
 	for _, d := range dirs {
 		switch r := s.rel(d); {
+		case holdsAny(folders, r): // git lists it too when the folder has a .gitignore of its own with "*", as .venv and .pytest_cache do
 		case !itself[d]: // git ignores what is in it now, not the folder: a new file there may be real work
 			notes = append(notes, r+" is not held: git ignores files in it, but not the folder")
 		case len(folders) == held.Max:
@@ -81,6 +83,11 @@ func (s *Store) Folders() (folders, notes []string, err error) {
 		}
 	}
 	return folders, notes, nil
+}
+
+// holdsAny tells whether r lies in one of the folders.
+func holdsAny(folders []string, r string) bool {
+	return slices.ContainsFunc(folders, func(f string) bool { return under(r, f) })
 }
 
 func holdsGuarded(n string, guarded []string) bool {

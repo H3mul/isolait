@@ -198,6 +198,7 @@ Each mutation is applied by `scripts/mutations.py` to a scratch copy; the named 
 | M237 | a file that cannot be read is left out without a word | `review.TestSnapshotNamesWhatItCannotRead` |
 | M238 | a broken project config turns snapshots on again | `cli.TestSnapshotSettingsOfABrokenProject` |
 | M239 | `whoami check` ignores where a link to nothing leads | `agentenv.TestCheckFollowsDanglingLinks` |
+| M240 | a folder inside a held folder is held again, and no session starts | `review.TestFolderWithItsOwnIgnoreFileIsHeldOnce` |
 | M47 | Attach is not recorded as use (the session's recency is not updated) | `daemon.TestAttachAndDetachRecordUseButExecDoesNot` |
 | M104 | Sessions are not ordered by recency (targeting and `list` ignore it) | `daemon.TestResolveTargetFollowsTmuxSequence`, `daemon.TestListOrdersByRecency` |
 | M105 | `attach` does not prefer an unattached session | `daemon.TestAttachPrefersTheNewestUnattachedSession` |
