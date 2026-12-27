@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Feature: tools that need your credential
+
+- **`isolait allow tool gh`** (also `kubectl`, `ssh`, or one that you define) lets the agent use the tool without its credential: the
+  tool runs in a second sandbox, and you are asked before the first use. New: `allow tool`, `deny tool`, `approve`, `whoami check tool`,
+  and the config keys `tool_access`, `tool_rules` and `secret_tool` (docs/secret-tools.md).
+
 ### Feature: a profile from your own home
 
 - **`isolait profile setup [NAME]`** makes a profile by asking a few questions: copy your whole Claude Code and OpenCode setup or

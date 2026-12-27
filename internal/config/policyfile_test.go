@@ -134,6 +134,9 @@ func TestKeyPlacement(t *testing.T) {
 		"egress_provider":           {`{ corp = { description = "x", hosts = ["a.example"] } }`, neither},
 		"link":                      {`[{ src = "/x", dst = "x" }]`, neither},
 		"merge":                     {`[{ path = "x", keys = ["k"] }]`, neither},
+		"tool_access":               {`{ gh = "off" }`, both}, // any other value: TestCommittedConfigCannotAllowOrDefineATool
+		"tool_rules":                {`{ default = "no-ask" }`, neither},
+		"secret_tool":               {`{ x = { refuse = ["a"] } }`, neither},
 		"extends":                   {`"default"`, neither},
 	}
 	for _, k := range tomlKeys(reflect.TypeOf(Layer{}), "") {

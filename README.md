@@ -226,7 +226,8 @@ has a read-only directory `/isolait/env` that says what is granted, always curre
 isolait whoami                              # mounts, guarded files, open ports, network policy
 isolait whoami check port 3000              # granted or not, and the exact command that would grant it
 isolait whoami check host registry.npmjs.org
-isolait whoami check path .git/config       # --json for all of them
+isolait whoami check path .git/config
+isolait whoami check tool gh                # --json for all of them
 ```
 
 `check` exits 0 when the target is granted, 1 when it is not and 2 when it cannot say. You can run the same commands in the
@@ -442,6 +443,22 @@ isolait deny port 3000-3010      # closes the open ones and ends their connectio
   (from `127.0.0.1`, as your user). It cannot tell the agent from you, so it cannot apply a different policy or
   log who connected. Grant only services you would let the agent use with your own authority; a service with no
   authentication of its own is fully open to the agent for as long as the port is granted.
+
+### Tools that need your credential
+
+```
+isolait allow tool gh        # the agent can use gh; your token stays out of its sandbox
+isolait approve gh           # answer from another terminal, or unlock before the first use
+isolait deny tool gh
+```
+
+`gh`, `kubectl` and `ssh` (also for `git` over ssh) run in a second sandbox that has the credential, and only the output comes back.
+You are asked at the first use and again after 15 minutes without use, or 8 hours at the latest. When you do not answer, the agent is told to go on with other
+work. `--no-ask` leaves the question out; `--direct` gives the agent the tool and the credential itself. Commands are logged, except those
+with `--direct`.
+
+This keeps the credential from an agent that makes mistakes. It is no wall against one that attacks: use credentials with
+narrow rights. How to add a tool, and the limits: [docs/secret-tools.md](docs/secret-tools.md).
 
 ### Network egress
 

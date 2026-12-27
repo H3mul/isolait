@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -244,6 +245,13 @@ func (p *Policy) setLevel(l Level) (narrowed bool) {
 // addAllow and addDeny append an entry; they never narrow a policy by themselves (a deny is followed by a sweep).
 func (p *Policy) addAllow(r Rule) { p.mu.Lock(); p.allow = append(p.allow, r); p.mu.Unlock() }
 func (p *Policy) addDeny(r Rule)  { p.mu.Lock(); p.deny = append(p.deny, r); p.mu.Unlock() }
+
+// removeAllow takes back an entry that addAllow made, if there is one.
+func (p *Policy) removeAllow(r Rule) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.allow = slices.DeleteFunc(slices.Clone(p.allow), func(a Rule) bool { return a.Text == r.Text })
+}
 
 // FiltersNames reports whether the DNS filter answers only allowed names (levels tool and safe).
 func (p *Policy) FiltersNames() bool {

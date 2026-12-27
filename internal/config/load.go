@@ -178,6 +178,11 @@ func ParseWorkspace(src string, data []byte) (Layer, error) {
 	if l.Egress != nil && *l.Egress == string(netd.LevelLan) {
 		return Layer{}, fmt.Errorf("%s: key %q: the level lan is not accepted in a workspace config; %s, a profile or the global config, or start with --egress lan", src, "egress", instead)
 	}
+	for name, how := range l.ToolAccess {
+		if how != ToolOff {
+			return Layer{}, fmt.Errorf("%s: key %q: a workspace config can only turn a tool \"off\"; %s", src, "tool_access."+name, instead)
+		}
+	}
 	for _, e := range l.EgressAllow {
 		if r, err := netd.ParseRule(e); err == nil && r.OverlapsPrivate() { // Parse has refused a malformed entry
 			return Layer{}, fmt.Errorf("%s: key %q: %s covers private addresses, which a workspace config cannot open; %s, a profile or the global config, or start with --egress-allow", src, "egress_allow", e, instead)

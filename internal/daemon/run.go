@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -65,11 +66,12 @@ type sessionState struct {
 }
 
 func (s *sessionState) status() Status {
+	tools := s.tools()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := Status{ID: s.spec.ID, State: s.state(), Profile: s.spec.Profile, ProfileSource: s.spec.ProfileSource, Ephemeral: s.spec.Ephemeral, PID: os.Getpid(), Started: s.spec.Started, Workdir: s.spec.Workdir,
 		Roots: s.bins.Roots, Ports: []int{}, EnvNames: s.envNames, Warnings: append(append([]string{}, s.bins.Warnings...), s.seedWarn...), Links: s.links}
-	st.Network = s.net()
+	st.Network, st.Tools = s.net(), tools
 	st.Guard = s.guard()
 	st.Egress = s.egress
 	if s.refusals != nil {
@@ -135,7 +137,15 @@ func Run(spec Spec) error {
 	// the home the agent sees and the manifest that records what was applied to it
 	var home, manifestPath string
 	var seedWarn []string
-	if spec.Ephemeral {
+	if spec.Toolbox != nil {
+		home, manifestPath = filepath.Join(dir, "home"), filepath.Join(dir, "manifest.json")
+		if err := os.Mkdir(home, 0o700); err != nil {
+			return err
+		}
+		if err := spec.Toolbox.fillHome(spec.HostHome, home); err != nil {
+			return err
+		}
+	} else if spec.Ephemeral {
 		// seeded from the declared part into the runtime directory and removed with it: the state directory is never
 		// touched, so the profile's persistent live home is neither read nor modified
 		home, manifestPath = filepath.Join(dir, "home"), filepath.Join(dir, "manifest.json")
@@ -201,7 +211,11 @@ func Run(spec Spec) error {
 	if spec.NoAgentNotes {
 		notes = ""
 	}
-	bs := sandbox.Spec{ResolvConf: resolv, EnvDir: envDir, NotesDir: notes, HostHome: spec.HostHome, AgentHome: home, Stage: stage, AllowUserns: spec.AllowUserns,
+	standIns := StandInDir(spec.RuntimeBase, spec.ID) // the keeper fills it when the user allows a tool
+	if err := os.Mkdir(standIns, 0o700); err != nil {
+		return err
+	}
+	bs := sandbox.Spec{StandIns: standIns, ResolvConf: resolv, EnvDir: envDir, NotesDir: notes, HostHome: spec.HostHome, AgentHome: home, Stage: stage, AllowUserns: spec.AllowUserns,
 		Env: env, UID: spec.UID, GID: spec.GID, InitExe: spec.InitExe, InitArgs: spec.InitArgs, Bwrap: spec.Bwrap}
 	p, err := sandbox.BuildPlan(bs)
 	if err != nil {
@@ -210,7 +224,12 @@ func Run(spec Spec) error {
 	if err := sandbox.AddBinaries(p, bins); err != nil {
 		return err
 	}
-	hm := &hotMounts{stage: stage, empty: empty, plan: p, deny: deny, opened: map[string]bool{}, hold: map[string]*held.Set{}, folder: map[string]string{}, id: spec.ID,
+	if spec.Toolbox != nil {
+		if err := spec.Toolbox.addTo(p); err != nil {
+			return err
+		}
+	}
+	hm := &hotMounts{stage: stage, empty: empty, plan: p, deny: deny, opened: map[string]bool{}, hold: map[string]*held.Set{}, folder: map[string]string{}, id: spec.ID, strict: spec.Toolbox != nil,
 		guard: mounts.Guard{Files: spec.GuardFiles, Open: spec.GuardOpen, Git: spec.Git, Home: spec.HostHome}}
 	defer hm.releaseHold()
 	hold, holdNotes := hm.takeHold(sandbox.Workspaces+"/"+spec.Name, spec.Workdir, spec.RO, spec.Hold)
@@ -221,6 +240,9 @@ func Run(spec Spec) error {
 	real, _ := filepath.EvalSymlinks(spec.Workdir)
 	dst, err := hm.record(spec.Name, real, spec.RO, layers)
 	if err != nil {
+		return err
+	}
+	if err := hm.checkHeld(dst); err != nil {
 		return err
 	}
 	bs.Chdir, hm.start = dst, dst
@@ -246,7 +268,9 @@ func Run(spec Spec) error {
 	argv := append([]string{bins.AgentPath}, spec.Agent[1:]...)
 	tm := newTerminals(cl, argv, env, dst)
 	tm.onUse = func() { session.Touch(spec.RuntimeBase, spec.ID) }
-	if spec.Detached {
+	if spec.Toolbox != nil {
+		// nothing runs before the keeper sends a command
+	} else if spec.Detached {
 		if err := tm.StartNow(spec.Term, 80, 24); err != nil {
 			box.Kill()
 			return fmt.Errorf("starting the agent: %w", err)
@@ -255,7 +279,12 @@ func Run(spec Spec) error {
 		tm.deferred = true // the first attach starts the agent with its terminal
 	}
 	defer tm.Close()
-	attachSrv, err := tm.Listen(session.AttachPath(spec.RuntimeBase, spec.ID))
+	var attachSrv *net.UnixListener
+	if spec.Toolbox != nil {
+		attachSrv, err = spec.Toolbox.serve(RunPath(spec.RuntimeBase, spec.ID), bins.AgentPath, spec.HostHome, tm)
+	} else {
+		attachSrv, err = tm.Listen(session.AttachPath(spec.RuntimeBase, spec.ID))
+	}
 	if err != nil {
 		box.Kill()
 		return err
@@ -296,7 +325,9 @@ func Run(spec Spec) error {
 	stopping := make(chan struct{})
 	var once sync.Once
 	var waiters sync.WaitGroup // `start -d` callers waiting to hear whether the agent survived
-	if !spec.Detached {
+	if spec.Toolbox != nil {
+		go spec.Toolbox.watchKeeper(func() { once.Do(func() { close(stopping) }) })
+	} else if !spec.Detached {
 		time.AfterFunc(attachGrace, func() { // the launcher died before attaching: do not keep an agentless session
 			if tm.neverStarted() {
 				once.Do(func() { close(stopping) })
@@ -314,6 +345,13 @@ func Run(spec Spec) error {
 			return "pong", nil
 		case "status":
 			return st.status(), nil
+		case "tool-base": // for the keeper: how to make a tool's sandbox like this one
+			b := ToolBase{Spec: spec}
+			b.Spec.HostEnv, b.Spec.EnvNames, b.Spec.InheritEnv = nil, nil, false
+			st.mu.Lock()
+			defer st.mu.Unlock()
+			b.Workspaces, b.Spec.GuardOpen = hm.workspaces()
+			return b, nil
 		case "agent-policy": // what `isolait whoami` shows in the leader prompt
 			p, _ := st.about()
 			return p, nil
@@ -394,6 +432,9 @@ func Run(spec Spec) error {
 			box.Kill()
 		}
 	case <-exited: // init gone: the session ends with it
+	}
+	if _, err := os.Stat(KeeperPath(spec.RuntimeBase, spec.ID)); err == nil { // the tools end with the session
+		ctl.Call(KeeperPath(spec.RuntimeBase, spec.ID), ctl.Request{Op: "stop"})
 	}
 	srv.Close()
 	stopAbout()

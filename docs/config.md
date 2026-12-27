@@ -41,6 +41,12 @@ is read: never sub-directories, never directories added later with `isolait moun
 | `egress_allow_wildcards_ok` | list of entries | none | Wildcard entries under user-content platforms that the global config accepts (global config only) |
 | `egress_providers` | list of names | `[]` in a workspace or flags; `["anthropic", "openrouter"]` in a new profile | Named endpoint sets the session may reach at level `tool` (extends across tiers; `isolait egress providers` lists them) |
 | `egress_tool_providers` | table: command name to list of provider names | none | Overrides the command's provider mapping for that command name, e.g. `aider = ["openrouter"]` (not in a workspace config; replaces the shipped entry for that name) |
+| `tool_access` | table: tool name to `ask`, `no-ask`, `direct` or `off` | none | Which tools with a credential a session starts with (see [secret-tools.md](secret-tools.md)); in a workspace config only `off` |
+| `tool_rules.default` | string | `ask` | What `isolait allow tool NAME` means without an option: `ask`, `no-ask` or `direct` (global config only) |
+| `tool_rules.idle` | string | `"15m"` | A tool asks again after this time without use (global config only) |
+| `tool_rules.max` | string | `"8h"` | A tool asks again after this time at the latest (global config only) |
+| `tool_rules.answer` | string | `"60s"` | How long a command waits for your answer (global config only) |
+| `secret_tool` | table: tool name to its definition | `gh`, `kubectl` and `ssh` are known | Adds a tool that needs a credential, or changes a known one (global config only; keys in [secret-tools.md](secret-tools.md)) |
 | `egress_provider` | table: provider name to `description` and `hosts` | none | Adds a provider, or extends a shipped one with more hosts (global config only; hosts follow the `egress_allow` grammar, no user-content platforms) |
 
 Example with every key:
@@ -67,12 +73,20 @@ egress_allow_wildcards_ok = []
 egress_providers = ["anthropic"]
 egress_tool_providers = { aider = ["openrouter"] }
 egress_provider = { corp = { description = "company model gateway", hosts = ["llm.corp.example"] } }
+tool_access = { gh = "ask" }
+secret_tool = { kubectl = { egress_allow = ["10.0.0.5"] } }
 
 [limits]
 pids = 4096
 memory = "8G"
 cpu = "200%"
 required = false
+
+[tool_rules]
+default = "ask"
+idle = "15m"
+max = "8h"
+answer = "60s"
 ```
 
 ## Your policy for one project
@@ -101,9 +115,9 @@ The start line names the file when one applies.
 |---|---|---|---|---|
 | `env`, `tools`, `limits.*`, `egress` up to `internet`, public `egress_allow`, `egress_deny`, `egress_providers`, `guard_files` | yes | yes | yes | yes |
 | the choice of a profile (`profile`) | yes | yes | no | yes |
-| `egress = "lan"`, private `egress_allow`, `inherit_path`, `egress_tool_providers`, `agent_notes` | no | yes | yes | yes |
+| `egress = "lan"`, private `egress_allow`, `inherit_path`, `egress_tool_providers`, `agent_notes`, `tool_access` (`.isolait/config` may only turn a tool `off`) | no | yes | yes | yes |
 | `allow_userns`, `inherit_env`, `guard_open`, `snapshots` | no | yes | no | yes |
-| `leader`, `hints`, `allow_sensitive_link`, `egress_allow_wildcards_ok`, `egress_provider`, `snapshots_auto_limit` | no | no | no | yes |
+| `leader`, `hints`, `allow_sensitive_link`, `egress_allow_wildcards_ok`, `egress_provider`, `snapshots_auto_limit`, `tool_rules`, `secret_tool` | no | no | no | yes |
 
 A key in a file that does not accept it is an error naming the file and the key.
 

@@ -10,7 +10,7 @@ import (
 // notInPrompt are commands that make no sense typed into a running session's prompt: they attach, start
 // another session or are internal. profile and workspace edit the host's configuration, and review decides what counts
 // as reviewed, which a session must not reach through its own prompt.
-var notInPrompt = map[string]bool{"start": true, "attach": true, "exec": true, "daemon": true, "_spawn": true, "init": true, "preflight": true, "profile": true, "workspace": true, "review": true}
+var notInPrompt = map[string]bool{"start": true, "attach": true, "exec": true, "daemon": true, "_spawn": true, "_tools": true, "_tool": true, "init": true, "preflight": true, "profile": true, "workspace": true, "review": true}
 
 // promptRunner returns the function behind the leader prompt: it runs a line of the isolait command grammar in
 // this process with the given session as the target, and returns its output (or its error) as text.

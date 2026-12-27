@@ -162,6 +162,19 @@ func statusCmd(d deps) *cobra.Command {
 				fmt.Fprintf(w, "  changed   %s\n", c)
 			}
 			refusalLines(w, st.Refusals)
+			for _, t := range st.Tools {
+				state := t.State
+				switch t.How {
+				case config.ToolNoAsk:
+					state = "without a question"
+				case config.ToolDirect:
+					state = "in the agent's sandbox, with your credential"
+				}
+				fmt.Fprintf(w, "tool        %s: %s, %s\n", t.Name, t.How, state)
+				if t.Last != "" {
+					fmt.Fprintf(w, "  failed    %s\n", printable(t.Last))
+				}
+			}
 			fmt.Fprintf(w, "limits      %s\n", limitsLine(st.Limits))
 			_, denied, _ := sandbox.SeccompProgram() // the same build starts every session, so the count is the session's
 			fmt.Fprintf(w, "seccomp     on (%d syscalls denied)\n", denied)
@@ -291,6 +304,10 @@ func startCmd(d deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			tools, access, _, err := res.SecretTools()
+			if err != nil {
+				return err
+			}
 			if learn {
 				record := ""
 				if egressRecord != "" {
@@ -396,6 +413,7 @@ func startCmd(d deps) *cobra.Command {
 			if err == nil && len(st.Guard.Held) > 0 {
 				fmt.Fprintf(cmd.ErrOrStderr(), "held in the sandbox, not on the host: %s (isolait allow write DIR lets one out)\n", printable(strings.Join(st.Guard.Held, ", ")))
 			}
+			startTools(base, id, tools, access, func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), printable(s)) })
 			if attached {
 				return attachTo(cmd, d, base, id, attach.HelloMsg{Mode: attach.ModeAgent})
 			}
@@ -682,7 +700,7 @@ func unmountCmd(d deps) *cobra.Command {
 
 func allowCmd(d deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "allow", Short: "Grant the running session access to something on the host"}
-	cmd.AddCommand(egressChangeCmd(d, "allow"), writeCmd(d, true))
+	cmd.AddCommand(egressChangeCmd(d, "allow"), writeCmd(d, true), toolChangeCmd(d, true))
 	cmd.AddCommand(&cobra.Command{
 		Use: "port <port|range>", Short: "Forward sandbox 127.0.0.1:<port> to the host's 127.0.0.1:<port> (TCP)", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -804,7 +822,7 @@ func printable(s string) string {
 
 func denyCmd(d deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "deny", Short: "Withdraw access granted with allow"}
-	cmd.AddCommand(egressChangeCmd(d, "deny"), writeCmd(d, false))
+	cmd.AddCommand(egressChangeCmd(d, "deny"), writeCmd(d, false), toolChangeCmd(d, false))
 	cmd.AddCommand(&cobra.Command{
 		Use: "port <port|range>", Short: "Close open port grants and end their connections", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

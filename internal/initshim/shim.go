@@ -160,6 +160,9 @@ func (s *shim) signal(req Request) {
 		s.send(Event{Event: "error", ID: req.ID, Error: "no such process"})
 		return
 	}
+	if req.Group {
+		pid = -pid // each process starts in a session, and so a group, of its own
+	}
 	syscall.Kill(pid, syscall.Signal(req.Sig))
 }
 

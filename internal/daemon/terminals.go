@@ -255,17 +255,22 @@ func (t *terminals) spawn(argv []string, env []string, cols, rows int, agent boo
 		return nil, err
 	}
 	p := &proc{id: id, master: master, agent: agent, client: cl, outDone: make(chan struct{}), exited: make(chan initshim.Event, 1)}
-	t.mu.Lock()
-	t.handlers[id] = p
-	if e, ok := t.early[id]; ok {
-		delete(t.early, id)
-		delete(t.handlers, id)
-		p.exited <- e
-	}
-	t.mu.Unlock()
+	t.register(p)
 	go t.readLoop(p)
 	go t.finish(p)
 	return p, nil
+}
+
+// register makes p hear of its exit, also when that came first.
+func (t *terminals) register(p *proc) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.handlers[p.id] = p
+	if e, ok := t.early[p.id]; ok {
+		delete(t.early, p.id)
+		delete(t.handlers, p.id)
+		p.exited <- e
+	}
 }
 
 func (t *terminals) readLoop(p *proc) {

@@ -136,6 +136,13 @@ func (c *Client) Signal(id, sig int) error {
 	return err
 }
 
+// SignalGroup delivers sig to a process started with Spawn and to what it started, as a terminal does.
+func (c *Client) SignalGroup(id, sig int) error {
+	b, _ := json.Marshal(Request{Op: "signal", ID: id, Sig: sig, Group: true})
+	_, err := c.conn.Write(b)
+	return err
+}
+
 // Shutdown kills everything in the sandbox and ends it.
 func (c *Client) Shutdown() error {
 	b, _ := json.Marshal(Request{Op: "shutdown"})

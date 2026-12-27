@@ -38,6 +38,7 @@ type Spec struct {
 	InitExe     string   // host path of the isolait binary, bound read-only at /isolait/init as the init shim
 	InitArgs    []string // arguments after /isolait/init (default: init)
 	Bwrap       string   // path to bwrap; empty means look it up on PATH
+	StandIns    string   // host directory bound read-only at /isolait/stand-ins: the secret tools that the user allowed
 	EnvDir      string   // host directory bound read-only at /isolait/env: what the agent may know about the session
 	NotesDir    string   // host directory with the instructions for agents, bound below /etc; empty means none
 	ResolvConf  string   // host path of the generated resolver config bound at /etc/resolv.conf; empty means none
@@ -57,6 +58,7 @@ const Workspaces = "/workspaces"
 const (
 	InitPath     = "/isolait/init"
 	AgentLinkDir = "/isolait/bin"
+	StandInDir   = "/isolait/stand-ins"
 )
 
 // BuildPlan returns the baseline filesystem plan: read-only system dirs, minimal /etc, /dev, /proc,
@@ -135,6 +137,11 @@ func BuildPlan(s Spec) (*plan.Plan, error) {
 			if err := add(e); err != nil {
 				return nil, err
 			}
+		}
+	}
+	if s.StandIns != "" {
+		if err := add(plan.Entry{Kind: plan.RoBind, Src: s.StandIns, Dst: StandInDir}); err != nil {
+			return nil, err
 		}
 	}
 	if s.EnvDir != "" {

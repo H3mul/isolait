@@ -54,6 +54,11 @@ type Layer struct {
 	EgressProviders     []string                 `toml:"egress_providers"`
 	EgressToolProviders map[string][]string      `toml:"egress_tool_providers"`
 	EgressProvider      map[string]ProviderLayer `toml:"egress_provider"`
+
+	// tools that need a secret: definitions and rules are global only; a committed config may only turn one off
+	SecretTool map[string]SecretToolLayer `toml:"secret_tool"`
+	ToolRules  *ToolRulesLayer            `toml:"tool_rules"`
+	ToolAccess map[string]string          `toml:"tool_access"`
 }
 
 // ProviderLayer is one [egress_provider.NAME] table: a user's provider definition, or an extension of a shipped set
@@ -300,6 +305,9 @@ func (l Layer) validate(src string) error {
 		}
 	}
 	if err := l.validateEgress(src); err != nil {
+		return err
+	}
+	if err := l.validateTools(src); err != nil {
 		return err
 	}
 	if lim := l.Limits; lim != nil {

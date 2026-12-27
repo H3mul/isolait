@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -32,6 +33,8 @@ type hotMounts struct {
 	hold   map[string]*held.Set // layers for held folders, by workspace
 	folder map[string]string    // held folders and ones let out, by path in the sandbox: the path in the workspace
 	id     string               // the session
+	asked  map[string]Hold      // what Add and the start were asked to hold, by workspace
+	strict bool                 // a folder that cannot be held is an error, not a note
 	start  string               // the starting directory in the sandbox
 	opened map[string]bool      // guarded paths the user made writable
 	lost   []plan.Entry         // layers that could not be put back yet, see restore
@@ -94,6 +97,11 @@ func (h *hotMounts) Add(src, name string, ro bool, hold Hold) (MountInfo, error)
 		h.forget(dst)
 		return MountInfo{}, err
 	}
+	if err := h.checkHeld(dst); err != nil {
+		h.detach(name)
+		h.forget(dst)
+		return MountInfo{}, err
+	}
 	if err := h.verify(); err != nil {
 		h.detach(name)
 		h.forget(dst)
@@ -104,6 +112,49 @@ func (h *hotMounts) Add(src, name string, ro bool, hold Hold) (MountInfo, error)
 		mode = "ro"
 	}
 	return MountInfo{Path: dst, Src: real, Mode: mode, Notes: append(holdNotes, m.Notes...)}, nil
+}
+
+// workspaces lists the mounted directories as they are now, for a sandbox that shall not write more on the host than this
+// one: the folders that are held, and the guarded files that are open.
+func (h *hotMounts) workspaces() (out []Workspace, open []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, e := range h.plan.Entries() {
+		if e.Kind != plan.Workspace {
+			continue
+		}
+		w := Workspace{Src: e.Src, Name: filepath.Base(e.Dst), RO: e.RO, Hold: Hold{Dir: h.asked[e.Dst].Dir}}
+		for _, l := range h.plan.Entries() {
+			if rel, ok := strings.CutPrefix(l.Dst, e.Dst+"/"); ok && l.Kind == plan.Held {
+				w.Hold.Folders = append(w.Hold.Folders, rel)
+			}
+		}
+		out = append(out, w)
+	}
+	// ponytail: open files are followed for one directory only, because guard_open is one list for all; with more
+	// directories a tool sees these files as read-only
+	if len(out) == 1 {
+		for p := range h.opened {
+			if rel, ok := strings.CutPrefix(p, sandbox.Workspaces+"/"+out[0].Name+"/"); ok {
+				open = append(open, rel)
+			}
+		}
+		sort.Strings(open)
+	}
+	return out, open
+}
+
+// checkHeld fails in a strict sandbox when a folder of the workspace dst that should be held is not.
+func (h *hotMounts) checkHeld(dst string) error {
+	if !h.strict {
+		return nil
+	}
+	for _, f := range h.asked[dst].Folders {
+		if !slices.ContainsFunc(h.plan.Entries(), func(e plan.Entry) bool { return e.Kind == plan.Held && e.Dst == dst+"/"+f }) {
+			return fmt.Errorf("%s/%s could not be held in the tool's sandbox", dst, f)
+		}
+	}
+	return nil
 }
 
 // detach lazily unmounts stage/name (with anything stacked on it) and removes the directory.
