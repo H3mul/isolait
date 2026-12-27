@@ -35,6 +35,7 @@ type Policy struct {
 	Leader     string          `json:"leader"`
 	Mounts     []Mount         `json:"mounts"`
 	Ports      []string        `json:"ports"`
+	Tools      []Tool          `json:"tools,omitempty"`
 	Egress     Egress          `json:"egress"`
 	Features   map[string]bool `json:"features"`
 	Limits     Limits          `json:"limits"`
@@ -46,6 +47,13 @@ type Mount struct {
 	Mode     string   `json:"mode"`
 	ReadOnly []string `json:"read_only,omitempty"`
 	Held     []string `json:"held,omitempty"`
+}
+
+// Tool is a tool that works with a secret of the user.
+type Tool struct {
+	Name  string `json:"name"`
+	How   string `json:"how"`   // ask, no-ask or direct
+	State string `json:"state"` // locked, waiting, unlocked or refused
 }
 
 // Egress is the network policy.

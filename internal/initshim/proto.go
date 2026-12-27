@@ -9,20 +9,21 @@ package initshim
 const ControlFD = 4
 
 const (
-	maxMsg  = 64 << 10
+	maxMsg  = 256 << 10
 	maxArgs = 4096
 )
 
 // Request is a daemon-to-shim message. For "spawn", the three stdio files (stdin, stdout, stderr) are attached
 // as SCM_RIGHTS.
 type Request struct {
-	Op   string   `json:"op"` // "spawn", "signal", "shutdown"
-	ID   int      `json:"id,omitempty"`
-	Argv []string `json:"argv,omitempty"`
-	Env  []string `json:"env,omitempty"`
-	Cwd  string   `json:"cwd,omitempty"`
-	TTY  bool     `json:"tty,omitempty"` // make stdin the controlling terminal of a new session
-	Sig  int      `json:"sig,omitempty"`
+	Op    string   `json:"op"` // "spawn", "signal", "shutdown"
+	ID    int      `json:"id,omitempty"`
+	Argv  []string `json:"argv,omitempty"`
+	Env   []string `json:"env,omitempty"`
+	Cwd   string   `json:"cwd,omitempty"`
+	TTY   bool     `json:"tty,omitempty"` // make stdin the controlling terminal of a new session
+	Sig   int      `json:"sig,omitempty"`
+	Group bool     `json:"group,omitempty"` // signal the whole process group
 }
 
 // Event is a shim-to-daemon message.

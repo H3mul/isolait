@@ -59,10 +59,27 @@ func agentPolicy(spec Spec, pl *plan.Plan, g GuardStatus, e EgressStatus, ports 
 
 // about is the present policy and the engine's refusals.
 func (s *sessionState) about() (agentenv.Policy, []agentenv.Denied) {
-	ports, refused := s.ports(), agentenv.Refused(s.refusals("64"))
+	ports, refused, tools := s.ports(), agentenv.Refused(s.refusals("64")), s.tools()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return agentPolicy(s.spec, s.plan, s.guard(), s.egress, ports), refused
+	p := agentPolicy(s.spec, s.plan, s.guard(), s.egress, ports)
+	for _, t := range tools {
+		p.Tools = append(p.Tools, agentenv.Tool{Name: t.Name, How: t.How, State: t.State})
+	}
+	return p, refused
+}
+
+// tools asks the keeper, if there is one. The caller must not hold s.mu: the keeper may be waiting for it.
+func (s *sessionState) tools() []ToolStatus {
+	path := KeeperPath(s.spec.RuntimeBase, s.spec.ID)
+	if _, err := os.Stat(path); err != nil {
+		return nil
+	}
+	var ts []ToolStatus
+	if resp, err := ctl.Call(path, ctl.Request{Op: "status"}); err == nil {
+		json.Unmarshal(resp.Data, &ts)
+	}
+	return ts
 }
 
 // describe keeps the files of /isolait/env current: at once after changed, and once a second for what the session

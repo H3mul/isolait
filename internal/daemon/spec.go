@@ -49,6 +49,7 @@ type Spec struct {
 	Bwrap              string   // path to bwrap, resolved by the launcher (the daemon runs with an empty environment)
 	InitExe            string   // host path of the isolait binary, run inside the sandbox as the init shim
 	InitArgs           []string // arguments after the shim path (default: init); tests use their own
+	Toolbox            *Toolbox // set for the sandbox of a secret tool
 	RogueMount         bool     // tests only: mount something unplanned during each hot mount, to exercise the rollback
 	NetTest            *NetTest // tests only: route the sandbox's traffic to local fixtures
 	Started            time.Time
@@ -67,6 +68,14 @@ type MountInfo struct {
 	Mode string `json:"mode"` // rw or ro
 
 	Notes []string `json:"notes,omitempty"` // answer to a mount: listed files in it that could not be guarded
+}
+
+// ToolStatus is one secret tool as status and whoami show it.
+type ToolStatus struct {
+	Name  string `json:"name"`
+	How   string `json:"how"`            // ask, no-ask or direct
+	State string `json:"state"`          // locked, waiting, unlocked, or refused with the reason
+	Last  string `json:"last,omitempty"` // the last problem, for the user
 }
 
 // Status is what `isolait status` and `isolait list` show.
@@ -89,6 +98,7 @@ type Status struct {
 	Masked        []string       `json:"masked,omitempty"` // host submounts under system directories hidden by an empty read-only directory
 	Guard         GuardStatus    `json:"guard"`
 	Egress        EgressStatus   `json:"egress"`             // the egress policy now, and the changes since start
+	Tools         []ToolStatus   `json:"tools,omitempty"`    // the secret tools that are allowed
 	Refusals      []netd.Refusal `json:"refusals,omitempty"` // the most recent names and addresses the policy refused
 	Network       string         `json:"network"`            // up, or down with the reason
 	NetPID        int            `json:"net_pid,omitempty"`  // the network engine process, for debugging

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,6 +53,10 @@ func (s *sessionState) changeEgress(send func(line string) (string, error), id, 
 	next.Deny = append([]string(nil), s.egress.Deny...)
 	var cmd, what string
 	switch {
+	case verb == "revoke" && strings.HasPrefix(arg, "host:"): // the keeper takes back what a tool in the sandbox needed
+		entry := strings.TrimPrefix(arg, "host:")
+		cmd, what = "egress-revoke "+entry, "revoke "+arg
+		next.Allow = slices.DeleteFunc(next.Allow, func(a string) bool { return a == entry })
 	case verb != "allow" && verb != "deny":
 		return s.egress, fmt.Errorf("unknown egress change %q", verb)
 	case isLevelName(arg):
