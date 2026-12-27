@@ -69,15 +69,18 @@ func toolChangeCmd(d deps, allow bool) *cobra.Command {
 		}
 		if how == config.ToolOff && !slices.ContainsFunc(st.Tools, func(x daemon.ToolStatus) bool { return x.Name == t.Name }) {
 			fmt.Fprintf(cmd.OutOrStdout(), "%s is not allowed\n", t.Name)
-			return nil
+			return changed(cmd, d, base, id, nil, func(s *config.Saved, others config.Grants) { saveTool(s, others, t.Name, how) })
 		}
 		lines, err := setTool(base, id, t, how)
 		for _, l := range lines {
 			fmt.Fprintln(cmd.OutOrStdout(), l)
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return changed(cmd, d, base, id, nil, func(s *config.Saved, others config.Grants) { saveTool(s, others, t.Name, how) })
 	}
-	return c
+	return withSave(c)
 }
 
 // setTool changes a tool in a running session and returns what the user should know.
@@ -134,6 +137,9 @@ func startTools(base, id string, tools map[string]config.SecretTool, access map[
 		if _, err := setTool(base, id, tools[name], how); err != nil {
 			say(fmt.Sprintf("warning: the tool %s is not there: %v", name, err))
 			continue
+		}
+		if how == config.ToolDirect {
+			how += ", the agent has your credential for it"
 		}
 		say(fmt.Sprintf("tool %s: %s", name, how))
 	}

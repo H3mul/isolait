@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Feature: keeping what you change in a session
+
+- **`--save`** on `allow`, `deny`, `mount` and `unmount` keeps the change for each later session in the project. New:
+  `isolait workspace saved [--clear]` (docs/config.md, "Saving a change of a running session").
+- **A list at the end:** what you changed and did not save is printed as lines for your settings when the session ends.
+- **New config keys `ports` and `mounts`**, in the global config and in your own policy file for a project.
+
 ### Feature: tools that need your credential
 
 - **`isolait allow tool gh`** (also `kubectl`, `ssh`, or one that you define) lets the agent use the tool without its credential: the

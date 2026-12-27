@@ -22,7 +22,7 @@ type tier struct {
 
 // tiersOf lists the layers in precedence order, lowest first: global config, profile chain (parent first), trusted
 // workspace config, the user's policy file for the directory, flags. Only the layers that exist are listed.
-func tiersOf(global *Layer, gpath string, chain []ProfileFile, ws *Layer, wpath string, policy *Layer, policyFile string, flags Layer, globalDir string) []tier {
+func tiersOf(global *Layer, gpath string, chain []ProfileFile, ws *Layer, wpath string, policy *Layer, policyFile string, saved *Saved, savedFile string, flags Layer, globalDir string) []tier {
 	var ts []tier
 	if global != nil {
 		ts = append(ts, tier{"global config", gpath, *global})
@@ -35,6 +35,9 @@ func tiersOf(global *Layer, gpath string, chain []ProfileFile, ws *Layer, wpath 
 	}
 	if policy != nil {
 		ts = append(ts, tier{"workspace policy", policyFile, *policy})
+	}
+	if saved != nil {
+		ts = append(ts, tier{"saved", savedFile, saved.Layer})
 	}
 	return append(ts, tier{"command-line flags", flagsFile, flags})
 }
