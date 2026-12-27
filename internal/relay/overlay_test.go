@@ -331,6 +331,13 @@ func TestTheKeyEncodingEndsWithTheClient(t *testing.T) {
 	}
 	r.waitShown(t, "\x1b[<1u\x1b[>4m\x1b[?1049l\x1b[<1u")
 
+	r = newTTYRelay(t, nil) // the agent left its full screen without undoing what it set there
+	r.d.send("\x1b[?1049h\x1b[>1u\x1b[?1049lback")
+	r.waitShown(t, "back")
+	r.type_(leader + "d")
+	<-r.res
+	r.waitShown(t, "\x1b[?1049h\x1b[<1u\x1b[?1049l")
+
 	r = newTTYRelay(t, nil)
 	r.d.send("\x1b[>5uup")
 	r.waitShown(t, "up")

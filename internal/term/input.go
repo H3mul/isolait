@@ -2,6 +2,7 @@ package term
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -112,10 +113,13 @@ func (f *InputFilter) Write(p []byte) []Event {
 	return f.take()
 }
 
-// Flush releases a held partial marker as ordinary input.
+// Flush releases a held Escape, alone or with one more key, as ordinary input. The start of a longer sequence, which nobody
+// types, and of the marker that ends a paste stay held for the rest: without it a paste would never end.
 func (f *InputFilter) Flush() []Event {
 	f.events = f.events[:0]
-	f.release()
+	if !f.inPaste && len(f.held) < 3 {
+		f.release()
+	}
 	return f.take()
 }
 
@@ -131,8 +135,10 @@ func (f *InputFilter) byUser(b []byte) bool {
 	if len(b) > 2 && b[0] == 0x1b && b[1] == '[' { // one whole sequence
 		f.last = 0
 		switch params, final := b[2:len(b)-1], b[len(b)-1]; {
-		case final == 'M' || final == 'm':
-			return true
+		case final == 'M' || final == 'm': // but not the pointer that only moves
+			n, _, _ := strings.Cut(strings.TrimPrefix(string(params), "<"), ";")
+			cb, _ := strconv.Atoi(n)
+			return cb&35 != 35
 		case len(params) > 0 && params[0] >= '<':
 			return false
 		default:

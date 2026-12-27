@@ -100,7 +100,7 @@ M = [
      "./internal/term", "TestLeaderInsidePasteIsNeverRecognised|TestRandomPastesNeverTriggerTheLeader", False, 60),
     ('M36', 'internal/term/input.go', '\t\tif f.pasteSent {\n', '\t\tif !f.inPrompt {\n',
      './internal/term', 'TestLeaderInsidePasteIsNeverRecognised', False, 60),
-    ("M37", "internal/term/input.go", "f.events = f.events[:0]\n\tf.release()", "f.events = f.events[:0]",
+    ("M37", "internal/term/input.go", "len(f.held) < 3 {\n\t\tf.release()", "len(f.held) < 3 {",
      "./internal/term", "TestLoneEscapeIsReleasedByFlush", False, 60),
     ('M38', 'internal/term/input.go', '\t\t\t\tf.dest(f.leader) // leader twice', '\t\t\t\t// leader twice',
      './internal/term', 'TestLeaderCommands', False, 60),
@@ -630,6 +630,8 @@ M = [
      './internal/daemon', 'TestMountOfOneFile', True, 120),
     ('M306', 'internal/mounts/request.go', 'attachFD(fd, src, dst, true)', 'attachFD(fd, src, dst, false)',
      './internal/daemon', 'TestMountOfOneFile', True, 120),
+    ('M307', 'internal/term/input.go', 'if !f.inPaste && len(f.held) < 3 {', 'if true {',
+     './internal/term', 'TestAPauseInsideASequence', False, 60),
 ]
 
 

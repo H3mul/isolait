@@ -160,7 +160,7 @@ func TestWhatMaySetTheClipboard(t *testing.T) {
 // 1.3: what the agent can make the terminal send is not the user.
 func TestAnswersOfTheTerminalAreNotTyped(t *testing.T) {
 	for in, want := range map[string]bool{
-		"a": true, "\r": true, "\x1b[A": true, "\x1bOP": true, "\x1b[121u": true, "\x1b[27;5;99~": true, "\x1b[<0;1;1M": true, "\x1b[200~x\x1b[201~": true,
+		"a": true, "\r": true, "\x1b[A": true, "\x1bOP": true, "\x1b[121u": true, "\x1b[27;5;99~": true, "\x1b[<0;1;1M": true, "\x1b[<32;1;1M": true, "\x1b[<65;1;1M": true, "\x1b[<35;1;1M": false, "\x1b[<51;1;1M": false, "\x1b[200~x\x1b[201~": true,
 		"\x1b[?62;22c": false, "\x1b[>1;2;3c": false, "\x1b[12;5R": false, "\x1b[0n": false, "\x1b[?1u": false, "\x1b[?2004;1$y": false, "\x1b[I": false,
 		"\x1bP>|kitty(0.4)\x1b\\": false, "\x1b]11;rgb:0/0/0\x1b\\": false, "\x1b]11;rgb:0/0/0\x07": false, "\x1b]11;x\x07y": true, "\x1bP1$r\x1b\\y": true,
 	} {
@@ -187,4 +187,52 @@ func TestAnswersOfTheTerminalAreNotTyped(t *testing.T) {
 	if f.TookTyped() {
 		t.Error("what a popup got counts as typed in the session")
 	}
+}
+
+// 1.2: a pause in the middle of a sequence changes nothing; without this a paste would never end, and no key of isolait's would
+// work again.
+func TestAPauseInsideASequence(t *testing.T) {
+	flushed := func(f *InputFilter, parts ...string) string {
+		var all []Event
+		for _, p := range parts {
+			all = append(all, f.Write([]byte(p))...)
+			all = append(all, f.Flush()...)
+		}
+		return render(all)
+	}
+	for _, l := range encodings[leader][1:] {
+		for cut := 3; cut < len(l); cut++ {
+			if got := flushed(NewInputFilter(0x1c), l[:cut], l[cut:]+"d"); got != "<detach>" {
+				t.Errorf("%q cut at %d: %s", l, cut, got)
+			}
+		}
+	}
+	for cut := 1; cut < len(pasteEnd); cut++ {
+		f := NewInputFilter(0x1c)
+		if got := flushed(f, "\x1b[200~x"+string(pasteEnd[:cut]), string(pasteEnd[cut:])+leader+"d"); got != "[D:x]<detach>" {
+			t.Errorf("end of a paste cut at %d: %s", cut, got)
+		}
+	}
+	if got := flushed(NewInputFilter(0x1c), "\x1b", "\x1b[", "a"); got != `[D:\x1b\x1b[a]` {
+		t.Errorf("Escape and Alt-[ are held: %s", got)
+	}
+}
+
+// clipboard-write 1.2: whatever a program prints, the clipboard gets only what clipText accepts, in isolait's own words.
+func FuzzClipboard(f *testing.F) {
+	f.Add([]byte("a\x1b]52;c;aGk=\x07b"), 3)
+	f.Add([]byte("\x1b]52;c;?\x1b\\"), 5)
+	f.Add([]byte("\x1b]8;;x\x1b]52;c;aGk\x07"), 9)
+	f.Fuzz(func(t *testing.T, in []byte, cut int) {
+		cut = max(0, min(cut, len(in)))
+		s := Sanitizer{Clipboard: func() bool { return true }}
+		out := bytes.Clone(s.Write(in[:cut]))
+		out = append(out, s.Write(in[cut:])...)
+		for _, p := range bytes.Split(out, []byte("\x1b]"))[1:] {
+			body, _, ended := bytes.Cut(p, []byte("\a"))
+			if !bytes.HasPrefix(p, []byte("8;")) && (!ended || !bytes.HasPrefix(body, []byte("52;c;")) || clipText(body) == nil) {
+				t.Fatalf("%q lets %q through", in, p)
+			}
+		}
+	})
 }

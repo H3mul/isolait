@@ -169,6 +169,9 @@ func screenOf(alt bool) int {
 	return 0
 }
 
+// Has says whether the agent has switched something on that belongs to one screen only.
+func (k Keys) Has(alt bool) bool { return len(k.kitty[screenOf(alt)]) > 0 || k.set[screenOf(alt)] != 0 }
+
 // On switches a fresh terminal, which shows the screen, to what the agent has there.
 func (k Keys) On(alt bool) string {
 	i, out := screenOf(alt), ""

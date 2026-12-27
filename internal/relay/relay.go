@@ -190,7 +190,11 @@ func (s *state) enterTerminal() func() {
 		s.closeLocked() // leave the overlay if the session ended while it was open
 		alt, keys := s.san.Modes().AltScreen, s.san.Modes().Keys
 		s.mu.Unlock()
-		seq := "\x1b[?2004l" // our own paste mode
+		seq := "\x1b[?2004l"        // our own paste mode
+		if !alt && keys.Has(true) { // a terminal keeps them for the next program with a full screen
+			seq += "\x1b[?1049h"
+			alt = true
+		}
 		if alt {
 			seq += keys.Off(true) + "\x1b[?1049l" // leave the agent's alternate screen
 		}

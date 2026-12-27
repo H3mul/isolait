@@ -63,7 +63,7 @@ func TestLeaderCommands(t *testing.T) {
 		{"arrow keys pass through", "\x1b[A\x1b[B", `[D:\x1b[A\x1b[B]`},
 		{"utf-8 passes through", "héllo", `[D:héllo]`},
 		{"stray end-of-paste marker is ordinary input", "\x1b[201~", `[D:\x1b[201~]`},
-		{"escape sequences that start like a marker", "\x1b[200x\x1b[20", `[D:\x1b[200x\x1b[20]`},
+		{"escape sequences that start like a marker", "\x1b[200x\x1b[20x", `[D:\x1b[200x\x1b[20x]`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

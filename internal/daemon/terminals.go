@@ -426,6 +426,8 @@ func (t *terminals) serveAgent(c *client, h attach.HelloMsg) {
 		on := modes.Keys.On(false)
 		if modes.AltScreen {
 			on += "\x1b[?1049h" + modes.Keys.On(true)
+		} else if modes.Keys.Has(true) {
+			on += "\x1b[?1049h" + modes.Keys.On(true) + "\x1b[?1049l"
 		}
 		if on != "" {
 			c.conn.Send(attach.Frame{Type: attach.Data, Payload: []byte(on)})
