@@ -706,9 +706,10 @@ one, add links or merges, or set a key that weakens isolation.
   of your own that a hook needs; add it to the declared part yourself.
 - **OpenCode:** `~/.config/opencode`, without the password of your own server.
 
-Transcripts, history, logs and logins stay in your home. Small files go to the declared part, so you can edit them or let
-chezmoi write them. Plugins, `node_modules`, MCP servers, files over 1 MiB and settings that seem to hold a key go only to the
-live home: `profile push` does not change them, and `profile reset` drops them unless you `--keep` them. The agent can read
+Transcripts, history, logs, logins and the MCP servers of single projects stay in your home. The network level of the new
+profile is `tool`, also when your global config opens more. Small files go to the declared part, so you can edit them or let
+chezmoi write them. Plugins, `node_modules`, MCP servers, files over 1 MiB and files that seem to hold a key go only to the
+live home; look through the declared part all the same before you publish it. `profile push` does not change them, and `profile reset` drops them unless you `--keep` them. The agent can read
 all of it. The programs your hooks and MCP servers call may be missing in the sandbox. For changes later, use
 `isolait profile edit` and `push`; `setup` refuses a profile that exists.
 

@@ -19,14 +19,18 @@ func setupHome(t *testing.T) string {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	files := map[string]string{
-		".claude.json":                                    `{"mcpServers": {"docs": {"command": "docs-mcp"}}, "projects": {"/secret/project": {}}, "oauthAccount": {"emailAddress": "me@example.com"}}`,
+		".claude.json":                                    `{"mcpServers": {"docs": {"command": "docs-mcp"}}, "projects": {"/secret/project": {"mcpServers": {"p": {}}}}, "oauthAccount": {"emailAddress": "me@example.com"}}`,
 		".claude/settings.json":                           `{"model": "opus", "hooks": {"Stop": []}, "permissions": {"deny": ["Bash(rm:*)"]}, "sandbox": {"enabled": true, "x": 1}}`,
 		".claude/CLAUDE.md":                               "be nice\n",
 		".claude/skills/one/SKILL.md":                     "one\n",
 		".claude/skills/one/auth.json":                    "LOGIN\n",
+		".claude/skills/one/server.key":                   "LOGIN\n",
 		".claude/plugins/installed_plugins.json":          `{"plugins": {}}`,
 		".claude/plugins/cache/m/p/1.0/plugin.json":       "{}",
 		".claude/plugins/cache/m/p/1.0/cacert.pem":        "a public certificate\n",
+		".claude/skills/one/.env":                         "K=1\n",
+		".claude/skills/one/conf.yaml":                    "authorization: x\n",
+		".claude/plugins/cache/m/p/1.0/auth.json":         "LOGIN\n",
 		".claude/plugins/known_marketplaces.json":         "{}",
 		".claude/.credentials.json":                       "LOGIN\n",
 		".claude/history.jsonl":                           "HISTORY\n",
@@ -50,7 +54,7 @@ func setupHome(t *testing.T) string {
 	}
 	for link, to := range map[string]string{
 		".claude/skills/linked": home + "/dev/linked", ".claude/skills/gone": "/nonexistent", ".claude/skills/loop": home + "/.claude/skills",
-		".claude/skills/stolen": home + "/.ssh", ".claude/plugins/cache/m/p/latest": "1.0", ".claude/plugins/cache/m/stolen": home + "/.ssh/key",
+		".claude/skills/stolen": home + "/.ssh", ".claude/plugins/cache/m/p/latest": "1.0", ".claude/plugins/cache/m/stolen": home + "/.ssh/key", ".claude/plugins/cache/m/hist": home + "/.claude/history.jsonl",
 	} {
 		if err := os.Symlink(to, filepath.Join(home, link)); err != nil {
 			t.Fatal(err)
@@ -95,7 +99,7 @@ func TestProfileSetupCopiesTheWholeSetupAndNothingElse(t *testing.T) {
 	d, base := testDeps(t)
 	cfg, state := base+"/cfg", base+"/state"
 	os.MkdirAll(cfg, 0o755)
-	os.WriteFile(cfg+"/config", []byte("# mine\negress = \"tool\"\n\n[limits]\n"), 0o644)
+	os.WriteFile(cfg+"/config", []byte("# mine\negress = \"internet\"\n\n[limits]\n"), 0o600)
 	before := listTree(t, home)
 
 	// Claude Code, OpenCode, git, prompts off, default profile, create
@@ -115,7 +119,7 @@ func TestProfileSetupCopiesTheWholeSetupAndNothingElse(t *testing.T) {
 		}
 	}
 	for _, f := range []string{".claude/plugins/installed_plugins.json", ".claude/plugins/known_marketplaces.json", ".claude/plugins/cache/m/p/latest/plugin.json",
-		".claude/plugins/cache/m/p/1.0/cacert.pem", ".config/opencode/node_modules/left-pad/index.js", ".config/opencode/provider.json", ".claude.json"} {
+		".claude/plugins/cache/m/p/1.0/cacert.pem", ".config/opencode/node_modules/left-pad/index.js", ".config/opencode/provider.json", ".claude.json", ".claude/skills/one/.env", ".claude/skills/one/conf.yaml"} {
 		if _, err := os.Stat(filepath.Join(lh, f)); err != nil {
 			t.Errorf("the live home lacks %s: %v", f, err)
 		}
@@ -131,7 +135,7 @@ func TestProfileSetupCopiesTheWholeSetupAndNothingElse(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(lh, ".claude.json")); !strings.Contains(string(b), "docs-mcp") {
 		t.Errorf("MCP servers: %s", b)
 	}
-	for _, want := range []string{"my-hooks", "history.jsonl", "service.json", "~/.gitconfig.local", "skills/gone (dangling link)", "skills/stolen (links to a credential", "skills/one/auth.json (looks like a credential)", "1 MCP servers", "network level: tool"} {
+	for _, want := range []string{"my-hooks", "history.jsonl", "service.json", "~/.gitconfig.local", "skills/gone (dangling link)", "skills/stolen (links to a credential", "skills/one/auth.json (looks like a credential)", "1 MCP servers", "1 MCP servers that you set up for single projects", "m/hist (links to history", "network level: tool"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the plan does not say %q:\n%s", want, out)
 		}
@@ -157,11 +161,14 @@ func TestProfileSetupCopiesTheWholeSetupAndNothingElse(t *testing.T) {
 	if n, err := exec.Command("git", "config", "--file", filepath.Join(lh, ".gitconfig"), "user.name").Output(); err != nil || strings.TrimSpace(string(n)) != "Made Up" {
 		t.Errorf("git name in the live home: %q %v", n, err)
 	}
-	if b, _ := os.ReadFile(profile.ProfileToml(cfg, "work")); !strings.Contains(string(b), `egress_deny = ["mcp-proxy.anthropic.com"]`) || strings.Contains(string(b), "egress =") {
+	if b, _ := os.ReadFile(profile.ProfileToml(cfg, "work")); !strings.Contains(string(b), `egress_deny = ["mcp-proxy.anthropic.com"]`) || !strings.Contains(string(b), `egress = "tool"`) {
 		t.Errorf("profile.toml: %s", b)
 	}
-	if b, _ := os.ReadFile(cfg + "/config"); string(b) != "profile = \"work\"\n# mine\negress = \"tool\"\n\n[limits]\n" {
+	if b, _ := os.ReadFile(cfg + "/config"); string(b) != "profile = \"work\"\n# mine\negress = \"internet\"\n\n[limits]\n" {
 		t.Errorf("global config: %q", b)
+	}
+	if fi, _ := os.Stat(cfg + "/config"); fi.Mode().Perm() != 0o600 {
+		t.Errorf("the mode of the global config changed: %v", fi.Mode())
 	}
 	diff, err := run(t, d, "profile", "diff", "work")
 	if err != nil || strings.Contains(diff, "conflict") || strings.Contains(diff, "live-only") || strings.Contains(diff, "create") || strings.Contains(diff, "update") {
