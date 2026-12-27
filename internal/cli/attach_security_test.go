@@ -171,14 +171,22 @@ func TestStartAttachDetachReattachExit(t *testing.T) {
 	// output the agent writes is sanitized before the user's terminal sees it
 	p.type_("printf '\\033]52;c;aGk=\\007visible-text\\n'\r")
 	p.waitFor("visible-text")
-	if strings.Contains(p.shown.String(), "\x1b]52") {
-		t.Error("an OSC 52 clipboard write from the agent reached the terminal")
+	if !strings.Contains(p.shown.String(), "\x1b]52;c;aGk=\a") {
+		t.Error("the clipboard is not set right after a key")
 	}
-	p.type_(leaderDetach)
+	p.type_("printf '\\033]52;c;?\\007\\033[>5unothing-read\\n'\r")
+	p.waitFor("nothing-read")
+	if strings.Contains(p.shown.String(), "\x1b]52;c;?") {
+		t.Error("a query that reads the clipboard reached the terminal")
+	}
+	p.type_("\x1b[92;5u\x1b[100u") // leader, d in the encoding that is on now
 	if code := p.exitCode(); code != 0 {
 		t.Fatalf("detach exit status %d", code)
 	}
 	p.waitFor("[detached from ")
+	if !strings.Contains(p.shown.String(), "\x1b[<1u") {
+		t.Error("the user's shell keeps the key encoding of the agent")
+	}
 
 	out, err := e.plain("list")
 	if err != nil || !strings.Contains(out, "detached") {
@@ -189,6 +197,9 @@ func TestStartAttachDetachReattachExit(t *testing.T) {
 	p2 := e.onPTY("attach")
 	p2.type_("echo r\"\"esult mark=$MARK en\"\"d\r")
 	p2.waitFor("result mark=survived end")
+	if !strings.Contains(p2.shown.String(), "\x1b[>5u") {
+		t.Error("the agent does not get its key encoding back")
+	}
 	if out, _ := e.plain("status"); !strings.Contains(out, "attached") {
 		t.Errorf("status while attached:\n%s", out)
 	}
@@ -204,6 +215,21 @@ func TestStartAttachDetachReattachExit(t *testing.T) {
 	if out, err := e.plain("attach"); err == nil || !strings.Contains(out, "no sessions running") {
 		t.Errorf("attach after the end: %v\n%s", err, out)
 	}
+}
+
+// clipboard-write 1.4: the setting holds for the session, wherever it is attached from.
+func TestClipboardOff(t *testing.T) {
+	e := newE2E(t)
+	os.MkdirAll(e.at("cfg/isolait"), 0o755)
+	os.WriteFile(e.at("cfg/isolait/config"), []byte("clipboard = false\n"), 0o600)
+	p := e.onPTY("start", "sh")
+	p.type_("printf '\\033]52;c;aGk=\\007visible-text\\n'\r")
+	p.waitFor("visible-text")
+	if strings.Contains(p.shown.String(), "\x1b]52") {
+		t.Error("set although it is off")
+	}
+	p.type_("exit\r")
+	p.exitCode()
 }
 
 func TestAlternateScreenAndTerminalRestoreAcrossDetach(t *testing.T) {

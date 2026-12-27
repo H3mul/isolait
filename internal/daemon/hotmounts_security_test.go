@@ -90,16 +90,16 @@ func TestHotMountRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, tc := range map[string]struct{ src, as, want string }{
-		"duplicate name":      {good, "good", "already exists"},
-		"starting name":       {good, "proj", "already exists"},
-		"bad name":            {good, "../x", "invalid mount name"},
-		"state dir":           {e.state, "s", "refusing"},
-		"runtime dir":         {e.base, "r", "refusing"},
-		"parent of runtime":   {filepath.Dir(e.base), "p", "refusing"},
-		"root":                {"/", "root", "refusing"},
-		"missing":             {filepath.Join(e.base, "nope"), "n", "no such file"},
-		"file, not directory": {filepath.Join(good, ".isolait", "config"), "f", "directory"},
-		"relative path":       {"relative/dir", "rel", "absolute"},
+		"duplicate name":    {good, "good", "already exists"},
+		"starting name":     {good, "proj", "already exists"},
+		"bad name":          {good, "../x", "invalid mount name"},
+		"state dir":         {e.state, "s", "refusing"},
+		"runtime dir":       {e.base, "r", "refusing"},
+		"parent of runtime": {filepath.Dir(e.base), "p", "refusing"},
+		"root":              {"/", "root", "refusing"},
+		"missing":           {filepath.Join(e.base, "nope"), "n", "no such file"},
+		"a file, writable":  {filepath.Join(good, ".isolait", "config"), "f", "read-only"},
+		"relative path":     {"relative/dir", "rel", "absolute"},
 	} {
 		_, err := AddMount(e.base, spec.ID, tc.src, tc.as, false)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -168,5 +168,50 @@ func TestUnplannedMountIsRolledBack(t *testing.T) {
 	}
 	if st, _ := Query(e.base, spec.ID); len(st.Mounts) != 1 {
 		t.Fatalf("plan kept the rolled-back mount: %+v", st.Mounts)
+	}
+}
+
+// request-mounts 1.1, 1.3: one file, always read-only, and only the one that the user was shown.
+func TestMountOfOneFile(t *testing.T) {
+	e, spec, run := hotSession(t, nil)
+	d := extraDir(t, e, "docs", map[string]string{"a.txt": "first"})
+	f := filepath.Join(d, "a.txt")
+	if _, err := AddMount(e.base, spec.ID, f, "", false); err == nil {
+		t.Error("a file was mounted writable")
+	}
+	if _, err := AddMount(e.base, spec.ID, "/dev/null", "", true); err == nil {
+		t.Error("a device was mounted")
+	}
+	mi, err := AddMount(e.base, spec.ID, f, "", true)
+	if err != nil || mi.Path != "/workspaces/a.txt" {
+		t.Fatalf("%+v %v", mi, err)
+	}
+	if _, err := AddMount(e.base, spec.ID, f, "", true); err == nil {
+		t.Error("the same name twice")
+	}
+	if out := run("cat /workspaces/a.txt; echo x > /workspaces/a.txt; rm -f /workspaces/a.txt; mv /workspaces/a.txt /workspaces/b"); !strings.Contains(out, "first") || strings.Count(out, "Read-only file system")+strings.Count(out, "busy") < 2 {
+		t.Errorf("%s", out)
+	}
+	os.WriteFile(f+".new", []byte("second\n"), 0o644) // as an editor saves
+	os.Rename(f+".new", f)
+	if out := run("cat /workspaces/a.txt"); !strings.Contains(out, "first") {
+		t.Errorf("the docs say that the session keeps the old file: %s", out)
+	}
+	if err := RemoveMount(e.base, spec.ID, "a.txt", false); err != nil {
+		t.Fatal(err)
+	}
+	if out := run("ls /workspaces"); strings.Contains(out, "a.txt") {
+		t.Errorf("still there: %s", out)
+	}
+	if _, err := AddMount(e.base, spec.ID, f, "", true); err != nil {
+		t.Fatal(err)
+	}
+	if out := run("cat /workspaces/a.txt"); !strings.Contains(out, "second") {
+		t.Errorf("mounted again: %s", out)
+	}
+	for _, p := range []string{f, d} {
+		if _, err := AddShown(e.base, spec.ID, p, "other", true, "1:1"); err == nil || !strings.Contains(err.Error(), "not the file or folder") {
+			t.Errorf("%s: another file than the one shown: %v", p, err)
+		}
 	}
 }

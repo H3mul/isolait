@@ -405,7 +405,7 @@ func startCmd(d deps) *cobra.Command {
 			if sd, err := exec.LookPath("systemd-run"); err == nil {
 				spec.SystemdRun = sd
 			}
-			spec.Leader, spec.NoAgentNotes, spec.Requests = res.Config.Leader, !res.Config.AgentNotes, res.Config.AgentRequests
+			spec.Leader, spec.NoAgentNotes, spec.Requests, spec.NoClipboard = res.Config.Leader, !res.Config.AgentNotes, res.Config.AgentRequests, !res.Config.Clipboard
 			spec.GuardFiles, spec.GuardOpen = res.Config.GuardFiles, res.Config.GuardOpen
 			if git, err := exec.LookPath("git"); err == nil {
 				spec.Git = git
@@ -439,7 +439,7 @@ func startCmd(d deps) *cobra.Command {
 				fmt.Fprintf(cmd.ErrOrStderr(), "held in the sandbox, not on the host: %s (isolait allow write DIR lets one out)\n", printable(strings.Join(st.Guard.Held, ", ")))
 			}
 			for _, m := range res.Config.Mounts {
-				if _, err := addMount(cmd, p, base, id, m); err != nil {
+				if _, err := addMount(cmd, p, base, id, m, ""); err != nil {
 					fmt.Fprintf(stderr, "warning: %s is not mounted: %s\n", printable(m.Path), printable(err.Error()))
 				}
 			}
@@ -671,10 +671,12 @@ func humanBytes(n uint64) string {
 }
 
 func mountCmd(d deps) *cobra.Command {
-	var ro bool
+	var ro, rw bool
 	var as string
 	cmd := &cobra.Command{
-		Use: "mount [--ro] [--as name] <dir>", Short: "Mount a host directory into the running session at /workspaces/<name>", Args: cobra.ExactArgs(1),
+		Use: "mount [--ro] [--as name] <dir|file>", Short: "Mount a host directory, or one file, into the running session at /workspaces/<name>", Args: cobra.ExactArgs(1),
+		Long: "Mounts a directory at /workspaces/<name>, writable unless --ro is given, or a single file, always read-only. A program that\n" +
+			"replaces the file on the host, as many editors do, leaves the session with the old one: unmount it and mount it again.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			base, id, err := target(cmd, d, nil)
 			if err != nil {
@@ -688,7 +690,13 @@ func mountCmd(d deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			mi, err := addMount(cmd, p, base, id, config.Mount{Path: src, RO: ro, As: as})
+			if fi, err := os.Stat(src); err == nil && !fi.IsDir() {
+				if rw {
+					return errors.New("a single file is mounted read-only; mount its directory to write to it")
+				}
+				ro = true
+			}
+			mi, err := addMount(cmd, p, base, id, config.Mount{Path: src, RO: ro, As: as}, "")
 			if err != nil {
 				return err
 			}
@@ -699,15 +707,20 @@ func mountCmd(d deps) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&ro, "ro", false, "mount read-only")
-	cmd.Flags().StringVar(&as, "as", "", "name under /workspaces (default: the directory's name)")
+	cmd.Flags().BoolVar(&rw, "rw", false, "mount writable (the default for a directory)")
+	cmd.MarkFlagsMutuallyExclusive("ro", "rw")
+	cmd.Flags().StringVar(&as, "as", "", "name under /workspaces (default: the name of the directory or file)")
 	return withSave(cmd)
 }
 
-// addMount adds a directory to a running session, with a record for review, a snapshot and held folders of its own.
-func addMount(cmd *cobra.Command, p config.Paths, base, id string, m config.Mount) (daemon.MountInfo, error) {
-	if _, err := os.Stat(m.Path); err != nil {
+// addMount adds a directory to a running session, with a record for review, a snapshot and held folders of its own. same is
+// for one that the user was shown, see daemon.AddShown.
+func addMount(cmd *cobra.Command, p config.Paths, base, id string, m config.Mount, same string) (daemon.MountInfo, error) {
+	fi, err := os.Stat(m.Path)
+	if err != nil {
 		return daemon.MountInfo{}, err
 	}
+	m.RO = m.RO || !fi.IsDir()
 	var hold daemon.Hold
 	if !m.RO {
 		st, err := daemon.Query(base, id)
@@ -726,7 +739,7 @@ func addMount(cmd *cobra.Command, p config.Paths, base, id string, m config.Moun
 			fmt.Fprintln(cmd.ErrOrStderr(), "warning:", printable(n))
 		}
 	}
-	mi, err := daemon.AddMount(base, id, m.Path, m.As, m.RO, hold)
+	mi, err := daemon.AddShown(base, id, m.Path, m.As, m.RO, same, hold)
 	for _, n := range mi.Notes {
 		fmt.Fprintln(cmd.ErrOrStderr(), "warning:", printable(n))
 	}
@@ -1002,11 +1015,10 @@ func egressChangeCmd(d deps, verb string) *cobra.Command {
 					switch {
 					case !isEntry:
 						saveLevel(s, others, st.Level)
-					case verb == "allow" && slices.Contains(others.Deny, entry):
-						s.EgressDeny = without(s.EgressDeny, []string{entry})
-						fmt.Fprintf(w, "warning: %s is not saved: another file of yours denies it, and a denial wins\n", entry)
 					case verb == "allow":
-						saveAllow(s, others, entry)
+						if !saveAllow(s, others, entry) {
+							fmt.Fprintf(w, "warning: %s is not saved: another file of yours denies it, and a denial wins\n", entry)
+						}
 					default:
 						saveDeny(s, others, entry, false)
 					}

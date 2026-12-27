@@ -3,6 +3,7 @@ package term
 import (
 	"bytes"
 	"math/rand"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -159,7 +160,7 @@ func TestSplitReadsGiveTheSameOutput(t *testing.T) {
 			var s Sanitizer
 			got := string(s.Write([]byte(in[:cut])))
 			got += string(s.Write([]byte(in[cut:])))
-			if got != want || s.Modes() != wantModes {
+			if got != want || !reflect.DeepEqual(s.Modes(), wantModes) {
 				t.Fatalf("input %q split at %d:\n got %q %+v\nwant %q %+v", in, cut, got, s.Modes(), want, wantModes)
 			}
 		}

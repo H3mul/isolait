@@ -21,9 +21,20 @@ var (
 
 const minCols = 34 // narrower, the two answers do not fit
 
-// boxLines frames text, which may be styled, for a terminal of cols columns.
-func boxLines(text string, cols int) []string {
-	return strings.Split(boxStyle.Width(min(cols, 100)).Render(text), "\n")
+// The headings of the boxes.
+const (
+	headAsk    = "isolait session permission request"
+	headResult = "isolait"
+)
+
+// boxLines frames text, which may be styled, for a terminal of cols columns, with head in the upper border.
+func boxLines(head, text string, cols int) []string {
+	w := min(cols, 100)
+	b := strings.Split(boxStyle.Width(w).Render(text), "\n")
+	edge := lipgloss.NewStyle().Foreground(lipgloss.Yellow)
+	head = ansi.Truncate(head, w-6, "…")
+	b[0] = edge.Render("╭─ ") + boldStyle.Render(head) + edge.Render(" "+strings.Repeat("─", w-5-ansi.StringWidth(head))+"╮")
+	return b
 }
 
 // plain makes text safe to draw: no control characters and no invisible marks, some of which turn the text around.
@@ -36,77 +47,134 @@ func plain(s string) string {
 	}, s)
 }
 
-// popup is a question on the screen. It ignores every key until guard has passed since it appeared. Then the user picks
-// an answer and confirms it; at first none is picked.
+// popup is a question on the screen. It ignores every key until guard has passed since it appeared. Then one key answers,
+// if nothing else is typed for a moment before and after it, or the user picks an answer with the arrow keys and confirms
+// it with Enter; at first none is picked.
 type popup struct {
 	q     attach.Question
 	since time.Time
 	guard time.Duration
-	pick  pick
+
+	pick   pick
+	picked time.Time // when
+	alone  bool      // one key picked it: it is the answer when nothing follows
+	last   time.Time // the last key of any kind
+	tail   []byte    // the start of a sequence, in case the rest comes late
 }
 
 type pick int
 
 const (
 	undecided pick = iota
-	refuse
+	deny
 	allow
 )
 
-// feed applies keyboard bytes: the arrow keys and Tab pick, Enter confirms. Everything else does nothing.
-// Enter confirms only what an earlier read picked: a terminal without paste markers hands over a paste in one piece.
+const (
+	aloneFor   = 500 * time.Millisecond // before and after a key that answers by itself
+	enterAfter = 50 * time.Millisecond  // sooner than this after the arrow key, Enter is part of a paste
+)
+
+// feed applies the keyboard bytes that were read at now. Several calls with the same now are one read.
 func (p *popup) feed(b []byte, now time.Time) (answered, yes bool) {
-	if now.Sub(p.since) < p.guard {
-		return false, false
+	if len(p.tail) > 0 && len(b) > 0 && now.Sub(p.last) < aloneFor && (len(p.tail) > 1 || b[0] == '[' || b[0] == 'O') {
+		b = append(p.tail, b...) // an arrow key in two pieces is no Escape
+		p.last = time.Time{}
 	}
-	picked := false // in this read
+	p.tail = nil
 	for len(b) > 0 {
-		key, n := nextKey(b)
+		k, n := nextKey(b)
+		if k == keyPart || k == keyEscape {
+			p.tail = append([]byte(nil), b[:n]...)
+		}
 		b = b[n:]
-		picked = picked || key == keyLeft || key == keyRight || key == keyTab
-		switch key {
+		if k == keyNone {
+			continue
+		}
+		before := p.last
+		p.last = now
+		if now.Sub(p.since) < p.guard {
+			continue
+		}
+		was, at, single := p.pick, p.picked, p.alone
+		p.pick, p.picked, p.alone = undecided, now, false
+		switch k {
 		case keyLeft:
-			p.pick = refuse
+			p.pick = deny
 		case keyRight:
 			p.pick = allow
 		case keyTab:
-			if p.pick == refuse {
+			if p.pick = deny; was == deny {
 				p.pick = allow
-			} else {
-				p.pick = refuse
 			}
 		case keyEnter:
-			if p.pick != undecided && !picked {
-				return true, p.pick == allow
+			if was != undecided && !single && now.Sub(at) >= enterAfter {
+				return true, was == allow
+			}
+		case keyDeny, keyEscape, keyAllow:
+			if now.Sub(before) >= aloneFor {
+				p.alone, p.pick = true, deny
+				if k == keyAllow {
+					p.pick = allow
+				}
 			}
 		}
 	}
 	return false, false
 }
 
+// settled says whether a key that answers by itself has stood alone for long enough.
+func (p *popup) settled(now time.Time) (answered, yes bool) {
+	return p.alone && now.Sub(p.picked) >= aloneFor, p.pick == allow
+}
+
 type key int
 
 const (
 	keyOther key = iota
+	keyNone      // nothing that was typed: the mouse, a key that is released, a report of the terminal
+	keyPart      // the start of a sequence
 	keyLeft
 	keyRight
 	keyTab
 	keyEnter
+	keyEscape
+	keyDeny
+	keyAllow
 )
 
-// nextKey reads one key from b, also in the forms that a terminal uses when the agent asked for other key codes, and
-// says how many bytes it takes. A key that is released is no key.
+// nextKey reads one key from b, which the input filter has turned into what a plain terminal sends, and says how many
+// bytes it takes.
 func nextKey(b []byte) (key, int) {
-	switch {
-	case b[0] == '\r' || b[0] == '\n':
+	switch b[0] {
+	case '\r', '\n':
 		return keyEnter, 1
-	case b[0] == '\t':
+	case '\t':
 		return keyTab, 1
-	case b[0] != 0x1b || len(b) == 1:
+	case '1', 'n', 'N':
+		return keyDeny, 1
+	case '2', 'y', 'Y':
+		return keyAllow, 1
+	case 0x1b:
+	default:
 		return keyOther, 1
-	case b[1] == 'O' && len(b) > 2:
+	}
+	switch {
+	case len(b) == 1:
+		return keyEscape, 1
+	case b[1] == 'O' && len(b) > 2: // arrows in application mode, and the keypad
+		switch b[2] {
+		case 'M':
+			return keyEnter, 3
+		case 'q':
+			return keyDeny, 3
+		case 'r':
+			return keyAllow, 3
+		}
 		return arrow(b[2]), 3
-	case b[1] != '[':
+	case b[1] == 'O' || b[1] == '[' && len(b) == 2:
+		return keyPart, 2
+	case b[1] != '[': // Alt with a key
 		return keyOther, 2
 	}
 	i := 2
@@ -114,19 +182,15 @@ func nextKey(b []byte) (key, int) {
 		i++
 	}
 	if i == len(b) {
-		return keyOther, i
+		return keyPart, i
 	}
 	params, final := string(b[2:i]), b[i]
-	code, mods, _ := strings.Cut(params, ";")
+	_, mods, _ := strings.Cut(params, ";")
 	switch {
-	case strings.HasSuffix(mods, ":3"): // the key was released
-		return keyOther, i + 1
-	case final == 'u' && code == "13":
-		return keyEnter, i + 1
-	case final == 'u' && code == "9":
-		return keyTab, i + 1
-	case final == 'u' || strings.HasPrefix(params, "<"): // another key, or the mouse
-		return keyOther, i + 1
+	case strings.HasSuffix(mods, ":3"), strings.HasPrefix(params, "<"), strings.HasPrefix(params, "?"), final == 'I', final == 'O', final == 'R':
+		return keyNone, i + 1
+	case final == 'M' && params == "": // the mouse in its old form: three bytes follow
+		return keyNone, min(i+4, len(b))
 	}
 	return arrow(final), i + 1
 }
@@ -141,34 +205,39 @@ func arrow(b byte) key {
 	return keyOther
 }
 
-// box draws the question. It is nil when the terminal is too small for the title and the two answers; the explanation is
-// cut first.
+// box draws the question. It is nil when the terminal is too small for what a yes does and the two answers. The settings
+// are left out first, then the hint.
 func (p *popup) box(cols, rows int, now time.Time) []string {
 	if cols < minCols {
 		return nil
 	}
-	refuseB, allowB := "[ Refuse ]", "[ Allow ]"
-	hint := "←/→ picks, Enter confirms"
+	denyB, allowB := "[ Deny (n) ]", "[ Allow (y) ]"
+	hint := "Esc denies · ←/→ and Enter work too"
 	if left := p.guard - now.Sub(p.since); left > 0 {
-		refuseB, allowB = dimStyle.Render(refuseB), dimStyle.Render(allowB)
+		denyB, allowB = dimStyle.Render(denyB), dimStyle.Render(allowB)
 		hint = fmt.Sprintf("keys work in %d s", (left+time.Second-1)/time.Second)
 	}
 	switch p.pick {
-	case refuse:
-		refuseB = barStyle.Render(refuseB)
+	case deny:
+		denyB = barStyle.Render(denyB)
 	case allow:
 		allowB = barStyle.Render(allowB)
 	}
-	title, answers := boldStyle.Render(plain(p.q.Title)), refuseB+"  "+allowB+"  "+dimStyle.Render(hint)
-	for n := len(p.q.Lines); n >= 0; n-- {
-		text := title
-		for _, l := range p.q.Lines[:n] {
-			text += "\n" + plain(l)
+	head := boldStyle.Render(plain(p.q.Title))
+	for _, l := range p.q.Lines {
+		head += "\n" + plain(l)
+	}
+	saved := ""
+	if len(p.q.Saved) > 0 {
+		saved = "\n\n" + dimStyle.Render("with --save:")
+		for _, l := range p.q.Saved {
+			saved += "\n" + plain(l)
 		}
-		if n < len(p.q.Lines) {
-			text += "\n" + dimStyle.Render("… make the terminal larger to read all of it")
-		}
-		if b := boxLines(text+"\n\n"+answers, cols); len(b) <= rows {
+	}
+	answers := "\n\n" + denyB + "  " + allowB
+	hint = "\n" + dimStyle.Render(hint)
+	for _, text := range []string{head + saved + answers + hint, head + answers + hint, head + answers} {
+		if b := boxLines(headAsk, text, cols); len(b) <= rows {
 			return b
 		}
 	}
@@ -195,5 +264,5 @@ func resultLines(text string, cols, rows int) []string {
 	if n := len(lines); n > room {
 		lines = append(lines[:room-1], dimStyle.Render(fmt.Sprintf("… %d more; run it in a shell to read all of it", n-room+1)))
 	}
-	return boxLines(strings.Join(lines, "\n")+"\n"+dimStyle.Render("press a key to close"), cols)
+	return boxLines(headResult, strings.Join(lines, "\n")+"\n"+dimStyle.Render("press a key to close"), cols)
 }

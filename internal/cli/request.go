@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/H3mul/isolait/internal/agentenv"
@@ -18,12 +20,14 @@ import (
 
 // requestCmd is for the agent: it asks the user for one change of the session and waits for the answer.
 func requestCmd() *cobra.Command {
-	return &cobra.Command{
-		Use: "request port|host|write TARGET", Short: "Inside a session: ask the user for one port, one host name or one held folder", Args: cobra.ExactArgs(2),
+	var rw bool
+	c := &cobra.Command{
+		Use: "request port|host|write|mount TARGET", Short: "Inside a session: ask the user for one port, one host name, one held folder, or one file or folder of the machine", Args: cobra.ExactArgs(2),
 		Long: "Shows the user a question in the session's terminal and waits up to a minute for the answer. The user sees what you ask\n" +
 			"for, not why: say that in the chat. Exits 0 when it is granted, 77 when the user refused, 75 when nobody answered or\n" +
-			"cannot be asked now, and 1 when it cannot be requested or failed. A grant holds until the session ends.",
-		Example: "  isolait request port 3000\n  isolait request host docs.example.com\n  isolait request write dist",
+			"cannot be asked now, and 1 when it cannot be requested or failed. A grant holds until the session ends.\n" +
+			"mount takes a path of the user's machine and prints where it is in the sandbox. It is read-only without --rw.",
+		Example: "  isolait request port 3000\n  isolait request host docs.example.com\n  isolait request write dist\n  isolait request mount ~/dev/shared-lib",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dir := os.Getenv("ISOLAIT_ENV")
 			if dir == "" {
@@ -34,6 +38,14 @@ func requestCmd() *cobra.Command {
 				return err
 			}
 			kind, target := args[0], args[1]
+			if rw && kind != "mount" {
+				return errors.New("--rw is for mount")
+			}
+			if kind == "mount" { // where a link in here leads means nothing on the host
+				if target, err = filepath.Abs(target); err != nil {
+					return err
+				}
+			}
 			if kind == "write" { // a relative path or a link means something only in here
 				a, err := p.Check("path", target, true)
 				if err != nil {
@@ -53,7 +65,7 @@ func requestCmd() *cobra.Command {
 				return nil
 			}
 			if !p.Requests {
-				check := map[string]string{"write": "path"}[kind]
+				check := map[string]string{"write": "path", "mount": "path"}[kind]
 				if check == "" {
 					check = kind
 				}
@@ -72,7 +84,7 @@ func requestCmd() *cobra.Command {
 			signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 			stop := make(chan struct{})
 			go func() { <-sig; close(stop) }()
-			res, err := toolwire.Run(sandbox.StandInDir+"/.sock", toolwire.Request{Ask: &toolwire.Ask{Kind: kind, Target: target}},
+			res, err := toolwire.Run(sandbox.StandInDir+"/.sock", toolwire.Request{Ask: &toolwire.Ask{Kind: kind, Target: target, RW: rw}},
 				[]*os.File{os.Stdin, os.Stdout, os.Stderr}, nil, stop)
 			if err != nil {
 				return fmt.Errorf("the user could not be asked: %w", err)
@@ -80,6 +92,8 @@ func requestCmd() *cobra.Command {
 			return say(res.Code, res.Text)
 		},
 	}
+	c.Flags().BoolVar(&rw, "rw", false, "mount: ask for a writable folder")
+	return c
 }
 
 // approveRequest answers the question that waits, from another terminal than the session's own.
@@ -90,6 +104,9 @@ func approveRequest(cmd *cobra.Command, d deps, base, id string, no bool) error 
 	}
 	if q == nil {
 		return fmt.Errorf("no question is waiting in session %s", id)
+	}
+	if command, ok := strings.CutPrefix(q.Title, "isolait "); ok { // here it needs the session
+		q.Title = "isolait --sid " + id + " " + command
 	}
 	if !no {
 		if d.prompt {
@@ -111,9 +128,9 @@ func approveRequest(cmd *cobra.Command, d deps, base, id string, no bool) error 
 	if err := daemon.AnswerQuestion(base, id, q.ID, !no); err != nil {
 		return err
 	}
-	word := "approved"
+	word := "allowed"
 	if no {
-		word = "refused"
+		word = "denied"
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", word, printable(q.Title))
 	return nil

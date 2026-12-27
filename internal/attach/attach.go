@@ -69,8 +69,9 @@ const AskGuard = 5 * time.Second
 // was checked before.
 type Question struct {
 	ID    string   `json:"id"`
-	Title string   `json:"title"`           // what a yes does
-	Lines []string `json:"lines,omitempty"` // what it means
+	Title string   `json:"title"`           // the command that does the same
+	Lines []string `json:"lines,omitempty"` // what the command does not say; always shown
+	Saved []string `json:"saved,omitempty"` // how the saved settings would differ with --save
 }
 
 // AnswerMsg answers the question ID.

@@ -39,7 +39,8 @@ type Spec struct {
 	AllowUserns        bool
 	Leader             string // the leader key as configured, for the commands the agent is told
 	NoAgentNotes       bool   // agent_notes = false: no instructions for agents under /etc
-	Requests           bool   // agent_requests: the agent may ask the user for a port, a host name or a held folder
+	Requests           bool   // agent_requests: the agent may ask the user for a port, a host name, a held folder, or a file or folder
+	NoClipboard        bool   // clipboard = false: nothing in the sandbox sets the clipboard
 	HostHome           string
 	HostPath           string
 	User               string
@@ -110,6 +111,7 @@ type Status struct {
 	Egress         EgressStatus   `json:"egress"`             // the egress policy now, and the changes since start
 	Tools          []ToolStatus   `json:"tools,omitempty"`    // the secret tools that are allowed
 	RequestsWanted bool           `json:"requests_wanted"`    // agent_requests
+	NoClipboard    bool           `json:"no_clipboard"`       // clipboard = false
 	Requests       string         `json:"requests"`           // whether the agent may ask the user: on, or why not
 	Refusals       []netd.Refusal `json:"refusals,omitempty"` // the most recent names and addresses the policy refused
 	Network        string         `json:"network"`            // up, or down with the reason

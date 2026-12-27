@@ -5,15 +5,21 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/H3mul/isolait/internal/agentenv"
+	"github.com/H3mul/isolait/internal/attach"
+	"github.com/H3mul/isolait/internal/config"
 	"github.com/H3mul/isolait/internal/daemon"
+	"github.com/H3mul/isolait/internal/mounts"
+	"github.com/H3mul/isolait/internal/profile"
 	"github.com/H3mul/isolait/internal/toolwire"
 )
 
-// The agent may ask the user for one port, one host name or one held folder. It only names it: the question is written
+// The agent may ask the user for one port, one host name, one held folder, or one file or folder of the machine. It only names it: the question is written
 // here, and a yes runs the code of the typed command.
 
 const maxNoes = 3 // after so many refusals the agent may not ask in this session any more
@@ -22,10 +28,11 @@ var requestWait = time.Minute // how long a question waits for the user; shorter
 
 // change is what a request would do.
 type change struct {
-	name        string // such as "port 3000": what the user refused is not asked again
-	title, text string // for the user
-	fix         string // the command that the user can type
-	do          func() toolwire.Result
+	name  string   // such as "port 3000": what the user refused is not asked again
+	lines []string // for the user: what the command does not say
+	saved []string // the same change in the saved settings
+	fix   string   // the command that the user can type, which is what the question shows
+	do    func() toolwire.Result
 }
 
 // requests is what the user said to the agent's requests so far.
@@ -33,11 +40,13 @@ type requests struct {
 	on      bool
 	refused map[string]bool
 	noes    int
+	missed  int       // questions in a row without an answer
 	away    time.Time // until then nobody is asked
 }
 
 const (
 	goOn   = "Go on with other work and say what is left."
+	again  = "Go on with other work, and ask again if you still need it."
 	typeIt = " The user can still type: isolait %s"
 )
 
@@ -52,23 +61,32 @@ func (k *Keeper) refusal(c *change) *toolwire.Result {
 	case q.noes >= maxNoes:
 		r = toolwire.Refused(statusRefused, "the user refused %d requests, so none is shown any more in this session. "+goOn+typeIt, q.noes, c.fix)
 	case k.h.now().Before(q.away):
-		r = toolwire.Refused(statusAway, "refused: the user is away and was asked a short time ago. "+goOn+typeIt, c.fix)
+		r = toolwire.Refused(statusAway, "refused: the last question had no answer. "+notBefore(q.away.Sub(k.h.now()))+goOn+typeIt, c.fix)
 	default:
 		return nil
 	}
 	return &r
 }
 
+// notBefore says how long a pause lasts.
+func notBefore(left time.Duration) string {
+	return fmt.Sprintf("Nothing is asked for the next %d minutes. ", int((left+time.Minute-1)/time.Minute))
+}
+
 // request is one request of the agent. gone closes when its command has ended.
 func (k *Keeper) request(a toolwire.Ask, gone <-chan struct{}) toolwire.Result {
 	finish := func(decision string, r toolwire.Result) toolwire.Result {
-		k.h.log(entry{Tool: "request", Args: []string{a.Kind, a.Target}, Decision: decision, Exit: r.Code})
+		args := []string{a.Kind, a.Target}
+		if a.RW {
+			args = append(args, "--rw")
+		}
+		k.h.log(entry{Tool: "request", Args: args, Decision: decision, Exit: r.Code})
 		return r
 	}
 	if !k.requests.on {
 		return toolwire.Refused(1, "requests are off in this session; `isolait whoami check` has the command for the user")
 	}
-	c, r := k.h.look(a.Kind, a.Target)
+	c, r := k.h.look(a)
 	if c == nil {
 		return finish("not asked", r)
 	}
@@ -93,25 +111,33 @@ func (k *Keeper) request(a toolwire.Ask, gone <-chan struct{}) toolwire.Result {
 		}
 		cancel()
 	}()
-	ans := k.shown(ctx, c.title, c.text)
+	ans := k.shown(ctx, attach.Question{Title: "isolait " + c.fix, Lines: c.lines, Saved: c.saved})
+	early := false // the command was ended while the question was open
 	select {
 	case <-gone: // nobody waits for it any more, so a yes in this moment grants nothing
-		ans = unanswered
+		ans, early = unanswered, true
 	default:
 	}
 	cancel()
 	<-k.turn
 
 	k.mu.Lock()
-	switch q := &k.requests; {
+	q := &k.requests
+	switch {
 	case k.ended:
 		ans = unanswered
 	case ans == no:
 		q.refused[c.name] = true
 		q.noes++
-	case ans == unanswered: // also when the command was ended: starting it again must not ring the bell again
-		q.away = k.h.now().Add(awayPause)
+		q.missed = 0
+	case ans == yes:
+		q.missed = 0
+	default:
+		if q.missed++; early || q.missed >= maxAway { // early: else the agent could flash questions that nobody can read
+			q.away = k.h.now().Add(awayPause)
+		}
 	}
+	paused := q.away.Sub(k.h.now())
 	k.mu.Unlock()
 	switch ans {
 	case yes:
@@ -127,24 +153,29 @@ func (k *Keeper) request(a toolwire.Ask, gone <-chan struct{}) toolwire.Result {
 	case no:
 		return finish("refused by the user", toolwire.Refused(statusRefused, "the user refused %s. Do not ask again; go on without it.", c.name))
 	}
-	return finish("no answer", toolwire.Refused(statusAway, "refused: the user did not answer and seems to be away. "+goOn+typeIt, c.fix))
+	next := again
+	if paused > 0 {
+		next = notBefore(paused) + goOn
+	}
+	return finish("no answer", toolwire.Refused(statusAway, "refused: the user did not answer. "+next+typeIt, c.fix))
 }
 
 // look says what a request would do, or answers it without the user.
-func (m *machine) look(kind, target string) (*change, toolwire.Result) {
+func (m *machine) look(want toolwire.Ask) (*change, toolwire.Result) {
+	kind, target := want.Kind, want.Target
 	bad := func(format string, a ...any) (*change, toolwire.Result) {
 		return nil, toolwire.Refused(1, format, a...)
 	}
 	check := kind
 	switch kind {
-	case "port", "host":
+	case "port", "host", "mount":
 	case "write":
 		check = "path"
 		if !path.IsAbs(target) {
 			return bad("write needs a path from the root, such as /workspaces/app/dist")
 		}
 	default:
-		return bad("only a port, a host or write can be requested")
+		return bad("only a port, a host, write or mount can be requested")
 	}
 	if target != clean(target, 1000) {
 		return bad("that is not a name that can be shown to the user")
@@ -152,6 +183,9 @@ func (m *machine) look(kind, target string) (*change, toolwire.Result) {
 	p, err := daemon.AgentPolicy(m.base, m.id)
 	if err != nil {
 		return bad("the session did not answer; try again")
+	}
+	if kind == "mount" {
+		return m.lookMount(p, target, want.RW)
 	}
 	a, err := p.Check(check, target, false)
 	if err != nil {
@@ -165,13 +199,11 @@ func (m *machine) look(kind, target string) (*change, toolwire.Result) {
 	case a.Request == "":
 		return bad("%s: %s. This cannot be requested; tell the user what you need and why. They can type: isolait %s", a.Target, a.Why, a.Fix)
 	}
-	const ends = "It holds until the session ends."
 	c := &change{fix: a.Fix}
 	switch kind {
 	case "port":
 		c.name = "port " + a.Target
-		c.title = "The agent asks for port " + a.Target + " of your machine"
-		c.text = "It can then use whatever answers at 127.0.0.1:" + a.Target + ", as you can.\n" + ends
+		c.saved = m.hooks.Saved("port", a.Target)
 		c.do = func() toolwire.Result {
 			if _, err := daemon.AllowPorts(m.base, m.id, a.Target); err != nil {
 				return m.failed(c, err)
@@ -181,8 +213,7 @@ func (m *machine) look(kind, target string) (*change, toolwire.Result) {
 	case "host":
 		name := a.Fix[len("allow egress host:"):]
 		c.name = "host " + name
-		c.title = "The agent asks for the host " + name
-		c.text = "It can then send data there and get data from it. Check the spelling of the name.\n" + ends
+		c.saved = m.hooks.Saved("host", name)
 		c.do = func() toolwire.Result {
 			if _, err := daemon.EgressChange(m.base, m.id, "allow", "host:"+name); err != nil {
 				return m.failed(c, err)
@@ -204,8 +235,8 @@ func (m *machine) look(kind, target string) (*change, toolwire.Result) {
 		}
 		ask := *w.Ask
 		c.name = "write " + a.Target
-		c.title = "The agent asks to write to " + a.Target + " on your disk"
-		c.text = fmt.Sprintf("Now: %d files added, %d replaced, %d deleted. Later writes reach your disk directly.\nYour own tools may run what is in it. %s", ask.Added, ask.Replaced, ask.Deleted, ends)
+		c.lines = []string{fmt.Sprintf("%d files added, %d replaced, %d deleted on your disk", ask.Added, ask.Replaced, ask.Deleted)}
+		c.saved = m.hooks.Saved("write", a.Target)
 		c.do = func() toolwire.Result {
 			w, err := daemon.SetWrite(m.base, m.id, true, a.Target, ask.ID, false)
 			switch {
@@ -220,11 +251,72 @@ func (m *machine) look(kind, target string) (*change, toolwire.Result) {
 	return c, toolwire.Result{}
 }
 
+// lookMount is look for a file or folder of the machine, which the agent names by its path there.
+func (m *machine) lookMount(p agentenv.Policy, target string, rw bool) (*change, toolwire.Result) {
+	refused := func(format string, a ...any) (*change, toolwire.Result) {
+		return nil, toolwire.Refused(1, format, a...)
+	}
+	if !path.IsAbs(target) {
+		return refused("mount needs a path from the root, as it is on the user's machine")
+	}
+	src, err := mounts.Requestable(target, m.hooks.Home, m.hooks.Own, profile.LooksLikeCredential)
+	if err != nil || src.Path != clean(src.Path, 1000) {
+		return refused("%s cannot be requested: it is not there, or only the user can choose to mount it. Tell them what you need and why; they can type: isolait mount %s", target, agentenv.Quote(target))
+	}
+	switch {
+	case rw && !src.Dir:
+		return refused("a single file is mounted read-only; ask without --rw, or for its folder")
+	case rw && src.Windows:
+		return refused("a folder of Windows can be requested read-only only; ask without --rw")
+	}
+	st, err := daemon.Query(m.base, m.id)
+	if err != nil {
+		return refused("the session did not answer; try again")
+	}
+	for _, w := range st.Mounts {
+		rel, err := filepath.Rel(w.Src, src.Path)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+			continue
+		}
+		at := filepath.Join(w.Path, rel)
+		if rw && w.Mode == "ro" {
+			return refused("it is there already, read-only: %s. Only the user can change that", at)
+		}
+		return nil, toolwire.Result{Text: "granted already: it is " + at}
+	}
+	name, as := mounts.NameFor(src.Path), ""
+	for n := 2; slices.ContainsFunc(p.Mounts, func(mt agentenv.Mount) bool { return mt.Path == "/workspaces/"+name }); n++ {
+		as = fmt.Sprintf("%.60s-%d", mounts.NameFor(src.Path), n)
+		name = as
+	}
+	how, shown := "--ro ", src.Path
+	if rw {
+		how = "--rw "
+	}
+	if src.Dir {
+		shown += "/"
+	}
+	if as != "" {
+		how += "--as " + as + " "
+	}
+	mount := config.Mount{Path: src.Path, RO: !rw, As: as}
+	c := &change{fix: "mount " + how + agentenv.Quote(shown), saved: m.hooks.SavedMount(mount)}
+	c.name = strings.TrimSuffix("mount "+strings.TrimPrefix(how, "--ro "), " ") + " " + src.Path
+	c.do = func() toolwire.Result {
+		mi, err := m.hooks.Mount(mount, src.Same)
+		if err != nil {
+			return m.failed(c, err)
+		}
+		return toolwire.Result{Text: "granted: it is " + mi.Path + " now"}
+	}
+	return c, toolwire.Result{}
+}
+
 // failed is for a yes that could not be carried out. The reason can name things of the host, so it is for the user only.
 func (m *machine) failed(c *change, err error) toolwire.Result {
 	fmt.Fprintf(os.Stderr, "%s was approved and failed: %v\n", c.name, err)
 	text := "the user agreed to %s, but it failed."
-	if c.name[:5] == "write" {
+	if strings.HasPrefix(c.name, "write ") {
 		text += " A program in the sandbox may still use the folder: end it, then ask again."
 	}
 	return toolwire.Refused(1, text+typeIt, c.name, c.fix)

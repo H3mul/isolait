@@ -193,13 +193,28 @@ func keeperCmd(d deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return keeper.Main(base, args[0], p.StateDir, exe, func() {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
+			h := keeper.Hooks{Home: home, Own: []string{p.GlobalDir, p.StateDir, base}}
+			h.Changed = func() {
 				if st, err := daemon.Query(base, args[0]); err == nil {
 					if err := noteEnd(p, st, nil); err != nil {
 						fmt.Fprintf(os.Stderr, "a granted request will not be listed when the session ends: %v\n", err)
 					}
 				}
-			})
+			}
+			h.Saved = func(kind, target string) []string { return wouldSave(p, base, args[0], savesRequest(kind, target)) }
+			h.SavedMount = func(m config.Mount) []string {
+				return wouldSave(p, base, args[0], func(string) saveFunc {
+					return func(s *config.Saved, others config.Grants) { saveMount(s, others, m, true) }
+				})
+			}
+			h.Mount = func(m config.Mount, same string) (daemon.MountInfo, error) {
+				return addMount(cmd, p, base, args[0], m, same)
+			}
+			return keeper.Main(base, args[0], p.StateDir, exe, h)
 		},
 	}
 }

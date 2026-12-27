@@ -7,6 +7,7 @@ package relay
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -39,6 +40,8 @@ type Options struct {
 	Prompt func(line string) string
 	// ResultHold is how long the prompt's result stays on screen before it closes (default 1.5 s).
 	ResultHold time.Duration
+	// Clipboard lets programs in the sandbox set the clipboard, shortly after the user did something there.
+	Clipboard bool
 	// AskGuard is how long a question ignores the keyboard (default attach.AskGuard).
 	AskGuard time.Duration
 }
@@ -92,6 +95,9 @@ func Run(o Options) (Result, error) {
 	}
 	s.screen = newScreen(s.cols, s.rows)
 	defer func() { s.mu.Lock(); s.screen.close(); s.mu.Unlock() }()
+	if o.Clipboard {
+		s.san.Clipboard = func() bool { return s.over.kind == closed && time.Since(s.touched) <= clipAfter }
+	}
 	restore := s.enterTerminal()
 	defer restore()
 
@@ -106,6 +112,16 @@ func Run(o Options) (Result, error) {
 			w = ch
 		}
 		go s.followWindow(w)
+		end := make(chan os.Signal, 1) // without this the terminal would stay raw
+		signal.Notify(end, syscall.SIGTERM, syscall.SIGHUP)
+		defer signal.Stop(end)
+		go func() {
+			select {
+			case sig := <-end:
+				s.finish(Result{}, fmt.Errorf("ended by a signal (%v); the session goes on", sig))
+			case <-s.done:
+			}
+		}()
 	}
 	<-s.done
 	s.mu.Lock()
@@ -123,6 +139,7 @@ type state struct {
 	over       overlay
 	closes     int // counts the overlays that closed, so that a timer of an old one does nothing
 	screen     *screen
+	touched    time.Time        // when the agent last got a key, the mouse or a paste
 	asked      *attach.Question // the question that has no answer yet
 
 	mu     sync.Mutex // guards filter, san, size, over, screen, asked, result, err and timer
@@ -171,12 +188,17 @@ func (s *state) enterTerminal() func() {
 		s.mu.Lock()
 		s.asked = nil
 		s.closeLocked() // leave the overlay if the session ended while it was open
-		alt := s.san.Modes().AltScreen
+		alt, keys := s.san.Modes().AltScreen, s.san.Modes().Keys
 		s.mu.Unlock()
-		seq := "\x1b[?2004l" // our own paste mode
-		if alt {
-			seq += "\x1b[?1049l" // leave the agent's alternate screen
+		seq := "\x1b[?2004l"        // our own paste mode
+		if !alt && keys.Has(true) { // a terminal keeps them for the next program with a full screen
+			seq += "\x1b[?1049h"
+			alt = true
 		}
+		if alt {
+			seq += keys.Off(true) + "\x1b[?1049l" // leave the agent's alternate screen
+		}
+		seq += keys.Off(false)
 		// leave the terminal usable whatever the agent left on: mouse reporting, keypad modes, hidden cursor, colours
 		seq += "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1l\x1b>\x1b[?25h\x1b[0m"
 		s.writeOut([]byte(seq))
@@ -222,10 +244,11 @@ func (s *state) readInput() {
 		n, err := s.o.In.Read(buf)
 		if n > 0 {
 			s.mu.Lock()
-			evs := s.filter.Write(buf[:n])
+			evs, now := s.filter.Write(buf[:n]), time.Now()
+			s.touchedLocked(now)
 			pending := s.filter.Pending()
 			s.mu.Unlock()
-			if s.apply(evs) {
+			if s.apply(evs, now) {
 				return
 			}
 			if pending { // maybe the start of a paste marker, maybe a lone Escape: decide after a short silence
@@ -239,6 +262,15 @@ func (s *state) readInput() {
 	}
 }
 
+// clipAfter is how long after a key or the mouse the clipboard may be set, so that nothing changes it behind the user's back.
+const clipAfter = 2 * time.Second
+
+func (s *state) touchedLocked(now time.Time) {
+	if s.filter.TookTyped() {
+		s.touched = now
+	}
+}
+
 func (s *state) armFlush() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -248,13 +280,14 @@ func (s *state) armFlush() {
 	s.timer = time.AfterFunc(s.o.EscapeWait, func() {
 		s.mu.Lock()
 		evs := s.filter.Flush()
+		s.touchedLocked(time.Now())
 		s.mu.Unlock()
-		s.apply(evs)
+		s.apply(evs, time.Now())
 	})
 }
 
-// apply carries out the filter's decisions; it reports whether the session is over.
-func (s *state) apply(evs []term.Event) bool {
+// apply carries out the filter's decisions on what was read at now; it reports whether the session is over.
+func (s *state) apply(evs []term.Event, now time.Time) bool {
 	for _, e := range evs {
 		switch e.Kind {
 		case term.EvData:
@@ -265,7 +298,7 @@ func (s *state) apply(evs []term.Event) bool {
 		case term.EvPrompt:
 			s.openPrompt()
 		case term.EvPromptInput:
-			s.overlayInput(e.Data)
+			s.overlayInput(e.Data, now)
 		}
 	}
 	return false

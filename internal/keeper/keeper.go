@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/H3mul/isolait/internal/attach"
 	"github.com/H3mul/isolait/internal/config"
 	"github.com/H3mul/isolait/internal/daemon"
 	"github.com/H3mul/isolait/internal/toolwire"
@@ -28,7 +29,8 @@ const (
 )
 
 const (
-	awayPause = 5 * time.Minute // after no answer, commands are refused at once for this long
+	awayPause = 5 * time.Minute // for so long nobody is asked, once the user seems to be away
+	maxAway   = 20              // questions in a row that nobody answered, before there is a pause after each
 	maxRuns   = 32              // commands at the same time in one session
 )
 
@@ -41,7 +43,7 @@ type box interface {
 // host is what the keeper needs from the machine; tests have their own.
 type host interface {
 	now() time.Time
-	ask(ctx context.Context, title, text string) answer
+	ask(ctx context.Context, q attach.Question) answer
 	secret(t config.SecretTool) (env []string, err error)
 	workspaces() (daemon.ToolBase, error)
 	open(t config.SecretTool, env []string, base daemon.ToolBase) (box, error)
@@ -49,8 +51,8 @@ type host interface {
 	standIn(name string) error // puts the stand-in where the agent finds it
 	noStandIn(name string)
 	log(entry)
-	look(kind, target string) (*change, toolwire.Result) // nil: the result answers it
-	changed()                                            // a request was granted
+	look(a toolwire.Ask) (*change, toolwire.Result) // nil: the result answers it
+	changed()                                       // a request was granted
 }
 
 type tool struct {
@@ -60,6 +62,7 @@ type tool struct {
 	granted     bool // the user said yes, and the time is not over
 	since, last time.Time
 	denied      bool // the user said no
+	unanswered  int  // questions in a row
 	awayUntil   time.Time
 	asking      chan struct{} // closed when the open question has its answer; nil: none
 	answered    func(answer)
@@ -211,14 +214,16 @@ func (k *Keeper) answer(t *tool, a answer) {
 		if !t.granted {
 			t.since = now
 		}
-		t.granted, t.denied, t.awayUntil, t.last = true, false, time.Time{}, now
+		t.granted, t.denied, t.unanswered, t.awayUntil, t.last = true, false, 0, time.Time{}, now
 	case no:
 		if t.granted {
 			k.lock(t)
 		}
-		t.denied = true
+		t.denied, t.unanswered = true, 0
 	default:
-		t.awayUntil = now.Add(awayPause)
+		if t.unanswered++; t.unanswered >= maxAway {
+			t.awayUntil = now.Add(awayPause)
+		}
 	}
 }
 
@@ -228,6 +233,7 @@ func (k *Keeper) permit(name, command string, gone <-chan struct{}) (t *tool, st
 		r := toolwire.Refused(code, format, a...)
 		return nil, nil, &r
 	}
+	var asked *tool // the question that this command waited for was about it
 	for {
 		k.mu.Lock()
 		t := k.tools[name]
@@ -249,13 +255,18 @@ func (k *Keeper) permit(name, command string, gone <-chan struct{}) (t *tool, st
 			k.mu.Unlock()
 			return refuse(statusRefused, "the user refused %s. Do not try again; go on without it, or ask the user to run: isolait approve %s", name, name)
 		case k.h.now().Before(t.awayUntil):
+			left := t.awayUntil.Sub(k.h.now())
 			k.mu.Unlock()
-			return refuse(statusAway, "%s needs the user's yes, and the user is away. Go on with other work and say what is left. The user can run: isolait approve %s", name, name)
+			return refuse(statusAway, "%s needs the user's yes, and the user did not answer. "+notBefore(left)+goOn+" The user can run: isolait approve %s", name, name)
+		case asked == t:
+			k.mu.Unlock()
+			return refuse(statusAway, "%s needs the user's yes, and the user did not answer. "+again+" The user can run: isolait approve %s", name, name)
 		}
 		if t.asking == nil {
 			k.question(t, command)
 		}
 		wait := t.asking
+		asked = t
 		k.mu.Unlock()
 		select {
 		case <-wait:
@@ -282,7 +293,7 @@ func (k *Keeper) question(t *tool, command string) {
 			ctx, cancel := context.WithTimeout(context.Background(), t.def.Answer)
 			shown := make(chan answer, 1)
 			go func() {
-				shown <- k.shown(ctx, fmt.Sprintf("The agent wants to use %s with your credential.", t.def.Name), "A yes covers everything it does with "+t.def.Name+" until that locks again.\nFirst command: "+command)
+				shown <- k.shown(ctx, attach.Question{Title: "isolait approve " + t.def.Name, Lines: []string{command}})
 			}()
 			select {
 			case a = <-got:

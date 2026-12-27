@@ -76,7 +76,7 @@ func TestWhatCanBeRequested(t *testing.T) {
 		{"host", "Docs.example.com.", "request host docs.example.com"}, {"host", "api.example.com", ""},
 		{"host", "someone.github.io", ""}, {"host", "github.io", ""}, {"host", "bad.example.org", ""}, {"host", "8.8.8.8", ""}, {"host", "192.168.1.5", ""}, {"host", "localhost", ""},
 		{"path", "node_modules", "request write /workspaces/app/node_modules"}, {"path", "node_modules/a/b", "request write /workspaces/app/node_modules"},
-		{"path", ".git/config", ""}, {"path", "src/x.go", ""}, {"path", "/workspaces/docs/a", ""}, {"path", "/etc/x", ""}, {"tool", "gh", ""},
+		{"path", ".git/config", ""}, {"path", "src/x.go", ""}, {"path", "/workspaces/docs/a", ""}, {"path", "/etc/x", "request mount /etc/x"}, {"path", "/workspaces/none/x", ""}, {"tool", "gh", ""},
 	} {
 		p.Requests = true
 		if a, err := p.Check(c[0], c[1], false); err != nil || a.Request != c[2] {

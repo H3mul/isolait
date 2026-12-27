@@ -2,6 +2,7 @@ package term
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -53,23 +54,34 @@ var (
 // not drive the client. The client keeps the real terminal in bracketed-paste mode itself; the filter strips
 // the paste markers unless the agent asked for them (SetAgentPaste).
 //
-// A partly received paste marker is held back between reads; Flush releases it after a short silence so a
-// lone Escape keypress is not delayed.
+// A partly received escape sequence is held back between reads; Flush releases it after a short silence so a
+// lone Escape keypress is not delayed. Keys in an encoding that the agent switched on are known too: they reach the
+// agent as they came, and isolait's own prompts as a plain terminal would send them.
 type InputFilter struct {
 	leader     byte
 	agentPaste bool
 	inPaste    bool
 	afterLead  bool
 	inPrompt   bool
-	captured   bool   // a question is open: keys go to it, and a paste to nobody
-	swallow    bool   // drop the rest of the paste that is under way
-	pasteSent  bool   // the agent was told that a paste began
-	held       []byte // a prefix of the paste marker being matched
+	captured   bool         // a question is open: keys go to it, and a paste to nobody
+	swallow    bool         // drop the rest of the paste that is under way
+	pasteSent  bool         // the agent was told that a paste began
+	held       []byte       // the start of an escape sequence, or of the marker that ends a paste
+	eaten      map[int]bool // keys whose press isolait took: the agent does not get their release
+	typed      bool         // the agent got something from the user, not only from the terminal; see TookTyped
+	last       byte         // the byte before, to see where a string of the terminal starts and ends
+	reply      int          // bytes that a string of the terminal may still have
+	alone      bool         // the next bytes start an event of their own
 	events     []Event
 }
 
 // NewInputFilter returns a filter for the given leader byte.
-func NewInputFilter(leader byte) *InputFilter { return &InputFilter{leader: leader} }
+func NewInputFilter(leader byte) *InputFilter {
+	return &InputFilter{leader: leader, eaten: map[int]bool{}}
+}
+
+// NoLeader is a leader that no key gives.
+const NoLeader = 0xff
 
 // SetAgentPaste says whether the agent enabled bracketed paste, i.e. whether markers should reach it.
 func (f *InputFilter) SetAgentPaste(on bool) { f.agentPaste = on }
@@ -89,7 +101,7 @@ func (f *InputFilter) Capture(on bool) {
 	}
 }
 
-// Pending reports whether bytes are held back waiting to see if they are a paste marker.
+// Pending reports whether bytes are held back waiting to see what they are.
 func (f *InputFilter) Pending() bool { return len(f.held) > 0 }
 
 // Write feeds keyboard bytes and returns the resulting events, with adjacent data merged.
@@ -101,16 +113,53 @@ func (f *InputFilter) Write(p []byte) []Event {
 	return f.take()
 }
 
-// Flush releases a held partial marker as ordinary input.
+// Flush releases a held Escape, alone or with one more key, as ordinary input. The start of a longer sequence, which nobody
+// types, and of the marker that ends a paste stay held for the rest: without it a paste would never end.
 func (f *InputFilter) Flush() []Event {
 	f.events = f.events[:0]
-	if len(f.held) > 0 {
-		h := f.held
-		f.held = nil
-		f.escapeCancelsLeader(h[0])
-		f.plain(h...)
+	if !f.inPaste && len(f.held) < 3 {
+		f.release()
 	}
 	return f.take()
+}
+
+// TookTyped reports whether a key, the mouse or a paste went to the agent since the last call. Answers of the terminal do not
+// count: the agent can make it send them.
+func (f *InputFilter) TookTyped() bool {
+	t := f.typed
+	f.typed = false
+	return t
+}
+
+func (f *InputFilter) byUser(b []byte) bool {
+	if len(b) > 2 && b[0] == 0x1b && b[1] == '[' { // one whole sequence
+		f.last = 0
+		switch params, final := b[2:len(b)-1], b[len(b)-1]; {
+		case final == 'M' || final == 'm': // but not the pointer that only moves
+			n, _, _ := strings.Cut(strings.TrimPrefix(string(params), "<"), ";")
+			cb, _ := strconv.Atoi(n)
+			return cb&35 != 35
+		case len(params) > 0 && params[0] >= '<':
+			return false
+		default:
+			return strings.IndexByte("ABCDEFHPQSZ~u", final) >= 0
+		}
+	}
+	yes := false
+	for _, c := range b {
+		switch {
+		case f.last == 0x1b && strings.IndexByte("P]_^X", c) >= 0:
+			f.reply = 4096
+		case f.reply > 0:
+			if f.reply--; c == 0x07 || f.last == 0x1b {
+				f.reply = 0
+			}
+		case c != 0x1b:
+			yes = true
+		}
+		f.last = c
+	}
+	return yes
 }
 
 func (f *InputFilter) take() []Event {
@@ -120,10 +169,14 @@ func (f *InputFilter) take() []Event {
 }
 
 func (f *InputFilter) addData(kind EventKind, b ...byte) {
-	if n := len(f.events); n > 0 && f.events[n-1].Kind == kind {
+	if kind == EvData {
+		f.typed = f.typed || f.byUser(b)
+	}
+	if n := len(f.events); n > 0 && f.events[n-1].Kind == kind && !f.alone {
 		f.events[n-1].Data = append(f.events[n-1].Data, b...)
 		return
 	}
+	f.alone = false
 	f.events = append(f.events, Event{Kind: kind, Data: append([]byte(nil), b...)})
 }
 
@@ -168,32 +221,107 @@ func (f *InputFilter) dest(b byte) {
 	}
 }
 
+const maxSeq = 64 // a longer sequence of the terminal is no key
+
 func (f *InputFilter) step(b byte) {
-	marker := pasteStart
 	if f.inPaste {
-		marker = pasteEnd
+		f.paste(b)
+		return
 	}
-	if len(f.held) > 0 || b == 0x1b {
-		cand := append(append([]byte(nil), f.held...), b)
-		if len(cand) <= len(marker) && string(marker[:len(cand)]) == string(cand) {
-			f.held = cand
-			if len(cand) == len(marker) {
-				f.held = nil
-				f.marker()
-			}
-			return
-		}
-		// not a paste marker after all: what was held is ordinary input, then this byte starts afresh
-		h := f.held
+	switch n := len(f.held); {
+	case n == 0 && b != 0x1b:
+		f.plain(b)
+	case n == 0, n == 1 && b == '[', n > 1 && n < maxSeq && b >= 0x20 && b < 0x40:
+		f.held = append(f.held, b)
+	case n > 1 && b >= 0x40 && b < 0x7f:
+		seq := append(f.held, b)
 		f.held = nil
-		if len(h) > 0 {
-			f.escapeCancelsLeader(h[0])
-			f.plain(h...)
-			f.step(b)
+		f.sequence(seq)
+	default: // not a sequence after all: what was held is ordinary input, then this byte starts afresh
+		f.release()
+		f.step(b)
+	}
+}
+
+// paste looks for the marker that ends the paste.
+func (f *InputFilter) paste(b byte) {
+	if len(f.held) == 0 && b != 0x1b {
+		f.plain(b)
+		return
+	}
+	cand := append(append([]byte(nil), f.held...), b)
+	if string(pasteEnd[:min(len(cand), len(pasteEnd))]) != string(cand) {
+		f.release()
+		f.step(b)
+		return
+	}
+	if f.held = cand; len(cand) == len(pasteEnd) {
+		f.held = nil
+		f.marker()
+	}
+}
+
+// release takes what is held as ordinary input.
+func (f *InputFilter) release() {
+	h := f.held
+	f.held = nil
+	if len(h) > 0 {
+		f.escapeCancelsLeader(h[0])
+		f.plain(h...)
+	}
+}
+
+// sequence handles a complete one from the terminal.
+func (f *InputFilter) sequence(seq []byte) {
+	if string(seq) == string(pasteStart) {
+		f.marker()
+		return
+	}
+	k, ok := encodedKey(seq)
+	mine := f.inPrompt || f.captured
+	send := func() {
+		if !mine {
+			f.addData(EvData, seq...)
 			return
 		}
+		if len(k.text) > 0 && !k.release { // each in an event of its own: Escape and y in one would look like Alt-y
+			f.alone = true
+			f.addData(EvPromptInput, k.text...)
+			f.alone = true
+		}
 	}
-	f.plain(b)
+	switch {
+	case !ok: // an arrow key, the mouse, an answer of the terminal
+		f.escapeCancelsLeader(0x1b)
+		kind := EvData
+		if mine {
+			kind = EvPromptInput
+		}
+		f.addData(kind, seq...)
+	case k.release && f.eaten[k.code]:
+		delete(f.eaten, k.code)
+	case k.release, k.only:
+		send()
+	case f.inPrompt:
+		send()
+	case f.afterLead && k.repeat && f.eaten[k.code]: // the leader is held down
+	case f.afterLead:
+		if len(k.text) == 1 && k.text[0] == f.leader { // twice: the agent gets it as its terminal sends it
+			f.afterLead = false
+			send()
+			return
+		}
+		f.eaten[k.code] = true
+		if len(k.text) == 1 {
+			f.plain(k.text[0])
+		}
+		f.afterLead = false
+	case len(k.text) == 1 && k.text[0] == f.leader:
+		f.eaten[k.code] = true
+		f.afterLead = true
+	default:
+		send()
+	}
 }
 
 // escapeCancelsLeader makes an Escape after the leader cancel it rather than count as the command key.

@@ -141,6 +141,8 @@ func (p Policy) Check(kind, target string, local bool) (Answer, error) {
 	switch _, folder, held := strings.Cut(a.Fix, "allow write "); {
 	case a.Granted && held: // a held folder, as a whole; the command is quoted already
 		a.Request = "request write " + folder
+	case kind == "path" && !a.Granted && a.Why == notMounted && !within(a.Target, "/workspaces"):
+		a.Request = "request mount " + Quote(a.Target)
 	case kind == "port" && !a.Granted && a.Fix != "" && !strings.Contains(a.Target, "-"):
 		a.Request = "request port " + a.Target
 	case kind == "host" && !a.Granted && strings.HasPrefix(a.Fix, "allow egress host:"):
@@ -216,6 +218,8 @@ func (p Policy) tool(target string) (Answer, error) {
 	return Answer{Target: target, Why: "it has no credential here", Fix: "allow tool " + target}, nil
 }
 
+const notMounted = "it is not in a mounted directory"
+
 func (p Policy) path(target string, local bool) (Answer, error) {
 	at := target
 	if !filepath.IsAbs(at) {
@@ -241,7 +245,7 @@ func (p Policy) path(target string, local bool) (Answer, error) {
 		}
 		for _, f := range m.ReadOnly {
 			if within(at, m.Path+"/"+f) {
-				a.Why, a.Fix = "it can be read, not written: your user's own tools run or obey this file", "allow write "+quote(m.Path+"/"+f)
+				a.Why, a.Fix = "it can be read, not written: your user's own tools run or obey this file", "allow write "+Quote(m.Path+"/"+f)
 				return a, nil
 			}
 		}
@@ -251,7 +255,7 @@ func (p Policy) path(target string, local bool) (Answer, error) {
 		}
 		for _, f := range m.Held {
 			if within(at, m.Path+"/"+f) {
-				a.Granted, a.Why, a.Fix = true, "it can be written, but the changes stay in the sandbox until the user copies them out", "allow write "+quote(m.Path+"/"+f)
+				a.Granted, a.Why, a.Fix = true, "it can be written, but the changes stay in the sandbox until the user copies them out", "allow write "+Quote(m.Path+"/"+f)
 				return a, nil
 			}
 		}
@@ -273,7 +277,7 @@ func (p Policy) path(target string, local bool) (Answer, error) {
 			return a, nil
 		}
 	}
-	a.Why, a.Fix = "it is not in a mounted directory", "mount <the directory on the host>"
+	a.Why, a.Fix = notMounted, "mount <the directory on the host>"
 	return a, nil
 }
 
@@ -299,7 +303,8 @@ func resolve(p string, depth int) string {
 
 func within(p, dir string) bool { return p == dir || strings.HasPrefix(p, dir+"/") }
 
-func quote(s string) string {
+// Quote makes s one word of a command.
+func Quote(s string) string {
 	if regexp.MustCompile(`^[A-Za-z0-9._/@%+=:,-]+$`).MatchString(s) {
 		return s
 	}

@@ -25,6 +25,7 @@ test:
 	$(GO) test -race ./...
 	$(GO) test -run='^$$' -fuzz='^FuzzParseQuestion$$' -fuzztime=10s ./internal/netd
 	$(GO) test -run='^$$' -fuzz='^FuzzParseAnswer$$' -fuzztime=10s ./internal/netd
+	$(GO) test -run='^$$' -fuzz='^FuzzClipboard$$' -fuzztime=10s ./internal/term
 
 # fast tier plus real-kernel tests of the sandbox (user namespaces, bwrap, mounts, cgroups)
 security:

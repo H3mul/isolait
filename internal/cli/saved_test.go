@@ -260,3 +260,36 @@ func TestPrintedLinesGiveTheSameState(t *testing.T) {
 		})
 	}
 }
+
+// popup-controls 1.4: a question shows what --save would change, and nothing is written.
+func TestWhatAQuestionShowsOfTheSettings(t *testing.T) {
+	p, proj, _, _ := savedBed(t, "egress_deny = [\"no.example\"]\n", everyKey)
+	diff := func(kind, target string) string {
+		return strings.Join(savedDiff(p, proj, savesRequest(kind, target)(proj)), "\n")
+	}
+	file, _, _ := config.SavedPath(p.GlobalDir, proj)
+	for _, c := range [][3]string{
+		{"port", "4000", "+ ports = [4000]"}, {"port", "3000", ""}, {"host", "a.example", "+ " + config.Line("egress_allow", []string{"a.example"})},
+		{"host", "no.example", ""}, {"write", "/workspaces/api/dist", "+ " + config.Line("guard_open", []string{"dist"})}, {"write", "/workspaces/other/dist", ""},
+	} {
+		if got := diff(c[0], c[1]); got != c[2] {
+			t.Errorf("%s %s: %q, want %q", c[0], c[1], got, c[2])
+		}
+	}
+	if _, err := os.Stat(file); err == nil {
+		t.Error("a question wrote the settings")
+	}
+	save(t, p, proj, func(s *config.Saved, o config.Grants) { savePorts(s, o, []int{4000}, true) })
+	if got := diff("port", "5000"); got != "- ports = [4000]\n+ ports = [4000, 5000]" {
+		t.Errorf("%q", got)
+	}
+	m := config.Mount{Path: "/srv/x", RO: true}
+	if got := savedDiff(p, proj, func(s *config.Saved, o config.Grants) { saveMount(s, o, m, true) }); len(got) != 1 || got[0] != "+ "+config.Line("mounts", config.MountList([]config.Mount{m})) {
+		t.Errorf("%q", got)
+	}
+	before, _ := os.ReadFile(file)
+	os.WriteFile(file, append(before, "nonsense"...), 0o644)
+	if got := diff("port", "5000"); got != "" {
+		t.Errorf("a file that cannot be read: %q", got)
+	}
+}

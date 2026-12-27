@@ -4,12 +4,19 @@
 // does not claim to eliminate terminal injection.
 package term
 
+import (
+	"bytes"
+	"encoding/base64"
+	"unicode/utf8"
+)
+
 // Modes are the terminal modes the agent has asked for, tracked from its output. The daemon uses them to put a
 // fresh terminal back into the agent's state on reattach; the client uses them to place its prompt.
 type Modes struct {
 	AltScreen      bool // ?1049, ?1047 or ?47
 	BracketedPaste bool // ?2004: the client keeps the real terminal in this mode itself, see Sanitizer
 	CursorHidden   bool // ?25 reset: the agent hid the cursor
+	Keys           Keys // the key encoding
 }
 
 type state int
@@ -28,15 +35,16 @@ const (
 
 const (
 	maxCSI    = 256
-	maxOSC    = 2048  // longest OSC 8 hyperlink forwarded
-	maxString = 65536 // DCS/APC/PM/SOS and rejected OSC: swallowed up to this size, then abandoned
+	maxOSC    = 2048      // longest OSC 8 hyperlink forwarded
+	maxClip   = 100 << 10 // longest text for the clipboard
+	maxString = 65536     // DCS/APC/PM/SOS and rejected OSC: swallowed up to this size, then abandoned
 )
 
 // Sanitizer filters terminal output bytes. It keeps the state of a partly received sequence between calls, so
 // sequences split across reads are handled; a sequence is forwarded only once it is complete and allowed.
 //
-// What is dropped: every OSC except OSC 8 hyperlinks (so clipboard writes, window titles and the reporting
-// queries), all DCS, APC, PM and SOS strings (sixel, DECRQSS, graphics protocols), every CSI ... t (window
+// What is dropped: every OSC except OSC 8 hyperlinks and, when Clipboard allows it, text for the clipboard (OSC 52; never
+// the query that reads it), so window titles and the reporting queries, all DCS, APC, PM and SOS strings (sixel, DECRQSS, graphics protocols), every CSI ... t (window
 // manipulation and its title reports) and ENQ. Mode 2004 (bracketed paste) toggles are consumed and tracked,
 // not forwarded: the client keeps the real terminal in that mode so pasted text can never be mistaken for typed
 // keys. Everything else, including colors, cursor movement and the alternate screen, passes unchanged.
@@ -46,6 +54,9 @@ type Sanitizer struct {
 	n     int    // bytes swallowed so far in a string state
 	modes Modes
 	out   []byte
+
+	// Clipboard says whether text for the clipboard may pass now; nil: never.
+	Clipboard func() bool
 }
 
 // Modes returns the modes the agent has requested so far.
@@ -91,6 +102,9 @@ func (s *Sanitizer) step(b byte) {
 		case b >= 0x20 && b <= 0x2f:
 			s.st, s.buf = escI, append(s.buf, b)
 		case b >= 0x30 && b <= 0x7e:
+			if b == 'c' { // a full reset
+				s.modes = Modes{BracketedPaste: s.modes.BracketedPaste}
+			}
 			s.emit(0x1b, b) // ESC 7, ESC 8, ESC =, ESC c, ESC M, ...
 			s.reset()
 		default: // a control character inside an escape: fail closed, drop the ESC, treat the byte as plain
@@ -151,7 +165,7 @@ func (s *Sanitizer) step(b byte) {
 			s.reset()
 		default:
 			s.n++
-			if s.n <= maxString { // enough to classify and, for OSC 8, to forward
+			if s.n <= base64.StdEncoding.EncodedLen(maxClip)+16 { // enough for what may be forwarded
 				s.buf = append(s.buf, b)
 			}
 		}
@@ -222,6 +236,7 @@ func (s *Sanitizer) finishCSI(final byte) {
 		}
 		return
 	}
+	s.modes.Keys.follow(string(body), final, screenOf(s.modes.AltScreen))
 	s.emit(s.buf...)
 	s.emit(final)
 }
@@ -242,6 +257,9 @@ func (s *Sanitizer) finishOSC(term, term2 byte) {
 			ok = false
 		}
 	}
+	if text := clipText(body); text != nil && s.Clipboard != nil && s.Clipboard() {
+		s.emit([]byte("\x1b]52;c;" + base64.StdEncoding.EncodeToString(text) + "\a")...) // written anew: nothing else of the agent's gets through
+	}
 	if ok {
 		s.emit(s.buf...)
 		s.emit(term)
@@ -250,4 +268,26 @@ func (s *Sanitizer) finishOSC(term, term2 byte) {
 		}
 	}
 	s.reset()
+}
+
+// clipText is the text that the OSC body puts on the clipboard; nil when it does something else or is not plain text.
+func clipText(body []byte) []byte {
+	rest, ok := bytes.CutPrefix(body, []byte("52;"))
+	target, data, ok2 := bytes.Cut(rest, []byte(";"))
+	if !ok || !ok2 || len(bytes.Trim(target, "cps01234567")) > 0 || len(data) > base64.StdEncoding.EncodedLen(maxClip) {
+		return nil
+	}
+	text, err := base64.StdEncoding.DecodeString(string(data))
+	if err != nil {
+		text, err = base64.RawStdEncoding.DecodeString(string(data))
+	}
+	if err != nil || len(text) == 0 || len(text) > maxClip || !utf8.Valid(text) {
+		return nil
+	}
+	for _, r := range string(text) {
+		if r < 0x20 && r != '\n' && r != '\r' && r != '\t' || r >= 0x7f && r < 0xa0 {
+			return nil
+		}
+	}
+	return text
 }

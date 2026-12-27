@@ -101,7 +101,7 @@ func Unmount(dst string) error { return syscall.Unmount(dst, syscall.MNT_DETACH)
 // sees the workspace's isolait config or state. A read-write mount also gets the layers of the workspace guard. The
 // mount is put together beside the stage and moved there complete: the agent never sees it without its layers, and so
 // cannot keep an unguarded directory open. On any failure nothing stays mounted. An existing stage/name is a collision
-// error.
+// error. A src that is a regular file is mounted as stage/name, read-only.
 func MountWorkspace(stage, name, src string, ro bool, emptyDir string, deny *DenyList, guard Guard, hold ...Hold) (m Mounted, err error) {
 	if !ValidName(name) {
 		return m, fmt.Errorf("invalid workspace name %q", name)
@@ -111,6 +111,14 @@ func MountWorkspace(stage, name, src string, ro bool, emptyDir string, deny *Den
 		return m, err
 	}
 	defer syscall.Close(fd)
+	if t, err := typeOf(fd); err != nil {
+		return m, err
+	} else if t == syscall.S_IFREG {
+		if !ro {
+			return m, fmt.Errorf("%s is a file, and a single file is mounted read-only", src)
+		}
+		return m, mountFile(stage, name, src, fd, deny)
+	}
 	if deny != nil {
 		if err := deny.Check(fd); err != nil {
 			return m, err
