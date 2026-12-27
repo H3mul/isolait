@@ -61,6 +61,9 @@ type InputFilter struct {
 	inPaste    bool
 	afterLead  bool
 	inPrompt   bool
+	captured   bool   // a question is open: keys go to it, and a paste to nobody
+	swallow    bool   // drop the rest of the paste that is under way
+	pasteSent  bool   // the agent was told that a paste began
 	held       []byte // a prefix of the paste marker being matched
 	events     []Event
 }
@@ -71,8 +74,20 @@ func NewInputFilter(leader byte) *InputFilter { return &InputFilter{leader: lead
 // SetAgentPaste says whether the agent enabled bracketed paste, i.e. whether markers should reach it.
 func (f *InputFilter) SetAgentPaste(on bool) { f.agentPaste = on }
 
+// OpenPrompt sends the keys to the prompt.
+func (f *InputFilter) OpenPrompt() { f.inPrompt = true }
+
 // ClosePrompt returns to normal input after the prompt has finished.
 func (f *InputFilter) ClosePrompt() { f.inPrompt = false }
+
+// Capture sends the keys to a question or a result, or back to the agent. The leader and d still detach. What is pasted meanwhile
+// is dropped, and so is the rest of a paste that was under way.
+func (f *InputFilter) Capture(on bool) {
+	f.captured = on
+	if on && f.inPaste {
+		f.swallow = true
+	}
+}
 
 // Pending reports whether bytes are held back waiting to see if they are a paste marker.
 func (f *InputFilter) Pending() bool { return len(f.held) > 0 }
@@ -128,10 +143,10 @@ func (f *InputFilter) plain(bs ...byte) {
 			case 'd':
 				f.add(EvDetach)
 			case ':':
-				f.inPrompt = true
+				f.inPrompt = !f.captured // while captured, the client decides (OpenPrompt)
 				f.add(EvPrompt)
 			case f.leader:
-				f.addData(EvData, f.leader) // leader twice sends one literal leader byte
+				f.dest(f.leader) // leader twice sends one literal leader byte
 			}
 			// any other key after the leader is swallowed
 		case b == f.leader:
@@ -144,9 +159,11 @@ func (f *InputFilter) plain(bs ...byte) {
 
 // dest sends a byte to the prompt when it is open, else to the agent.
 func (f *InputFilter) dest(b byte) {
-	if f.inPrompt {
+	switch {
+	case f.inPaste && (f.swallow || f.captured):
+	case f.inPrompt || f.captured:
 		f.addData(EvPromptInput, b)
-	} else {
+	default:
 		f.addData(EvData, b)
 	}
 }
@@ -190,14 +207,17 @@ func (f *InputFilter) escapeCancelsLeader(b byte) {
 func (f *InputFilter) marker() {
 	if f.inPaste {
 		f.inPaste = false
-		if f.agentPaste && !f.inPrompt {
+		if f.pasteSent {
 			f.addData(EvData, pasteEnd...)
 		}
+		f.swallow, f.pasteSent = false, false
 		return
 	}
 	f.afterLead = false // the leader was not followed by a command: a paste cancels it
 	f.inPaste = true
-	if f.agentPaste && !f.inPrompt {
+	f.swallow = f.captured
+	if f.agentPaste && !f.inPrompt && !f.captured {
+		f.pasteSent = true
 		f.addData(EvData, pasteStart...)
 	}
 }

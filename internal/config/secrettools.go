@@ -80,13 +80,15 @@ func (l Layer) validateTools(src string) error {
 			}
 			if d, err := time.ParseDuration(*t); err != nil || d < time.Second || d > 7*24*time.Hour {
 				return bad(key+"."+[]string{"idle", "max", "answer"}[i], `must be a time such as "15m"`)
+			} else if i == 2 && d <= 5*time.Second {
+				return bad(key+".answer", "must be more than 5s: a question takes no answer before that")
 			}
 		}
 		return nil
 	}
 	for _, name := range slices.Sorted(maps.Keys(l.SecretTool)) {
 		t, key := l.SecretTool[name], "secret_tool."+name
-		if !toolRe.MatchString(name) || name == "isolait" {
+		if !toolRe.MatchString(name) || name == "isolait" || name == "request" {
 			return bad(key, "is not a command name")
 		}
 		for v, c := range t.SecretEnv {

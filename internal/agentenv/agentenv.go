@@ -37,6 +37,7 @@ type Policy struct {
 	Ports      []string        `json:"ports"`
 	Tools      []Tool          `json:"tools,omitempty"`
 	Egress     Egress          `json:"egress"`
+	Requests   bool            `json:"requests"` // the agent may ask with isolait request
 	Features   map[string]bool `json:"features"`
 	Limits     Limits          `json:"limits"`
 }
@@ -126,12 +127,31 @@ type Answer struct {
 	Granted bool   `json:"granted"`
 	Target  string `json:"target"`
 	Why     string `json:"why"`
-	Fix     string `json:"fix,omitempty"` // the command for the leader prompt; empty when none would help
+	Fix     string `json:"fix,omitempty"`     // the command for the leader prompt; empty when none would help
+	Request string `json:"request,omitempty"` // the command for the agent, when it may ask the user itself
 }
 
 // Check says whether the policy grants a port, a host or a path. local says that this runs inside the session, where
 // a path can be looked at. An error means that it cannot say.
 func (p Policy) Check(kind, target string, local bool) (Answer, error) {
+	a, err := p.check(kind, target, local)
+	if err != nil || !p.Requests {
+		return a, err
+	}
+	switch _, folder, held := strings.Cut(a.Fix, "allow write "); {
+	case a.Granted && held: // a held folder, as a whole; the command is quoted already
+		a.Request = "request write " + folder
+	case kind == "port" && !a.Granted && a.Fix != "" && !strings.Contains(a.Target, "-"):
+		a.Request = "request port " + a.Target
+	case kind == "host" && !a.Granted && strings.HasPrefix(a.Fix, "allow egress host:"):
+		if name := strings.TrimPrefix(a.Fix, "allow egress host:"); netd.AnyoneCanPublish(name) == "" {
+			a.Request = "request host " + name
+		}
+	}
+	return a, nil
+}
+
+func (p Policy) check(kind, target string, local bool) (Answer, error) {
 	switch kind {
 	case "port":
 		return p.port(target)

@@ -17,6 +17,7 @@ import (
 	"github.com/H3mul/isolait/internal/attach"
 	"github.com/H3mul/isolait/internal/config"
 	"github.com/H3mul/isolait/internal/daemon"
+	"github.com/H3mul/isolait/internal/keeper"
 	"github.com/H3mul/isolait/internal/mounts"
 	"github.com/H3mul/isolait/internal/netd"
 	"github.com/H3mul/isolait/internal/preflight"
@@ -164,6 +165,10 @@ func statusCmd(d deps) *cobra.Command {
 				fmt.Fprintf(w, "  changed   %s\n", c)
 			}
 			refusalLines(w, st.Refusals)
+			fmt.Fprintf(w, "requests    %s\n", st.Requests)
+			if q, err := daemon.OpenQuestion(base, id); err == nil && q != nil {
+				fmt.Fprintf(w, "  waiting   %s (isolait approve request)\n", printable(q.Title))
+			}
 			for _, t := range st.Tools {
 				state := t.State
 				switch t.How {
@@ -400,7 +405,7 @@ func startCmd(d deps) *cobra.Command {
 			if sd, err := exec.LookPath("systemd-run"); err == nil {
 				spec.SystemdRun = sd
 			}
-			spec.Leader, spec.NoAgentNotes = res.Config.Leader, !res.Config.AgentNotes
+			spec.Leader, spec.NoAgentNotes, spec.Requests = res.Config.Leader, !res.Config.AgentNotes, res.Config.AgentRequests
 			spec.GuardFiles, spec.GuardOpen = res.Config.GuardFiles, res.Config.GuardOpen
 			if git, err := exec.LookPath("git"); err == nil {
 				spec.Git = git
@@ -441,6 +446,11 @@ func startCmd(d deps) *cobra.Command {
 			for _, r := range config.PortList(res.Config.Ports) {
 				if _, err := daemon.AllowPorts(base, id, fmt.Sprint(r)); err != nil {
 					fmt.Fprintf(stderr, "warning: port %v is not open: %s\n", r, printable(err.Error()))
+				}
+			}
+			if spec.Requests {
+				if err := keeper.Start(base, id, exe); err != nil {
+					fmt.Fprintf(stderr, "warning: the agent cannot ask you for changes: %s\n", printable(err.Error()))
 				}
 			}
 			startTools(base, id, tools, access, func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), printable(s)) })

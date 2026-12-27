@@ -169,6 +169,7 @@ type WriteChange struct {
 	Path string     `json:"path"`           // as the sandbox sees it
 	Held bool       `json:"held,omitempty"` // a folder whose content was or is held
 	Ask  *held.Plan `json:"ask,omitempty"`  // nothing was done yet: what letting the folder out does to the host
+	Busy bool       `json:"busy,omitempty"` // with Ask: a process in the sandbox uses the folder, so letting it out would fail
 	Done *held.Plan `json:"done,omitempty"` // what was copied
 }
 

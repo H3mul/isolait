@@ -12,6 +12,9 @@ import (
 	"github.com/H3mul/isolait/internal/pty"
 )
 
+// testGuard is long enough for the tests to type before it ends.
+const testGuard = 400 * time.Millisecond
+
 // ttyRelay is a relay on a real pty against a fake daemon, with a prompt callback that records its calls.
 type ttyRelay struct {
 	d      *fakeDaemon
@@ -19,6 +22,7 @@ type ttyRelay struct {
 	shown  *syncBuf
 	calls  chan string
 	res    chan Result
+	winch  chan os.Signal
 }
 
 func newTTYRelay(t *testing.T, promptFn func(string) string) *ttyRelay {
@@ -29,7 +33,7 @@ func newTTYRelay(t *testing.T, promptFn func(string) string) *ttyRelay {
 	}
 	t.Cleanup(func() { master.Close(); slave.Close() })
 	pty.SetSize(master, 100, 30)
-	r := &ttyRelay{master: master, shown: &syncBuf{}, calls: make(chan string, 8), res: make(chan Result, 1)}
+	r := &ttyRelay{master: master, shown: &syncBuf{}, calls: make(chan string, 8), res: make(chan Result, 1), winch: make(chan os.Signal)}
 	go io.Copy(r.shown, master)
 	d, c := startDaemon(t, attach.Reply{OK: true})
 	r.d = d
@@ -39,7 +43,7 @@ func newTTYRelay(t *testing.T, promptFn func(string) string) *ttyRelay {
 	}
 	go func() {
 		res, _ := Run(Options{Conn: c, Hello: attach.HelloMsg{Mode: attach.ModeAgent, Term: "xterm"}, Leader: 0x1c, In: slave, Out: slave, TTY: slave,
-			Winch: make(chan os.Signal), ResultHold: 60 * time.Millisecond,
+			Winch: r.winch, ResultHold: 60 * time.Millisecond, AskGuard: testGuard,
 			Prompt: func(line string) string { r.calls <- line; return fn(line) }})
 		r.res <- res
 	}()
@@ -97,7 +101,8 @@ func TestPromptOnANormalScreenIsAnOverlayThatRestoresTheScreen(t *testing.T) {
 	if got := r.call(t); got != "status" {
 		t.Fatalf("command %q", got)
 	}
-	r.waitShown(t, "ran status | second line")
+	r.waitShown(t, "second line") // several rows: they stay until a key is pressed, which the agent does not get
+	r.type_("x")
 	r.waitShown(t, "\x1b[?1049l")
 	r.waitShown(t, "held-bytes")
 	shown := r.shown.String()
@@ -149,11 +154,11 @@ func TestEscapeDismissesAndTypingGoesBackToTheAgent(t *testing.T) {
 }
 
 func TestPromptResultCannotInjectEscapeSequences(t *testing.T) {
-	r := newTTYRelay(t, func(string) string { return "x\x1b]52;c;QUJD\x07y\x1b[21t" })
+	r := newTTYRelay(t, func(string) string { return "x\x1b]52;c;QUJD\x07y\x1b[21t\u202e" })
 	r.type_(leader + ":ls\r")
 	r.call(t)
 	r.waitShown(t, "x]52;c;QUJDy[21t") // the printable remnants are harmless text; the ESC and BEL that made them sequences are gone
-	if strings.Contains(r.shown.String(), "\x1b]52") || strings.Contains(r.shown.String(), "\x1b[21t") || strings.Contains(r.shown.String(), "\x07") {
+	if strings.Contains(r.shown.String(), "\x1b]52") || strings.Contains(r.shown.String(), "\x1b[21t") || strings.Contains(r.shown.String(), "\x07") || strings.Contains(r.shown.String(), "\u202e") {
 		t.Errorf("a command's output reached the terminal with its escape sequences: %q", r.shown.String())
 	}
 }
@@ -169,24 +174,5 @@ func TestWithoutAPromptCallbackTheLeaderColonDoesNothing(t *testing.T) {
 	}
 	if got != "ab" {
 		t.Errorf("agent received %q, want the key after the leader kept", got)
-	}
-}
-
-func TestDisplayText(t *testing.T) {
-	for _, tc := range []struct {
-		in    string
-		width int
-		want  string
-	}{
-		{"hello", 20, "hello"},
-		{"a\nb\n\n c ", 20, "a | b | c"},
-		{"x\x1b[31my\x07z", 20, "x[31myz"}, // the ESC and BEL are gone, so nothing can start a sequence
-		{"abcdefghij", 5, "abcd…"},
-		{"héllo ☃", 20, "héllo ☃"},
-		{"anything", 0, "…"},
-	} {
-		if got := displayText(tc.in, tc.width); got != tc.want {
-			t.Errorf("displayText(%q, %d) = %q, want %q", tc.in, tc.width, got, tc.want)
-		}
 	}
 }

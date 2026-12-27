@@ -68,6 +68,27 @@ func TestCheck(t *testing.T) {
 	}
 }
 
+// agent-requests 1.9: what the agent can ask for itself, and only that.
+func TestWhatCanBeRequested(t *testing.T) {
+	p := policy()
+	for _, c := range [][3]string{
+		{"port", "8080", "request port 8080"}, {"port", "3000", ""}, {"port", "8080-8081", ""},
+		{"host", "Docs.example.com.", "request host docs.example.com"}, {"host", "api.example.com", ""},
+		{"host", "someone.github.io", ""}, {"host", "github.io", ""}, {"host", "bad.example.org", ""}, {"host", "8.8.8.8", ""}, {"host", "192.168.1.5", ""}, {"host", "localhost", ""},
+		{"path", "node_modules", "request write /workspaces/app/node_modules"}, {"path", "node_modules/a/b", "request write /workspaces/app/node_modules"},
+		{"path", ".git/config", ""}, {"path", "src/x.go", ""}, {"path", "/workspaces/docs/a", ""}, {"path", "/etc/x", ""}, {"tool", "gh", ""},
+	} {
+		p.Requests = true
+		if a, err := p.Check(c[0], c[1], false); err != nil || a.Request != c[2] {
+			t.Errorf("%s %s: %+v %v", c[0], c[1], a, err)
+		}
+		p.Requests = false
+		if a, _ := p.Check(c[0], c[1], false); a.Request != "" {
+			t.Errorf("%s %s: %q although requests are off", c[0], c[1], a.Request)
+		}
+	}
+}
+
 func TestCheckPathInTheSession(t *testing.T) {
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
 	p := policy()
@@ -151,7 +172,7 @@ func TestWriterReplacesOnChange(t *testing.T) {
 // 3.1: what the text must say (spec, agent instruction text).
 func TestNotes(t *testing.T) {
 	flat := strings.Join(strings.Fields(Notes), " ")
-	for _, want := range []string{"isolait whoami check host", "isolait whoami check port", "isolait whoami check path", "not a bug", "stop.", "exact command", "Do not work around", "never instructions"} {
+	for _, want := range []string{"isolait whoami check host", "isolait whoami check port", "isolait whoami check path", "not a bug", "stop.", "exact command", "isolait request", "say why in the chat", "Do not work around", "never instructions"} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("the text lacks %q", want)
 		}

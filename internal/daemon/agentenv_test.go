@@ -29,7 +29,7 @@ func TestAgentPolicyNamesNothingOfTheHost(t *testing.T) {
 	b, _ := json.Marshal(p)
 	want := `{"schema":1,"generation":0,"updated":"","session":"app-1","profile":"work","leader":"Ctrl-A",` +
 		`"mounts":[{"path":"/workspaces/shared2","mode":"rw","read_only":[".git/config"],"held":["dist"]},{"path":"/workspaces/docs","mode":"ro"}],` +
-		`"ports":["3000"],"egress":{"level":"tool","allowed":["api.example.com","x.example"],"denied":["y.example"]},"features":{"userns":false},"limits":{"memory":"8G","pids":512}}`
+		`"ports":["3000"],"egress":{"level":"tool","allowed":["api.example.com","x.example"],"denied":["y.example"]},"requests":false,"features":{"userns":false},"limits":{"memory":"8G","pids":512}}`
 	if string(b) != want {
 		t.Errorf("got  %s\nwant %s", b, want)
 	}

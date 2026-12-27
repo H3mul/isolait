@@ -122,6 +122,7 @@ func TestKeyPlacement(t *testing.T) {
 		"guard_files":               {`["scripts/run.sh"]`, both},
 		"guard_open":                {`[".git/hooks"]`, policyOnly},
 		"snapshots":                 {`"on"`, policyOnly},
+		"agent_requests":            {`false`, both}, // true: below
 		"agent_notes":               {`false`, policyOnly},
 		"snapshots_auto_limit":      {`"1G"`, neither},
 		"egress_tool_providers":     {`{ aider = ["openai"] }`, policyOnly},
@@ -163,6 +164,7 @@ func TestKeyPlacement(t *testing.T) {
 	for k, v := range keys {
 		check(k, k+" = "+v[0]+"\n", v[1])
 	}
+	check("agent_requests", "agent_requests = true\n", policyOnly)
 	check("egress", "egress = \"lan\"\n", policyOnly)
 	check("egress_allow", "egress_allow = [\"192.168.1.50\"]\n", policyOnly)
 	if _, err := ParseWorkspace("committed", []byte("path = \"/ws\"\n")); err == nil {

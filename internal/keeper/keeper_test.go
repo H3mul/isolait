@@ -6,13 +6,12 @@ import (
 	"io"
 	"net"
 	"os"
-	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/H3mul/isolait/internal/attach"
 	"github.com/H3mul/isolait/internal/config"
 	"github.com/H3mul/isolait/internal/daemon"
 	"github.com/H3mul/isolait/internal/toolwire"
@@ -58,6 +57,9 @@ type fake struct {
 	like      daemon.ToolBase
 	logged    []entry
 	fail      error
+	early     bool            // yes comes before anybody can have read the question
+	do        toolwire.Result // what a granted request gives
+	changes   int
 }
 
 type fakeBox struct {
@@ -88,6 +90,9 @@ func (f *fake) ask(ctx context.Context, _, text string) answer {
 	f.questions <- text
 	select {
 	case a := <-f.replies:
+		if a == yes && !f.early {
+			f.pass(attach.AskGuard)
+		}
 		return a
 	case <-ctx.Done():
 		return unanswered
@@ -125,6 +130,15 @@ func (f *fake) direct(config.SecretTool, []string) (func(), error) {
 func (f *fake) standIn(n string) error { f.mu.Lock(); f.standIns[n] = true; f.mu.Unlock(); return nil }
 func (f *fake) noStandIn(n string)     { f.mu.Lock(); delete(f.standIns, n); f.mu.Unlock() }
 func (f *fake) log(e entry)            { f.mu.Lock(); f.logged = append(f.logged, e); f.mu.Unlock() }
+
+func (f *fake) look(kind, target string) (*change, toolwire.Result) {
+	if kind != "port" {
+		return nil, toolwire.Refused(1, "type it")
+	}
+	return &change{name: "port " + target, title: "port " + target, text: "port " + target, fix: "allow port " + target,
+		do: func() toolwire.Result { return f.do }}, toolwire.Result{}
+}
+func (f *fake) changed() { f.changes++ }
 
 func setup(t *testing.T, how string) (*Keeper, *fake, config.SecretTool) {
 	t.Helper()
@@ -292,11 +306,11 @@ func TestTreatments(t *testing.T) {
 	if err != nil || f.undone != 1 || len(notes) != 1 || !strings.Contains(notes[0], "may have kept it") {
 		t.Errorf("leaving direct: %v %v", notes, err)
 	}
-	if s := k.status(); len(s) != 1 || s[0].How != config.ToolAsk || s[0].State != "locked" {
+	if s := k.status().Tools; len(s) != 1 || s[0].How != config.ToolAsk || s[0].State != "locked" {
 		t.Errorf("status: %+v", s)
 	}
 	k.set(def, config.ToolOff)
-	if len(k.status()) != 0 || len(f.standIns) != 0 {
+	if len(k.status().Tools) != 0 || len(f.standIns) != 0 {
 		t.Error("off left something")
 	}
 	if r := use(k, "gh", "x"); r.Code != statusRefused {
@@ -406,33 +420,7 @@ func TestRefusedWordsAndTheLog(t *testing.T) {
 	f.fail = errors.New("store says made-up things")
 	k2, f2, _ := setup(t, config.ToolNoAsk)
 	f2.fail = f.fail
-	if r := use(k2, "gh", "x"); r.Code != 1 || strings.Contains(r.Text, "store") || k2.status()[0].Last != f.fail.Error() {
+	if r := use(k2, "gh", "x"); r.Code != 1 || strings.Contains(r.Text, "store") || k2.status().Tools[0].Last != f.fail.Error() {
 		t.Errorf("a failed secret: %+v %+v", r, k2.status())
-	}
-}
-
-// The real question, with a program that answers like pinentry.
-func TestPinentry(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
-	t.Setenv("DISPLAY", ":made-up")
-	for reply, want := range map[string]answer{"OK": yes, "ERR 83886179 cancelled <Pinentry>": no, "ERR 83886194 not confirmed": no, "ERR 83918950 no tty": unanswered} {
-		os.WriteFile(filepath.Join(dir, "pinentry"), []byte("#!/bin/sh\necho OK hello\nwhile read -r l; do echo \"$l\" >> "+dir+"/log; case $l in CONFIRM) echo '"+reply+"';; *) echo OK;; esac; done\n"), 0o755)
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		if got := pinentry(ctx, "title", "first\nGETPIN 100%"); got != want {
-			t.Errorf("%s: %v, want %v", reply, got, want)
-		}
-		cancel()
-	}
-	b, _ := os.ReadFile(dir + "/log")
-	if lines := strings.Split(string(b), "\n"); slices.Contains(lines, "GETPIN 100%") || !strings.Contains(string(b), "first%0AGETPIN 100%25") {
-		t.Errorf("text of the agent became a command: %s", b)
-	}
-	t.Setenv("DISPLAY", "")
-	t.Setenv("WAYLAND_DISPLAY", "")
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	if got := pinentry(ctx, "t", "x"); got != unanswered {
-		t.Errorf("without a display: %v", got)
 	}
 }

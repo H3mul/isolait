@@ -39,6 +39,8 @@ type Options struct {
 	Prompt func(line string) string
 	// ResultHold is how long the prompt's result stays on screen before it closes (default 1.5 s).
 	ResultHold time.Duration
+	// AskGuard is how long a question ignores the keyboard (default attach.AskGuard).
+	AskGuard time.Duration
 }
 
 // Result says how the session ended.
@@ -80,10 +82,16 @@ func Run(o Options) (Result, error) {
 		o.ResultHold = 1500 * time.Millisecond
 	}
 
+	if o.AskGuard == 0 {
+		o.AskGuard = attach.AskGuard
+	}
+
 	s := &state{o: o, conn: conn, filter: term.NewInputFilter(o.Leader), done: make(chan struct{}), cols: h.Cols, rows: h.Rows}
 	if s.cols < 1 || s.rows < 1 {
 		s.cols, s.rows = 80, 24
 	}
+	s.screen = newScreen(s.cols, s.rows)
+	defer func() { s.mu.Lock(); s.screen.close(); s.mu.Unlock() }()
 	restore := s.enterTerminal()
 	defer restore()
 
@@ -112,9 +120,12 @@ type state struct {
 	san    term.Sanitizer
 
 	cols, rows int
-	prompt     promptState
+	over       overlay
+	closes     int // counts the overlays that closed, so that a timer of an old one does nothing
+	screen     *screen
+	asked      *attach.Question // the question that has no answer yet
 
-	mu     sync.Mutex // guards filter, san, size, prompt, result, err and timer
+	mu     sync.Mutex // guards filter, san, size, over, screen, asked, result, err and timer
 	outMu  sync.Mutex // serialises writes to the terminal
 	result Result
 	err    error
@@ -158,7 +169,8 @@ func (s *state) enterTerminal() func() {
 	s.writeOut([]byte("\x1b[?2004h"))
 	return func() {
 		s.mu.Lock()
-		s.closePromptLocked() // leave the prompt's overlay if the session ended while it was open
+		s.asked = nil
+		s.closeLocked() // leave the overlay if the session ended while it was open
 		alt := s.san.Modes().AltScreen
 		s.mu.Unlock()
 		seq := "\x1b[?2004l" // our own paste mode
@@ -184,12 +196,17 @@ func (s *state) readOutput() {
 			s.mu.Lock()
 			clean := append([]byte(nil), s.san.Write(f.Payload)...)
 			s.filter.SetAgentPaste(s.san.Modes().BracketedPaste)
-			if s.prompt.open {
-				s.holdLocked(clean) // the prompt owns the bottom row: show the agent's output once it closes
+			if s.over.kind != closed {
+				s.holdLocked(clean) // the overlay owns the last rows: show the agent's output once it closes
 			} else {
-				s.writeOut(clean)
+				s.agentOut(clean)
 			}
 			s.mu.Unlock()
+		case attach.Ask:
+			var q attach.Question
+			if json.Unmarshal(f.Payload, &q) == nil {
+				s.ask(q)
+			}
 		case attach.Exit:
 			var e attach.ExitInfo
 			json.Unmarshal(f.Payload, &e)
@@ -248,7 +265,7 @@ func (s *state) apply(evs []term.Event) bool {
 		case term.EvPrompt:
 			s.openPrompt()
 		case term.EvPromptInput:
-			s.promptInput(e.Data)
+			s.overlayInput(e.Data)
 		}
 	}
 	return false
@@ -260,7 +277,7 @@ func (s *state) followWindow(w <-chan os.Signal) {
 		case <-w:
 			if cols, rows, err := pty.GetSize(int(s.o.TTY.Fd())); err == nil {
 				s.mu.Lock()
-				s.cols, s.rows = cols, rows
+				s.resizeLocked(cols, rows)
 				s.mu.Unlock()
 				s.conn.Send(attach.Frame{Type: attach.Resize, Payload: attach.ResizePayload(cols, rows)})
 			}

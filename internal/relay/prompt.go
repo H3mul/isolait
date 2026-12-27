@@ -1,33 +1,150 @@
 package relay
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
-	"unicode"
 
+	"charm.land/lipgloss/v2"
 	"github.com/H3mul/isolait/internal/attach"
 )
 
-// maxHeld bounds the agent output kept while the prompt is open; beyond it chunks are dropped and the agent is
-// asked to repaint when the prompt closes.
+// maxHeld bounds the agent output kept while an overlay is open; beyond it chunks are dropped and the agent is
+// asked to repaint when the overlay closes.
 const maxHeld = 4 << 20
 
-// promptState is the leader prompt: a one-line editor on the terminal's bottom row.
+// resultWait is how long a result of several rows stays when nobody presses a key.
+const resultWait = 30 * time.Second
+
+// overlay is what isolait draws at the bottom of the terminal, over the agent: the leader prompt, the result of its
+// command, or a question.
 //
-// On a normal screen the prompt opens on the terminal's alternate screen, so closing it brings the agent's
-// screen back exactly as it was. When the agent itself is on the alternate screen (which cannot be nested) the
-// prompt overwrites the bottom row between a saved and a restored cursor, and the agent is asked to repaint.
-// Agent output is held while the prompt is open so it cannot draw over it.
-type promptState struct {
-	open     bool
-	overlay  bool // opened on the alternate screen
-	running  bool // Enter was pressed: a command is running or its result is showing
-	editor   editor
-	held     [][]byte
-	heldLen  int
-	dropped  bool
-	hideTick *time.Timer
+// On a normal screen it opens on the terminal's alternate screen with a copy of the agent's screen behind it, so closing
+// it brings the agent's screen back exactly as it was. When the agent itself is on the alternate screen (which cannot be
+// nested) the overlay overwrites the last rows between a saved and a restored cursor, puts them back from the copy, and
+// the agent is asked to repaint. Agent output is held while an overlay is open so it cannot draw over it.
+type overlay struct {
+	kind    kind
+	own     bool     // opened on the alternate screen
+	behind  []string // the agent's screen when the overlay opened; nil: unknown
+	covered int      // rows drawn at the bottom; -1: the whole screen has to be drawn
+	lines   []string // of a result
+	pop     *popup
+	editor  editor
+	held    [][]byte
+	heldLen int
+	dropped bool
+	timer   *time.Timer
+}
+
+type kind int
+
+const (
+	closed   kind = iota
+	prompt        // the user types a command
+	busy          // it runs, or its result of one row is showing; the keyboard is the agent's again
+	result        // a result of several rows, until a key is pressed
+	question      // isolait asks
+)
+
+// openLocked starts an overlay. The caller draws it.
+func (s *state) openLocked(k kind) {
+	s.over = overlay{kind: k, own: !s.san.Modes().AltScreen, behind: s.screen.rows()}
+	if s.over.own {
+		s.over.covered = -1
+		s.writeOut([]byte("\x1b[?1049h\x1b[2J"))
+	} else {
+		s.writeOut([]byte("\x1b7\x1b[?6l")) // rows count from the top of the screen, also when the agent scrolls a part of it
+	}
+}
+
+// drawLocked paints lines on the last rows, and above them the rows of the agent that are no longer covered. column is
+// where the cursor stands in the last row; 0 hides it.
+func (s *state) drawLocked(lines []string, column int) {
+	if len(lines) > s.rows {
+		lines = lines[len(lines)-s.rows:]
+	}
+	o, top := &s.over, s.rows-len(lines)
+	from := min(top, s.rows-o.covered)
+	if o.covered < 0 {
+		from = 0
+	}
+	var b strings.Builder
+	b.WriteString("\x1b[?25l")
+	for r := from; r < s.rows; r++ {
+		row := ""
+		if r >= top {
+			row = lines[r-top]
+		} else if r < len(o.behind) {
+			row = o.behind[r]
+		}
+		fmt.Fprintf(&b, "\x1b[%d;1H\x1b[0m\x1b[2K%s\x1b[0m", r+1, row)
+	}
+	if column > 0 {
+		fmt.Fprintf(&b, "\x1b[%d;%dH\x1b[?25h", s.rows, column)
+	}
+	o.covered = len(lines)
+	s.writeOut([]byte(b.String()))
+}
+
+// redrawLocked paints the overlay as it is now.
+func (s *state) redrawLocked() {
+	switch s.over.kind {
+	case prompt:
+		shown := barLine(":"+s.over.editor.text(), s.cols)
+		s.drawLocked([]string{shown}, lipgloss.Width(shown)+1)
+	case busy, result:
+		s.drawLocked(s.over.lines, 0)
+	case question:
+		if b := s.over.pop.box(s.cols, s.rows, time.Now()); b != nil {
+			s.drawLocked(b, 0)
+		} else {
+			s.closeLocked() // the terminal became too small; it comes back when there is room
+		}
+	}
+}
+
+// closeLocked removes the overlay, puts the cursor and the screen back, and releases the held output. A question that
+// came meanwhile is shown then.
+func (s *state) closeLocked() {
+	o := s.over
+	if o.kind == closed {
+		return
+	}
+	if o.timer != nil {
+		o.timer.Stop()
+	}
+	if o.own {
+		s.writeOut([]byte("\x1b[?1049l"))
+	} else {
+		s.drawLocked(nil, 0)
+		s.writeOut([]byte("\x1b8"))
+	}
+	if s.san.Modes().CursorHidden {
+		s.writeOut([]byte("\x1b[?25l"))
+	} else {
+		s.writeOut([]byte("\x1b[?25h"))
+	}
+	if !o.own || o.dropped {
+		s.conn.Send(attach.Frame{Type: attach.Redraw}) // the last rows were overwritten, or output was lost
+	}
+	s.over = overlay{}
+	s.closes++
+	for _, h := range o.held {
+		s.agentOut(h)
+	}
+	s.filter.ClosePrompt()
+	s.filter.Capture(false)
+	if o.kind != question {
+		s.showLocked()
+	}
+}
+
+// agentOut writes output of the agent to the terminal and to the copy of its screen.
+func (s *state) agentOut(b []byte) {
+	s.screen.write(b)
+	s.writeOut(b)
 }
 
 func (s *state) openPrompt() {
@@ -37,146 +154,150 @@ func (s *state) openPrompt() {
 		s.filter.ClosePrompt()
 		return
 	}
-	s.prompt = promptState{open: true, overlay: !s.san.Modes().AltScreen}
-	var b strings.Builder
-	if s.prompt.overlay {
-		b.WriteString("\x1b[?1049h\x1b[2J")
-	} else {
-		b.WriteString("\x1b7")
+	if s.over.kind == question { // only an answer closes it
+		return
 	}
-	s.drawPromptLocked(&b)
-	s.writeOut([]byte(b.String()))
+	s.closeLocked()            // a result that is still showing
+	if s.over.kind != closed { // a question was waiting for it: it goes first
+		s.filter.ClosePrompt()
+		return
+	}
+	s.filter.OpenPrompt()
+	s.openLocked(prompt)
+	s.redrawLocked()
 }
 
-func (s *state) promptInput(data []byte) {
+// overlayInput takes the keys that do not go to the agent.
+func (s *state) overlayInput(data []byte) {
 	s.mu.Lock()
-	if !s.prompt.open {
-		noPrompt := s.o.Prompt == nil
-		s.mu.Unlock()
-		if noPrompt { // the leader opened no prompt, so what was typed after it is ordinary input for the agent
+	defer s.mu.Unlock()
+	switch s.over.kind {
+	case closed:
+		if s.o.Prompt == nil { // the leader opened no prompt, so what was typed after it is ordinary input for the agent
 			s.conn.Send(attach.Frame{Type: attach.Data, Payload: data})
 		}
-		return
-	}
-	if s.prompt.running {
-		s.mu.Unlock()
-		return
-	}
-	act, changed := s.prompt.editor.feed(data)
-	switch act {
-	case actDismiss:
-		s.closePromptLocked()
-	case actRun:
-		line := s.prompt.editor.text()
-		s.prompt.running = true
-		s.filter.ClosePrompt() // keyboard goes back to the agent while the result is showing
-		s.mu.Unlock()
-		go s.runPrompt(line)
-		return
-	default:
-		if changed {
-			var b strings.Builder
-			s.drawPromptLocked(&b)
-			s.writeOut([]byte(b.String()))
+	case prompt:
+		switch act, changed := s.over.editor.feed(data); {
+		case act == actDismiss:
+			s.closeLocked()
+		case act == actRun:
+			s.over.kind = busy
+			s.over.lines = []string{barLine(":"+s.over.editor.text(), s.cols)}
+			s.filter.ClosePrompt() // keyboard goes back to the agent while the result is showing
+			go s.runPrompt(s.over.editor.text())
+		case changed:
+			s.redrawLocked()
 		}
+	case result:
+		s.closeLocked()
+	case question:
+		p := s.over.pop
+		if answered, yes := p.feed(data, time.Now()); answered {
+			b, _ := json.Marshal(attach.AnswerMsg{ID: p.q.ID, Yes: yes})
+			s.conn.Send(attach.Frame{Type: attach.Answer, Payload: b})
+			s.asked = nil
+			s.closeLocked()
+			return
+		}
+		s.redrawLocked()
 	}
-	s.mu.Unlock()
 }
 
 func (s *state) runPrompt(line string) {
-	result := s.o.Prompt(line) // outside the lock: it may talk to the daemon
+	text := s.o.Prompt(line) // outside the lock: it may talk to the daemon
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.prompt.open {
+	if s.over.kind != busy {
 		return
 	}
-	var b strings.Builder
-	s.drawRowLocked(&b, displayText(result, s.cols-1))
-	b.WriteString("\x1b[?25l")
-	s.writeOut([]byte(b.String()))
-	s.prompt.hideTick = time.AfterFunc(s.o.ResultHold, func() {
-		s.mu.Lock()
-		s.closePromptLocked()
-		s.mu.Unlock()
-	})
+	hold := s.o.ResultHold
+	if s.over.lines = resultLines(text, s.cols, s.rows); len(s.over.lines) > 1 {
+		s.over.kind, hold = result, resultWait
+		s.filter.Capture(true)
+	}
+	s.redrawLocked()
+	s.over.timer = time.AfterFunc(hold, s.unless(func() { s.closeLocked() }))
 }
 
-// closePromptLocked removes the prompt, puts the cursor and the screen back, and releases the held output.
-func (s *state) closePromptLocked() {
-	if !s.prompt.open {
+// unless returns f for a timer of the overlay that is open now: it does nothing when that one has closed.
+func (s *state) unless(f func()) func() {
+	n := s.closes
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.closes == n && s.over.kind != closed {
+			f()
+		}
+	}
+}
+
+// ask takes a question from the daemon, or takes the open one back.
+func (s *state) ask(q attach.Question) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.asked != nil && s.asked.ID == q.ID {
 		return
 	}
-	var b strings.Builder
-	if s.prompt.overlay {
-		b.WriteString("\x1b[?1049l")
-	} else {
-		b.WriteString("\x1b8")
+	s.asked = nil
+	if s.over.kind == question {
+		s.closeLocked()
 	}
-	if s.san.Modes().CursorHidden {
-		b.WriteString("\x1b[?25l")
-	} else {
-		b.WriteString("\x1b[?25h")
+	if q.ID != "" {
+		s.asked = &q
+		s.writeOut([]byte("\a"))
+		s.showLocked()
 	}
-	s.writeOut([]byte(b.String()))
-	if !s.prompt.overlay || s.prompt.dropped {
-		s.conn.Send(attach.Frame{Type: attach.Redraw}) // the bottom row was overwritten, or output was lost
+}
+
+// showLocked shows the question that waits, if there is one and nothing else is open. One that does not fit stays open
+// for `isolait approve request`.
+func (s *state) showLocked() {
+	if s.asked == nil || s.over.kind != closed {
+		return
 	}
-	for _, h := range s.prompt.held {
-		s.writeOut(h)
+	p := &popup{q: *s.asked, since: time.Now(), guard: s.o.AskGuard}
+	if p.box(s.cols, s.rows, p.since) == nil {
+		return
 	}
-	if t := s.prompt.hideTick; t != nil {
-		t.Stop()
-	}
+	s.openLocked(question)
+	s.over.pop = p
 	s.filter.ClosePrompt()
-	s.prompt = promptState{}
+	s.filter.Capture(true)
+	s.redrawLocked()
+	s.countdown()
+}
+
+// countdown redraws the question each second until its keys work.
+func (s *state) countdown() {
+	left := s.over.pop.guard - time.Since(s.over.pop.since)
+	if left <= 0 {
+		return
+	}
+	s.over.timer = time.AfterFunc(min(left, (left-1)%time.Second+1), s.unless(func() {
+		s.redrawLocked()
+		if s.over.kind == question {
+			s.countdown()
+		}
+	}))
 }
 
 func (s *state) holdLocked(b []byte) {
-	if s.prompt.heldLen+len(b) > maxHeld {
-		s.prompt.dropped = true
+	if s.over.heldLen+len(b) > maxHeld {
+		s.over.dropped = true
 		return
 	}
-	s.prompt.held = append(s.prompt.held, b)
-	s.prompt.heldLen += len(b)
+	s.over.held = append(s.over.held, b)
+	s.over.heldLen += len(b)
 }
 
-func (s *state) drawPromptLocked(b *strings.Builder) {
-	text := ":" + s.prompt.editor.text()
-	shown := displayText(text, s.cols-1)
-	s.drawRowLocked(b, shown)
-	col := len([]rune(shown)) + 1
-	fmt.Fprintf(b, "\x1b[%d;%dH\x1b[?25h", s.rows, col)
-}
-
-// drawRowLocked paints text on the bottom row in reverse video.
-func (s *state) drawRowLocked(b *strings.Builder, text string) {
-	fmt.Fprintf(b, "\x1b[%d;1H\x1b[2K\x1b[7m%s\x1b[0m", s.rows, text)
-}
-
-// displayText makes text safe and short enough for one terminal row: control characters are dropped (so a
-// command's output can never inject escape sequences) and it is cut to width runes. Lines are joined with " | ".
-func displayText(s string, width int) string {
-	var out []rune
-	for _, line := range strings.Split(s, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		if len(out) > 0 {
-			out = append(out, []rune(" | ")...)
-		}
-		for _, r := range line {
-			if unicode.IsControl(r) {
-				continue
-			}
-			out = append(out, r)
-		}
+// resizeLocked follows the terminal's size.
+func (s *state) resizeLocked(cols, rows int) {
+	s.cols, s.rows = cols, rows
+	s.screen.resize(cols, rows)
+	if s.over.kind == closed {
+		s.showLocked()
+		return
 	}
-	if width < 1 {
-		width = 1
-	}
-	if len(out) > width {
-		out = append(out[:width-1], '…')
-	}
-	return string(out)
+	s.over.behind, s.over.covered = s.screen.rows(), -1
+	s.redrawLocked()
 }

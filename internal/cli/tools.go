@@ -148,11 +148,15 @@ func startTools(base, id string, tools map[string]config.SecretTool, access map[
 func approveCmd(d deps) *cobra.Command {
 	var no bool
 	c := &cobra.Command{
-		Use: "approve TOOL [--no]", Short: "Answer for a tool that waits for your yes, or unlock it before it is used", Args: cobra.ExactArgs(1),
+		Use: "approve TOOL|request [--no]", Short: "Answer for a tool that waits for your yes or unlock it before it is used, or answer the open question", Args: cobra.ExactArgs(1),
+		Long: "`approve TOOL` answers for a tool at once. `approve request` shows the question that waits in a session without a terminal.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			base, id, err := target(cmd, d, nil)
 			if err != nil {
 				return err
+			}
+			if args[0] == "request" {
+				return approveRequest(cmd, d, base, id, no)
 			}
 			if _, err := os.Stat(daemon.KeeperPath(base, id)); err != nil {
 				return fmt.Errorf("%s is not allowed in session %s; `isolait allow tool %s` allows it", args[0], id, args[0])
@@ -168,14 +172,14 @@ func approveCmd(d deps) *cobra.Command {
 			return nil
 		},
 	}
-	c.Flags().BoolVar(&no, "no", false, "refuse: the tool stays locked until you approve it")
+	c.Flags().BoolVar(&no, "no", false, "refuse: a tool stays locked until you approve it")
 	return c
 }
 
-// keeperCmd is the process on the host that holds a session's secret tools (see keeper.Main).
+// keeperCmd is the process on the host that asks the user and holds a session's secret tools (see keeper.Main).
 func keeperCmd(d deps) *cobra.Command {
 	return &cobra.Command{
-		Use: "_tools", Short: "Hold a session's secret tools (internal)", Hidden: true, Args: cobra.ExactArgs(1),
+		Use: "_tools", Short: "Ask the user and hold a session's secret tools (internal)", Hidden: true, Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			base, err := d.runtime()
 			if err != nil {
@@ -189,7 +193,13 @@ func keeperCmd(d deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return keeper.Main(base, args[0], p.StateDir, exe)
+			return keeper.Main(base, args[0], p.StateDir, exe, func() {
+				if st, err := daemon.Query(base, args[0]); err == nil {
+					if err := noteEnd(p, st, nil); err != nil {
+						fmt.Fprintf(os.Stderr, "a granted request will not be listed when the session ends: %v\n", err)
+					}
+				}
+			})
 		},
 	}
 }

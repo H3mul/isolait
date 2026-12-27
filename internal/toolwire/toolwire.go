@@ -18,12 +18,19 @@ import (
 // MaxMsg is the largest message; a command with more arguments is refused by name.
 const MaxMsg = 128 << 10
 
-// Request asks to run a tool. It can name a tool and never a program.
+// Request asks to run a tool, or asks the user for a change of the session. It can name a tool and never a program.
 type Request struct {
-	Tool string   `json:"tool"`
+	Tool string   `json:"tool,omitempty"`
+	Ask  *Ask     `json:"ask,omitempty"`
 	Args []string `json:"args"`
 	Cwd  string   `json:"cwd"`
 	Term string   `json:"term,omitempty"`
+}
+
+// Ask names one change of the session that the user may approve: a port, a host or write, and one target.
+type Ask struct {
+	Kind   string `json:"kind"`
+	Target string `json:"target"`
 }
 
 // Signal is sent after the request.
@@ -82,7 +89,7 @@ func Serve(l *net.UnixListener, h func(c *net.UnixConn, r Request, files []*os.F
 			files, err := Recv(c, &r)
 			defer CloseAll(files)
 			c.SetReadDeadline(time.Time{})
-			if err != nil || len(files) != 3 || r.Tool == "" {
+			if err != nil || len(files) != 3 || (r.Tool == "") == (r.Ask == nil) {
 				Send(c, Refused(1, "bad request"))
 				return
 			}

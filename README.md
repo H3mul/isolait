@@ -103,6 +103,7 @@ tool roots  none
 ports       none
 env         HOME, ISOLAIT, ISOLAIT_ENV, ISOLAIT_SESSION, LANG, LOGNAME, PATH, USER
 egress      tool + 0 allowed, 0 denied
+requests    on
 read-only   /workspaces/api/.git/config, /workspaces/api/.git/hooks
 review      /workspaces/api: nothing changed since the last review
 $ isolait stop <sid>
@@ -198,11 +199,11 @@ markers reach the agent only if it asked for them. Change the key with `leader` 
 
 Leader then `:` opens a one-line prompt on the bottom row and runs isolait commands against the session you are
 in, with the same arguments as on the command line (`status`, `list`, `stop`, and the mount and port commands as
-they arrive). Enter runs the command and shows the result on one row for a moment; Escape or Ctrl-C dismisses it.
-Commands that attach, start another session or are internal are refused. On a normal screen the prompt opens on
-the terminal's alternate screen, so the agent's screen is untouched when it closes; over an agent that is itself on
-the alternate screen it overwrites the bottom row and asks the agent to repaint. Agent output is held while the
-prompt is open and shown after it closes.
+they arrive). It covers the last row; the agent stays visible above. Enter runs the command and shows the result: one line in
+that row for a moment, more in a box until you press a key. Escape or Ctrl-C dismisses the prompt. Commands that attach, start
+another session or are internal are refused. Agent output is held while the prompt is open and shown after it closes. isolait
+keeps a copy of the agent's screen for this; what was on it before you attached is missing from the copy until the agent draws
+again.
 
 
 #### Terminal safety
@@ -243,7 +244,7 @@ isolait whoami check tool gh                # --json for all of them
 ```
 
 `check` exits 0 when the target is granted, 1 when it is not and 2 when it cannot say. You can run the same commands in the
-leader prompt. The agent can only read: it stops and gives you the command, and you type it. `/isolait/env/denied.json`
+leader prompt. The agent cannot grant anything: it stops and asks you, or gives you the command to type. `/isolait/env/denied.json`
 lists what the network policy refused. The files name nothing of your host: no source paths, no variables, no reasons.
 The allowed hosts include those of a `*_BASE_URL` that you passed in.
 
@@ -251,6 +252,36 @@ Claude Code and OpenCode are told to do this by a short text in the sandbox's `/
 `/etc/opencode/opencode.json`), which they read in addition to your own instructions. Nothing is written to a home or a
 project. For another agent, link the text in its instructions: `/isolait/env/AGENTS.md`. `agent_notes = false` in a profile,
 your policy file or the global config leaves the two files in `/etc` out.
+
+### Requests of the agent
+
+For three things the agent can ask you directly, and its command waits for your answer:
+
+```
+isolait request port 3000                   # a port of your machine
+isolait request host docs.example.com       # a host name
+isolait request write dist                  # a folder that is held in the sandbox, such as build output
+```
+
+The question appears at the bottom of the session's terminal, over the agent. isolait writes it, and it says what a yes does; the
+agent's reasons are in the chat. **For the first 5 seconds it ignores every key**, and what you type goes nowhere. Then the arrow
+keys pick *Refuse* or *Allow*, and Enter confirms. A yes changes this session only, outside the agent's control, as if you had
+typed the command. Without an attached terminal, `isolait approve request` shows the question in another one (`--no` refuses).
+
+| Your answer | Exit status for the agent | What it is told |
+|---|---|---|
+| Allow | 0 | granted |
+| Refuse | 77 | do not ask again, go on without it; isolait does not show the same request again |
+| none within a minute | 75 | you are away, go on with other work; nothing is asked for the next 5 minutes |
+| Allow, but it failed | 1 | that it failed |
+
+After three refusals the agent cannot ask any more in that session. Everything else stays a command that you type: network
+levels, wildcards, addresses, hosts where anyone can publish, directories, files that your own tools run, tools with a
+credential, and `--save`. Requests are logged in `tools.log` in isolait's state directory. `agent_requests = false` turns them off
+([config](docs/config.md)).
+
+Two things to know: an agent can draw something that looks like a question, but what you type there goes to the agent and grants
+nothing. And an agent that was misled can still persuade you, so look at the name of a host before you allow it.
 
 ### Mounting more directories
 

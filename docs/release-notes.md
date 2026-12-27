@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Feature: the agent can ask you
+
+- **`isolait request port|host|write TARGET`**, for the agent: the question appears at the bottom of the session's terminal, and the
+  agent waits up to a minute and learns the answer. **On by default**; `agent_requests = false` turns it off. New: `approve
+  request`, the row `requests` in `isolait status`, and a process of isolait on the host in every session where requests are on
+  (README, "Requests of the agent").
+- **Behaviour change: questions about tools appear in the terminal, not in a window.** `pinentry` is no longer used. A question
+  ignores every key for its first 5 seconds. `answer` in `tool_rules` must be more than `5s`.
+- **The leader prompt covers only the last row**, and the agent stays visible above it. A result of several lines gets a box that
+  stays until you press a key.
+
 ### Feature: keeping what you change in a session
 
 - **`--save`** on `allow`, `deny`, `mount` and `unmount` keeps the change for each later session in the project. New:

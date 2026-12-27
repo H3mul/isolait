@@ -1,13 +1,15 @@
 package keeper
 
 import (
-	"bufio"
 	"context"
+	"crypto/rand"
 	"fmt"
 	"os"
-	"os/exec"
-	"strconv"
 	"strings"
+	"time"
+
+	"github.com/H3mul/isolait/internal/attach"
+	"github.com/H3mul/isolait/internal/daemon"
 )
 
 type answer int
@@ -18,51 +20,36 @@ const (
 	no
 )
 
-// pinentry asks for a yes on the user's display. It is the question of pinentry, never its field for a password. When
-// it cannot ask, the question stays open for `isolait approve`.
-func pinentry(ctx context.Context, title, text string) answer {
-	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+// ask puts a question on the session's terminal, or on one that attaches in time. Without a terminal it stays open for
+// `isolait approve`.
+func (m *machine) ask(ctx context.Context, title, text string) answer {
+	q := attach.Question{ID: rand.Text(), Title: title, Lines: append(strings.Split(text, "\n"), "Session "+m.id+" in "+clean(m.workdir, 200))}
+	wait := time.Minute
+	if t, ok := ctx.Deadline(); ok {
+		wait = time.Until(t)
+	}
+	defer context.AfterFunc(ctx, func() { daemon.TakeBack(m.base, m.id, q.ID) })()
+	y, ok, err := daemon.Ask(m.base, m.id, q, wait)
+	switch {
+	case err != nil:
+		fmt.Fprintf(os.Stderr, "a question could not be shown: %v\n", err)
+		<-ctx.Done()
+	case ok && y:
+		return yes
+	case ok:
+		return no
+	}
+	return unanswered
+}
+
+// shown asks, and does not count a yes that came sooner than anybody can read. The terminal ignores early keys already;
+// this is the check on this side.
+func (k *Keeper) shown(ctx context.Context, title, text string) answer {
+	start := k.h.now()
+	a := k.h.ask(ctx, title, text)
+	if a == yes && k.h.now().Sub(start) < attach.AskGuard {
 		<-ctx.Done()
 		return unanswered
 	}
-	cmd := exec.CommandContext(ctx, "pinentry")
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		return unanswered
-	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return unanswered
-	}
-	if cmd.Start() != nil {
-		<-ctx.Done()
-		return unanswered
-	}
-	defer cmd.Wait()
-	defer in.Close()
-	quote := strings.NewReplacer("%", "%25", "\n", "%0A", "\r", "%0D").Replace
-	fmt.Fprintf(in, "SETTITLE isolait\nSETDESC %s\nSETOK Allow\nSETCANCEL Refuse\nCONFIRM\n", quote(title+"\n\n"+text))
-	got := unanswered
-	for sc, n := bufio.NewScanner(out), 0; sc.Scan(); {
-		word, rest, _ := strings.Cut(sc.Text(), " ")
-		if word != "OK" && word != "ERR" {
-			continue
-		}
-		if n++; n < 6 { // the greeting and the four settings
-			continue
-		}
-		if word == "OK" {
-			got = yes
-		} else if num, _, _ := strings.Cut(rest, " "); num != "" {
-			code, _ := strconv.Atoi(num)
-			if c := code & 0xffff; c == 99 || c == 114 { // cancelled, not confirmed
-				got = no
-			}
-		}
-		break
-	}
-	if got == unanswered { // it could not show anything: leave the question open
-		<-ctx.Done()
-	}
-	return got
+	return a
 }

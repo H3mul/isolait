@@ -48,7 +48,7 @@ const sshAgentAt = "/isolait/ssh-agent"
 // RunPath is where a toolbox takes commands.
 func RunPath(base, id string) string { return filepath.Join(session.Dir(base, id), "run.sock") }
 
-// KeeperPath is the control socket of a session's keeper; it exists once the user allowed a tool.
+// KeeperPath is the control socket of a session's keeper; it exists when the agent may ask or the user allowed a tool.
 func KeeperPath(base, id string) string { return filepath.Join(session.Dir(base, id), "keeper.sock") }
 
 // StandInDir is the host side of /isolait/stand-ins.
@@ -115,6 +115,9 @@ func (t *Toolbox) serve(path, argv0, hostHome string, tm *terminals) (*net.UnixL
 		extra = append(extra, "SSH_AUTH_SOCK="+sshAgentAt)
 	}
 	go toolwire.Serve(l, func(c *net.UnixConn, r toolwire.Request, files []*os.File) toolwire.Result {
+		if r.Ask != nil {
+			return toolwire.Refused(1, "bad request")
+		}
 		cwd := hostHome // a folder that only the agent's sandbox has
 		if d := filepath.Clean(r.Cwd); strings.HasPrefix(d, sandbox.Workspaces+"/") {
 			cwd = d

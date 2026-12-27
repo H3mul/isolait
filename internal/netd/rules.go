@@ -234,6 +234,16 @@ func UserContentRefusal(r Rule) string {
 	return ""
 }
 
+// AnyoneCanPublish returns the platform that the host name belongs to when strangers can put content there, or "".
+func AnyoneCanPublish(name string) string {
+	for _, u := range userContent {
+		if name == u || strings.HasSuffix(name, "."+u) {
+			return u
+		}
+	}
+	return ""
+}
+
 // CheckAllowEntry is the refusal of a user-supplied allow entry: nil when it may be used, otherwise an error
 // that names the entry, the reason and the way to accept it. overrides is egress_allow_wildcards_ok.
 func CheckAllowEntry(r Rule, overrides []string) error {
