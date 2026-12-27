@@ -9,8 +9,11 @@ of the user, not a bug.
 - Before you take a refused connection, an unknown host, a port that does not answer or a file that cannot be written
   for a bug, run the check that fits: ` + "`isolait whoami check host NAME`, `isolait whoami check port N`" + ` or
   ` + "`isolait whoami check path PATH`" + `. ` + "`isolait whoami`" + ` lists everything that is granted.
-- If it is not granted, stop. Tell the user what you need and why, and give them the exact command that the check printed.
-  They type it; you cannot. Then try again: it takes effect at once, without a restart.
+- If it is not granted, stop. When the check prints an ` + "`isolait request`" + ` command, say why in the chat, then run it once: the
+  user is asked, and it waits for the answer, up to a minute. Otherwise give the user the exact command that the check
+  printed. They type it; you cannot. What is granted holds at once, without a restart.
+- Do what the request says when it ends. After a no, do not ask again. When the user is away, go on with other work and say
+  what is left.
 - A tool that needs the user's credential, such as gh, kubectl or ssh, may be there without the credential. Check it with
   ` + "`isolait whoami check tool NAME`" + `. When it says that the user is away, go on with other work and say what is left.
 - Do not work around a refusal: no other host, port, path or tool to the same end.
@@ -26,7 +29,7 @@ denied.json   the last names and addresses the network policy refused, with the 
 AGENTS.md     what an agent should do with this
 
 Read it with "isolait whoami", or ask about one thing: "isolait whoami check port 3000".
-A process here cannot change what is granted. Only the user can.
+A process here cannot change what is granted. Only the user can. If the check prints an "isolait request" command, that asks them.
 `
 
 // opencodeJSON adds the text to the instructions of OpenCode, next to the user's own.

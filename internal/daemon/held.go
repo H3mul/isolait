@@ -161,7 +161,7 @@ func (h *hotMounts) letOut(ws plan.Entry, rel string, e plan.Entry, agreed strin
 		return c, err
 	}
 	if p.ID != agreed {
-		c.Ask = &p
+		c.Ask, c.Busy = &p, h.busy(e.Dst, false) != nil
 		return c, nil
 	}
 	if err := h.busy(e.Dst, force); err != nil {

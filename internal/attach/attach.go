@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 )
 
 // Frame types. Which side sends each is noted.
@@ -20,6 +21,8 @@ const (
 	Redraw byte = 'r' // client to daemon: send SIGWINCH to the process so a TUI repaints
 	Detach byte = 'k' // client to daemon: leave the session running and close
 	Exit   byte = 'x' // daemon to client: JSON ExitInfo; the process is gone
+	Ask    byte = 'q' // daemon to client: JSON Question to put to the user; one without an ID takes the open one back
+	Answer byte = 'a' // client to daemon: JSON AnswerMsg
 )
 
 // MaxPayload bounds a frame so a broken peer cannot make the other side allocate without limit.
@@ -57,6 +60,23 @@ type Reply struct {
 type ExitInfo struct {
 	Code   int `json:"code"`
 	Signal int `json:"signal,omitempty"`
+}
+
+// AskGuard is how long a question ignores every key, so that nobody answers it while typing something else.
+const AskGuard = 5 * time.Second
+
+// Question is a yes-or-no question of isolait to the user. Its text is isolait's own; what comes from the sandbox in it
+// was checked before.
+type Question struct {
+	ID    string   `json:"id"`
+	Title string   `json:"title"`           // what a yes does
+	Lines []string `json:"lines,omitempty"` // what it means
+}
+
+// AnswerMsg answers the question ID.
+type AnswerMsg struct {
+	ID  string `json:"id"`
+	Yes bool   `json:"yes"`
 }
 
 // Conn writes frames safely from several goroutines.

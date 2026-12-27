@@ -1,7 +1,7 @@
-// Package keeper is the process on the host that holds a session's secret tools: it asks the user, gets the secret, runs
-// each tool in a sandbox of its own and forgets everything when the tool locks. It runs outside the sandbox and the
-// daemon's namespaces, because the user's keyring, display and SSH agent want to see the user. It starts when the user
-// first allows a tool, so a session without one has none.
+// Package keeper is the process on the host that takes what the agent asks the user for: a change of the session, or a
+// secret tool. For a tool it gets the secret, runs the tool in a sandbox of its own and forgets everything when the tool
+// locks. It runs outside the sandbox and the daemon's namespaces, because the user's keyring and SSH agent want to see the
+// user. It starts with the session, or, when requests are off, when the user first allows a tool.
 package keeper
 
 import (
@@ -49,6 +49,8 @@ type host interface {
 	standIn(name string) error // puts the stand-in where the agent finds it
 	noStandIn(name string)
 	log(entry)
+	look(kind, target string) (*change, toolwire.Result) // nil: the result answers it
+	changed()                                            // a request was granted
 }
 
 type tool struct {
@@ -92,10 +94,13 @@ type Keeper struct {
 	turn    chan struct{} // one question at a time
 	runs    int
 	ended   bool
+	over    chan struct{} // closed when the session ends
+
+	requests requests
 }
 
 func newKeeper(h host) *Keeper {
-	return &Keeper{h: h, tools: map[string]*tool{}, turn: make(chan struct{}, 1)}
+	return &Keeper{h: h, tools: map[string]*tool{}, turn: make(chan struct{}, 1), over: make(chan struct{}), requests: requests{refused: map[string]bool{}}}
 }
 
 // lock forgets the secret and ends what runs. The caller holds k.mu.
@@ -277,7 +282,7 @@ func (k *Keeper) question(t *tool, command string) {
 			ctx, cancel := context.WithTimeout(context.Background(), t.def.Answer)
 			shown := make(chan answer, 1)
 			go func() {
-				shown <- k.h.ask(ctx, fmt.Sprintf("The agent wants to use %s with your credential.", t.def.Name), "First command: "+command)
+				shown <- k.shown(ctx, fmt.Sprintf("The agent wants to use %s with your credential.", t.def.Name), "A yes covers everything it does with "+t.def.Name+" until that locks again.\nFirst command: "+command)
 			}()
 			select {
 			case a = <-got:
@@ -377,6 +382,9 @@ func (k *Keeper) serve(c *net.UnixConn, r toolwire.Request, files []*os.File) to
 			}
 		}
 	}()
+	if r.Ask != nil {
+		return k.request(*r.Ask, gone)
+	}
 	return k.command(r, files, pass, gone)
 }
 
@@ -458,8 +466,8 @@ func (k *Keeper) toolNamed(name string) *tool {
 	return &tool{}
 }
 
-// status lists the allowed tools.
-func (k *Keeper) status() []daemon.ToolStatus {
+// status lists the allowed tools, and says whether the agent may ask for changes.
+func (k *Keeper) status() daemon.KeeperStatus {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	var out []daemon.ToolStatus
@@ -478,7 +486,14 @@ func (k *Keeper) status() []daemon.ToolStatus {
 		}
 		out = append(out, s)
 	}
-	return out
+	asks := daemon.RequestsOn
+	switch {
+	case !k.requests.on:
+		asks = ""
+	case k.requests.noes >= maxNoes:
+		asks = fmt.Sprintf("off: you refused %d", k.requests.noes)
+	}
+	return daemon.KeeperStatus{Tools: out, Requests: asks}
 }
 
 // end locks everything for good.
@@ -486,6 +501,9 @@ func (k *Keeper) end() {
 	k.setting.Lock()
 	defer k.setting.Unlock()
 	k.mu.Lock()
+	if !k.ended {
+		close(k.over)
+	}
 	k.ended = true
 	tools := k.tools
 	k.tools = map[string]*tool{}

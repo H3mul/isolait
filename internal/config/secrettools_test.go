@@ -115,6 +115,8 @@ func TestSecretToolMistakesAreNamed(t *testing.T) {
 		"[secret_tool.x]\nfiles = [\"~/../y\"]":             "below your home",
 		"[secret_tool.x]\nsecret_env = { \"A B\" = \"c\" }": "variable name",
 		"[secret_tool.x]\nsecret_env = { A = \" \" }":       "variable name",
+		"[secret_tool.request]\n":                           "command name",
+		"[secret_tool.x]\nanswer = \"5s\"":                  "more than 5s",
 		"[secret_tool.x]\nidle = \"soon\"":                  "15m",
 		"[secret_tool.x]\nrefuse = [\"a b\"]":               "one word",
 		"[tool_rules]\ndefault = \"off\"":                   "tool_rules.default",

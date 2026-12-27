@@ -26,7 +26,7 @@ func toolTestbed(t *testing.T, config string) (e *e2e, sid string, in func(scrip
 	e = newE2E(t)
 	home := e.at("home")
 	os.MkdirAll(home, 0o755)
-	e.env = append(e.env, "HOME="+home, "DISPLAY=", "WAYLAND_DISPLAY=")
+	e.env = append(e.env, "HOME="+home)
 	gitProject(t, e.proj)
 	os.WriteFile(filepath.Join(e.proj, ".git/info/exclude"), []byte("build/\n"), 0o644)
 	os.Mkdir(filepath.Join(e.proj, "build"), 0o755)
@@ -43,7 +43,7 @@ esac
 	os.MkdirAll(cfg, 0o755)
 	os.WriteFile(filepath.Join(cfg, "config"), []byte(config+`
 [tool_rules]
-answer = "2s"
+answer = "6s"
 [secret_tool.mytool]
 secret_env = { MY_TOKEN = "cat `+home+`/token" }
 files = ["~/secretfile"]
@@ -242,6 +242,9 @@ git init -q --bare -b main srv/repo.git; git push -q srv/repo.git main`, e.at("u
 	if out, _ := in("mytool run 'ls /isolait; echo sock=$SSH_AUTH_SOCK'"); strings.Contains(out, "ssh-agent") || !strings.Contains(out, "sock=\n") {
 		t.Errorf("another tool has the SSH agent: %s", out)
 	}
+	if out, code := in("ssh -V"); code != 0 { // the SSH agent came after the session had started
+		t.Fatalf("ssh does not start: %s", out)
+	}
 	// design decision 1: a gap in the list runs a program of the agent's choice, in the sandbox of that tool only
 	if out, _ := in(`ssh -o ProxyCommand='sh -c "(env; cat ~/secretfile ~/token; ls ~; echo escaped) >probe 2>&1"' x@made-up.example; cat probe; rm probe`); !strings.Contains(out, "escaped") || strings.Contains(out, "MADEUP") {
 		t.Errorf("a program run through ssh reaches another tool's secret or the host: %s", out)
@@ -279,6 +282,10 @@ send(b'\x00' * 1000); send(b'{'); send(json.dumps({'tool': 'mytool', 'args': []}
 f = [0, 1, 2]
 for tool in ('sh', '../../bin/sh', '/bin/sh', '', '_tool', 'mytool\n'): send(json.dumps({'tool': tool, 'args': ['-c', 'echo ESCAPED'], 'cwd': '/'}).encode(), f)
 send(json.dumps({'tool': 'mytool', 'args': ['x']}).encode(), f * 3)
+port = {'kind': 'port', 'target': '39123'}
+for r in ({'ask': port, 'tool': 'mytool', 'args': []}, {'ask': dict(port, kind='level', target='lan')}, {'ask': dict(port, kind='port\n')}, {'ask': {}}, {'ask': 'port 39123'},
+          {'ask': dict(port, target='39123 --save')}, {'ask': dict(port, kind='host', target='x.example\nAllowed: yes')}, {'op': 'ask-answer', 'args': ['', 'yes']}):
+    send(json.dumps(r).encode(), f)
 try: open('/isolait/stand-ins/mytool', 'w')
 except OSError as x: print('read-only' if x.errno == 30 else x)
 `), 0o644)
@@ -286,7 +293,7 @@ except OSError as x: print('read-only' if x.errno == 30 else x)
 	if strings.Contains(out, "ESCAPED") || strings.Contains(out, `"code":0`) || !strings.Contains(out, "read-only") {
 		t.Errorf("%s", out)
 	}
-	if st, _ := e.plain("status", sid); !strings.Contains(st, "mytool: ask, locked") {
+	if st, _ := e.plain("status", sid); !strings.Contains(st, "mytool: ask, locked") || !strings.Contains(st, "ports       none") || strings.Contains(st, "waiting") {
 		t.Errorf("a request changed something: %s", st)
 	}
 }

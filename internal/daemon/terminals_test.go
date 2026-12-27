@@ -424,3 +424,62 @@ func TestAttachAndDetachRecordUseButExecDoesNot(t *testing.T) {
 	c.conn.Send(attach.Frame{Type: attach.Detach})
 	eventually(t, "detach recorded", func() bool { return count() == 2 })
 }
+
+// agent-requests 1.3: a question reaches the client that is there or comes, and is answered once.
+func TestAQuestionFindsTheUser(t *testing.T) {
+	tm := newRunningTerms(t, "cat")
+	type res struct{ yes, ok bool }
+	got := make(chan res, 1)
+	ask := func(id string, wait time.Duration) {
+		go func() { yes, ok := tm.ask(attach.Question{ID: id, Title: "t"}, wait); got <- res{yes, ok} }()
+		eventually(t, "the question", func() bool { q := tm.openQuestion(); return q != nil && q.ID == id })
+	}
+	conn := func() *attach.Conn {
+		a, b := sockPair(t)
+		go tm.Serve(b)
+		c := attach.NewConn(a)
+		c.SendJSON(attach.Hello, agentHello())
+		return c
+	}
+	next := func(c *attach.Conn) (q attach.Question) {
+		t.Helper()
+		for {
+			f, err := c.Recv()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f.Type == attach.Ask {
+				json.Unmarshal(f.Payload, &q)
+				return q
+			}
+		}
+	}
+	ask("one", 5*time.Second)
+	c := conn() // attaches while the question is open
+	if q := next(c); q.ID != "one" || q.Title != "t" {
+		t.Errorf("%+v", q)
+	}
+	if tm.answer("other", true) {
+		t.Error("an answer to another question counts")
+	}
+	c.SendJSON(attach.Answer, attach.AnswerMsg{ID: "one", Yes: true})
+	if r := <-got; !r.yes || !r.ok || tm.answer("one", false) {
+		t.Errorf("%+v, or answered twice", r)
+	}
+	next(c) // it is told that the question is over
+	ask("two", 5*time.Second)
+	if q := next(c); q.ID != "two" {
+		t.Errorf("%+v", q)
+	}
+	tm.takeBack("two")
+	if r := <-got; r.ok || next(c).ID != "" {
+		t.Errorf("taken back: %+v", r)
+	}
+	tm.takeBack("three") // before the question itself has come
+	if yes, ok := tm.ask(attach.Question{ID: "three"}, 5*time.Second); yes || ok {
+		t.Error("a question that was taken back is asked")
+	}
+	if yes, ok := tm.ask(attach.Question{ID: "four"}, 50*time.Millisecond); yes || ok || tm.openQuestion() != nil {
+		t.Error("nobody answered, and it is still open")
+	}
+}

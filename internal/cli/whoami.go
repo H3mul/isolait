@@ -73,6 +73,11 @@ func whoamiCmd(d deps) *cobra.Command {
 				}
 			}
 			row("ports", orNone(p.Ports))
+			if p.Requests {
+				row("requests", "on: isolait request port|host|write TARGET asks the user")
+			} else {
+				row("requests", "off: give the user the command")
+			}
 			row("network", "level "+p.Egress.Level)
 			row("  allowed", orNone(p.Egress.Allowed))
 			row("  denied", orNone(p.Egress.Denied))
@@ -128,9 +133,15 @@ func whoamiCmd(d deps) *cobra.Command {
 				}
 				w := cmd.OutOrStdout()
 				fmt.Fprintf(w, "%s: %s: %s\n", word, printable(a.Target), printable(a.Why))
+				ask := a.Request != "" && inside
+				if ask {
+					fmt.Fprintf(w, "you can ask the user, once; say why in the chat first:\n  isolait %s\n", printable(a.Request))
+				}
 				switch {
 				case a.Fix != "" && a.Granted:
 					fmt.Fprintln(w, "the user can let the changes out with")
+				case ask:
+					fmt.Fprintln(w, "or the user can type")
 				case a.Fix != "":
 					fmt.Fprintln(w, "the user can grant it, and you cannot; give them this command:")
 				case !a.Granted:

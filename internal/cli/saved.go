@@ -83,6 +83,25 @@ func noteStart(p config.Paths, st daemon.Status) error {
 	return writeChanges(file, changes{st.Workdir, o, o})
 }
 
+// noteEnd keeps the present state of a session for the list at its end. note adds what the session itself does not know.
+func noteEnd(p config.Paths, st daemon.Status, note func(end *opened)) error {
+	file, err := changesFile(p, st.Workdir, st.ID)
+	if err != nil {
+		return err
+	}
+	c, err := readChanges(file)
+	if err != nil { // a session of an older isolait has none
+		return nil
+	}
+	guard := c.End.Guard
+	c.End = openedNow(st)
+	c.End.Guard = guard
+	if note != nil {
+		note(&c.End)
+	}
+	return writeChanges(file, c)
+}
+
 // changed is called after each command that changed a running session: it keeps the present state for the list at the
 // end, and with save it also changes the saved file of the project.
 func changed(cmd *cobra.Command, d deps, base, id string, note func(end *opened), save func(s *config.Saved, others config.Grants)) error {
@@ -94,17 +113,8 @@ func changed(cmd *cobra.Command, d deps, base, id string, note func(end *opened)
 	if err != nil {
 		return err
 	}
-	file, _ := changesFile(p, st.Workdir, id)
-	if c, err := readChanges(file); err == nil { // a session of an older isolait has none
-		guard := c.End.Guard
-		c.End = openedNow(st)
-		c.End.Guard = guard
-		if note != nil {
-			note(&c.End)
-		}
-		if err := writeChanges(file, c); err != nil {
-			fmt.Fprintf(cmd.ErrOrStderr(), "warning: this change will not be listed when the session ends: %v\n", err)
-		}
+	if err := noteEnd(p, st, note); err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: this change will not be listed when the session ends: %v\n", err)
 	}
 	if yes, err := cmd.Flags().GetBool("save"); err != nil || !yes {
 		return nil

@@ -24,8 +24,8 @@ func TestResolvePrecedenceAndLists(t *testing.T) {
 		InheritPath: true,
 		Limits:      Limits{Pids: 300},
 		Hints:       true,
-		AgentNotes:  true,
-		Snapshots:   "auto", SnapshotsAutoLimit: "2G",
+		AgentNotes:  true, AgentRequests: true,
+		Snapshots: "auto", SnapshotsAutoLimit: "2G",
 		Egress: EgressConfig{Level: "tool"},
 	}
 	if !reflect.DeepEqual(got, want) {

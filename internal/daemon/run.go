@@ -66,12 +66,13 @@ type sessionState struct {
 }
 
 func (s *sessionState) status() Status {
-	tools := s.tools()
+	keeper := s.keeper()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := Status{ID: s.spec.ID, State: s.state(), Profile: s.spec.Profile, ProfileSource: s.spec.ProfileSource, Ephemeral: s.spec.Ephemeral, PID: os.Getpid(), Started: s.spec.Started, Workdir: s.spec.Workdir,
 		Roots: s.bins.Roots, Ports: []int{}, EnvNames: s.envNames, Warnings: append(append([]string{}, s.bins.Warnings...), s.seedWarn...), Links: s.links}
-	st.Network, st.Tools = s.net(), tools
+	st.Network, st.Tools, st.Requests = s.net(), keeper.Tools, keeper.Requests
+	st.RequestsWanted = s.spec.Requests
 	st.Guard = s.guard()
 	st.Egress = s.egress
 	if s.refusals != nil {
@@ -336,7 +337,7 @@ func Run(spec Spec) error {
 	}
 	go srv.Serve(func(r ctl.Request) (any, error) {
 		defer func() {
-			if !slices.Contains([]string{"ping", "status", "wait-startup", "agent-policy"}, r.Op) {
+			if !slices.Contains([]string{"ping", "status", "wait-startup", "agent-policy", "ask-open"}, r.Op) {
 				changed()
 			}
 		}()
@@ -403,6 +404,8 @@ func Run(spec Spec) error {
 			st.mu.Lock()
 			defer st.mu.Unlock()
 			return portOp(engine, r.Op == "allow-ports", r.Args[0])
+		case "ask", "ask-end", "ask-open", "ask-answer":
+			return tm.questionOp(r)
 		case "wait-startup":
 			waiters.Add(1)
 			defer waiters.Done()

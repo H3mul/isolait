@@ -14,9 +14,10 @@ the second sandbox ends and the token is forgotten.
 
 ## Answering
 
-- With a display and `pinentry` installed, a yes/no window opens.
-- Otherwise, or as well: `isolait approve gh`, in another terminal or after the leader key and a colon. `approve gh` before
-  the first use unlocks in advance, `approve gh --no` refuses until you approve.
+- The question appears at the bottom of the session's terminal. For the first 5 seconds it ignores every key, so that nothing you
+  are typing answers it. Then pick *Refuse* or *Allow* with the arrow keys and press Enter.
+- Without an attached terminal: `isolait approve request` shows the same question in another one, or `isolait approve gh`
+  answers it at once. `approve gh` before the first use unlocks in advance, `approve gh --no` refuses until you approve.
 - When you do not answer within 60 seconds, the command fails with status 75 and a text that tells the agent to go on with
   other work. For the next 5 minutes it is not asked again.
 

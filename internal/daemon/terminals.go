@@ -48,6 +48,9 @@ type terminals struct {
 	early    map[int]initshim.Event
 	closed   bool
 
+	question  *openQuestion // waits for the user's answer
+	takenBack string        // the question that was taken back last
+
 	// outputHook sees every PTY byte before it is routed; tests use it to prove the single path.
 	outputHook func([]byte)
 }
@@ -425,6 +428,9 @@ func (t *terminals) serveAgent(c *client, h attach.HelloMsg) {
 		}
 		t.cl.Signal(a.id, int(syscall.SIGWINCH))
 	}
+	if q := t.openQuestion(); q != nil {
+		c.conn.SendJSON(attach.Ask, q)
+	}
 	c.gate.Unlock()
 
 	t.pump(c, a)
@@ -487,6 +493,11 @@ func (t *terminals) pump(c *client, p *proc) {
 			}
 		case attach.Redraw:
 			t.cl.Signal(p.id, int(syscall.SIGWINCH))
+		case attach.Answer:
+			var a attach.AnswerMsg
+			if p.agent && json.Unmarshal(f.Payload, &a) == nil {
+				t.answer(a.ID, a.Yes)
+			}
 		case attach.Detach:
 			return
 		}

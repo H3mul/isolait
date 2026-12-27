@@ -37,13 +37,12 @@ type machine struct {
 	logFile  string
 	workdir  string
 	logMu    sync.Mutex
+	onChange func()
 }
+
+func (m *machine) changed() { m.onChange() }
 
 func (m *machine) now() time.Time { return time.Now().Round(0) } // the wall clock: a night asleep counts
-
-func (m *machine) ask(ctx context.Context, title, text string) answer {
-	return pinentry(ctx, title, text+"\n\nSession "+m.id+" in "+m.workdir)
-}
 
 func (m *machine) secret(t config.SecretTool) ([]string, error) {
 	env := []string{}
@@ -108,7 +107,7 @@ func (m *machine) open(t config.SecretTool, env []string, b daemon.ToolBase) (bo
 	s.ID, s.RuntimeBase, s.Profile, s.ProfileSource, s.Ephemeral, s.Detached = id, base, t.Name, "secret tool", true, true
 	s.Workdir, s.Name, s.RO, s.Hold = ws.Src, ws.Name, ws.RO, ws.Hold
 	s.Agent, s.HostPath, s.AllowUserns, s.NoAgentNotes, s.InheritPath = []string{t.Name}, os.Getenv("PATH"), false, true, false
-	s.HostEnv = nil
+	s.HostEnv, s.Requests = nil, false
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "LANG=") || strings.HasPrefix(kv, "LC_") || strings.HasPrefix(kv, "COLORTERM=") {
 			s.HostEnv = append(s.HostEnv, kv)
@@ -275,7 +274,7 @@ type entry struct {
 	Project  string   `json:"project"`
 	Tool     string   `json:"tool"`
 	Args     []string `json:"args"`
-	Decision string   `json:"decision"` // run, refused, no permission, failed or ended
+	Decision string   `json:"decision"` // run, refused, no permission, failed or ended; see request for the tool "request"
 	Exit     int      `json:"exit"`
 
 	secrets []string // K=V: values that must not be written, should the agent have got hold of one
@@ -319,13 +318,13 @@ func (m *machine) log(e entry) {
 // LogPath is where the commands of all sessions are logged.
 func LogPath(stateDir string) string { return filepath.Join(stateDir, "tools.log") }
 
-// Main is the keeper process of the session id. It ends with the session.
-func Main(base, id, stateDir, exe string) error {
+// Main is the keeper process of the session id. It ends with the session. It calls changed when the user granted a request.
+func Main(base, id, stateDir, exe string, changed func()) error {
 	st, err := daemon.Query(base, id)
 	if err != nil {
 		return err
 	}
-	m := &machine{base: base, id: id, exe: exe, logFile: LogPath(stateDir), workdir: st.Workdir}
+	m := &machine{base: base, id: id, exe: exe, logFile: LogPath(stateDir), workdir: st.Workdir, onChange: changed}
 	srv, err := ctl.Listen(daemon.KeeperPath(base, id))
 	if err != nil {
 		return err
@@ -351,6 +350,7 @@ func Main(base, id, stateDir, exe string) error {
 	}
 	defer l.Close()
 	k := newKeeper(m)
+	k.requests.on = st.RequestsWanted
 	go toolwire.Serve(l, k.serve)
 	done := make(chan struct{})
 	var once sync.Once
@@ -360,8 +360,12 @@ func Main(base, id, stateDir, exe string) error {
 			return "pong", nil
 		case r.Op == "status":
 			return k.status(), nil
-		case r.Op == "set" && len(r.Args) == 2: // args: the treatment, the tool's definition
+		case r.Op == "set" && len(r.Args) >= 2: // args: the treatment, the tool's definition, the caller's environment
 			var t config.SecretTool
+			for _, kv := range r.Args[2:] { // the SSH agent and the keyring may be known only where the user typed this
+				v, val, _ := strings.Cut(kv, "=")
+				os.Setenv(v, val)
+			}
 			if err := json.Unmarshal([]byte(r.Args[1]), &t); err != nil {
 				return nil, err
 			}
@@ -394,7 +398,7 @@ func Main(base, id, stateDir, exe string) error {
 	return nil
 }
 
-// Start makes sure that the session has a keeper. The keeper takes the caller's environment: its display and SSH agent.
+// Start makes sure that the session has a keeper. It has the caller's environment, until Set brings another.
 func Start(base, id, exe string) error {
 	path := daemon.KeeperPath(base, id)
 	up := func() bool { _, err := ctl.Call(path, ctl.Request{Op: "ping"}); return err == nil }
@@ -420,16 +424,16 @@ func Start(base, id, exe string) error {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return errors.New("the process that holds the secret tools did not start; see " + logf.Name())
+	return errors.New("the process that asks you and holds the secret tools did not start; see " + logf.Name())
 }
 
-// Set gives a tool a treatment in a running session.
+// Set gives a tool a treatment in a running session. The keeper takes over the caller's environment.
 func Set(base, id string, t config.SecretTool, how string) ([]string, error) {
 	b, err := json.Marshal(t)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := ctl.CallWait(daemon.KeeperPath(base, id), ctl.Request{Op: "set", Args: []string{how, string(b)}}, secretWait+30*time.Second)
+	resp, err := ctl.CallWait(daemon.KeeperPath(base, id), ctl.Request{Op: "set", Args: append([]string{how, string(b)}, os.Environ()...)}, secretWait+30*time.Second)
 	if err != nil {
 		return nil, err
 	}

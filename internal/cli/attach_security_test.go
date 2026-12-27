@@ -293,12 +293,12 @@ func TestLeaderPromptInASession(t *testing.T) {
 	p.type_("\x1c:")
 	p.waitFor("\x1b[?1049h") // a normal-screen agent: the prompt is an overlay on the alternate screen
 	p.type_("status\r")
-	p.waitFor("attached")                                                    // the status of this very session, on one row
-	if out := p.shown.String(); !strings.Contains(out, "profile  default") { // the row is cut at 80 columns: the mounts are not on it any more
-		t.Errorf("status output missing: %q", out)
-	}
+	p.waitFor("attached") // the status of this very session, in a box
+	p.waitFor("profile  default")
+	p.waitFor("press a key")
+	p.type_("q") // it closes the box and does not reach the agent
+	p.waitFor("\x1b[?1049l")
 	// commands that attach or start are refused in the prompt
-	p.waitFor("\x1b[?1049l") // the prompt closed by itself after showing the result
 	p.type_("\x1c:attach\r")
 	p.waitFor("not available in the prompt")
 	p.waitFor("\x1b[?1049l")
