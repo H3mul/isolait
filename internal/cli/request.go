@@ -22,9 +22,9 @@ import (
 func requestCmd() *cobra.Command {
 	var rw bool
 	c := &cobra.Command{
-		Use: "request port|host|write|mount|tool TARGET", Short: "Inside a session: ask the user for one port, one host name, one held folder, one file or folder of the machine, or one tool", Args: cobra.MinimumNArgs(2),
+		Use: "request port|host|egress|write|mount|tool TARGET", Short: "Inside a session: ask the user for a port, hosts, web access, a held folder, a file or folder of the machine, or a tool", Args: cobra.MinimumNArgs(2),
 		Long:    agentenv.Requests,
-		Example: "  isolait request port 3000\n  isolait request host docs.example.com\n  isolait request write dist\n  isolait request mount ~/dev/shared-lib\n  isolait request tool gh",
+		Example: "  isolait request port 3000\n  isolait request host docs.example.com\n  isolait request egress internet\n  isolait request write dist\n  isolait request mount ~/dev/shared-lib\n  isolait request tool gh",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dir := os.Getenv("ISOLAIT_ENV")
 			if dir == "" {
@@ -38,8 +38,16 @@ func requestCmd() *cobra.Command {
 			if rw && kind != "mount" {
 				return errors.New("--rw is for mount")
 			}
-			if len(args) > 2 && kind != "tool" {
-				return errors.New("one thing at a time: only a tool takes more than its name")
+			if len(args) > 2 && kind != "tool" && kind != "host" {
+				return errors.New("one thing at a time: only host and tool take more than one word")
+			}
+			if kind == "host" {
+				for i := 1; i < len(args); i++ { // web addresses, as an agent has them
+					if args[i], err = agentenv.HostOf(args[i]); err != nil {
+						return err
+					}
+				}
+				target = args[1]
 			}
 			if kind == "mount" { // where a link in here leads means nothing on the host
 				if target, err = filepath.Abs(target); err != nil {
@@ -69,8 +77,19 @@ func requestCmd() *cobra.Command {
 				if check == "" {
 					check = kind
 				}
-				a, err := p.Check(check, target, true)
-				if len(args) > 2 && err == nil {
+				var a agentenv.Answer
+				switch {
+				case kind == "egress":
+					a.Fix = "allow egress " + agentenv.Quote(target)
+				case kind == "host" && len(args) > 2:
+					a.Fix = "allow egress"
+					for _, h := range args[1:] {
+						a.Fix += " " + agentenv.Quote("host:"+h)
+					}
+				default:
+					a, err = p.Check(check, target, true)
+				}
+				if kind == "tool" && len(args) > 2 && err == nil {
 					a.Fix = "allow tool " + target
 					for _, s := range args[2:] {
 						a.Fix += " " + agentenv.Quote(s)

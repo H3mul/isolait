@@ -58,7 +58,7 @@ func TestTheRequestPage(t *testing.T) {
 		}
 	}
 	slices.Sort(keys)
-	if want := []string{"answer", "egress_allow", "egress_providers", "files", "idle", "max", "refuse", "secret_env", "ssh_agent"}; !slices.Equal(keys, want) || asks != 7 {
+	if want := []string{"answer", "egress_allow", "egress_providers", "files", "idle", "max", "refuse", "secret_env", "ssh_agent"}; !slices.Equal(keys, want) || asks != 8 {
 		t.Errorf("%d requests, keys %q, want %q", asks, keys, want)
 	}
 }

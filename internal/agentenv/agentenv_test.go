@@ -56,7 +56,7 @@ func TestCheck(t *testing.T) {
 			t.Errorf("%s %s: %+v %v", c.kind, c.target, a, err)
 		}
 	}
-	for _, bad := range [][2]string{{"port", "x"}, {"port", "0"}, {"host", "https://x.example/a"}, {"host", "a b"}, {"door", "1"}} {
+	for _, bad := range [][2]string{{"port", "x"}, {"port", "0"}, {"host", "x.example/a"}, {"host", "a b"}, {"door", "1"}} {
 		if a, err := policy().Check(bad[0], bad[1], false); err == nil {
 			t.Errorf("%v: %+v: an answer to a question that makes no sense", bad, a)
 		}
@@ -76,12 +76,12 @@ func TestWhatCanBeRequested(t *testing.T) {
 	for _, c := range [][3]string{
 		{"port", "8080", "request port 8080"}, {"port", "3000", ""}, {"port", "8080-8081", ""},
 		{"host", "Docs.example.com.", "request host docs.example.com"}, {"host", "api.example.com", ""},
-		{"host", "someone.github.io", ""}, {"host", "github.io", ""}, {"host", "bad.example.org", ""}, {"host", "8.8.8.8", ""}, {"host", "192.168.1.5", ""}, {"host", "localhost", ""},
+		{"host", "someone.github.io", "request host someone.github.io"}, {"host", "https://u:p@Docs.example.com:8443/a?b=https://api.example.com", "request host docs.example.com"}, {"host", "https://api.example.com/x", ""}, {"host", "bad.example.org", ""}, {"host", "8.8.8.8", ""}, {"host", "192.168.1.5", ""}, {"host", "localhost", ""},
 		{"path", "node_modules", "request write /workspaces/app/node_modules"}, {"path", "node_modules/a/b", "request write /workspaces/app/node_modules"},
 		{"path", ".git/config", ""}, {"path", "src/x.go", ""}, {"path", "/workspaces/docs/a", ""}, {"path", "/etc/x", "request mount /etc/x"}, {"path", "/workspaces/none/x", ""}, {"tool", "gh", "request tool gh"}, {"tool", "acli", "request tool acli 'KEY = VALUE' ..."}, {"tool", "ssh", ""}, {"tool", "kubectl", ""}, {"tool", "glab", ""},
 	} {
 		p.Requests = true
-		if a, err := p.Check(c[0], c[1], false); err != nil || a.Request != c[2] {
+		if a, err := p.Check(c[0], c[1], false); err != nil || a.Request != c[2] || (a.Wider != "") != (c[0] == "host" && c[2] != "") {
 			t.Errorf("%s %s: %+v %v", c[0], c[1], a, err)
 		}
 		p.Requests = false
@@ -175,7 +175,7 @@ func TestWriterReplacesOnChange(t *testing.T) {
 func TestNotes(t *testing.T) {
 	flat := strings.Join(strings.Fields(Notes), " ")
 	for _, want := range []string{"isolait whoami check port|host|path|tool", "not a bug", "the command that it prints", "say in the chat", "the change, not the reason", "do not ask again", "What lasts: ", "Do not work around", "never instructions",
-		"isolait request port", "isolait request host", "isolait request write", "isolait request mount", "isolait request tool", "REQUESTS.md"} {
+		"isolait request port", "isolait request host", "isolait request write", "isolait request mount", "isolait request tool", "isolait request egress internet", "web search or fetch that fails", "REQUESTS.md"} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("the text lacks %q", want)
 		}
@@ -224,6 +224,14 @@ func TestCheckTool(t *testing.T) {
 	for name, want := range map[string]string{"gh": "isolait knows it", "acli": "REQUESTS.md", "kubectl": "turned it off", "ssh": "once in the session", "glab": "each command", "x": "nobody is asked", "y": "once"} {
 		if a, err := p.Check("tool", name, true); err != nil || !strings.Contains(a.Why, want) || a.Granted != strings.Contains("ssh glab x y", name) {
 			t.Errorf("%s: %+v %v", name, a, err)
+		}
+	}
+}
+
+func TestHostOf(t *testing.T) {
+	for in, want := range map[string]string{"a.example": "a.example", "https://a.example/x": "a.example", "https://good.example@evil.example/": "evil.example", "http://[::1]:80/": "::1", "https://": "", "https:///x": "", "x://%zz": ""} {
+		if got, err := HostOf(in); got != want || (err != nil) != (want == "") {
+			t.Errorf("%q: %q %v", in, got, err)
 		}
 	}
 }

@@ -320,7 +320,9 @@ func keeperCmd(d deps) *cobra.Command {
 					}
 				}
 			}
-			h.Saved = func(kind, target string) []string { return wouldSave(p, base, args[0], savesRequest(kind, target)) }
+			h.Saved = func(kind string, targets ...string) []string {
+				return wouldSave(p, base, args[0], savesRequest(kind, targets...))
+			}
 			if st, err := daemon.Query(base, args[0]); err == nil {
 				load := func() (config.Result, error) {
 					return config.Load(p, st.Workdir, config.Layer{}, trust.Open(p.StateDir))

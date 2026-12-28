@@ -32,10 +32,10 @@ const secretWait = 2 * time.Minute
 
 // Hooks is what the typed commands do, for a change that the agent asked for.
 type Hooks struct {
-	Home       string                             // the user's
-	Own        []string                           // isolait's own directories
-	Changed    func()                             // a request was granted
-	Saved      func(kind, target string) []string // how the saved settings would differ with --save
+	Home       string                                        // the user's
+	Own        []string                                      // isolait's own directories
+	Changed    func()                                        // a request was granted
+	Saved      func(kind string, targets ...string) []string // how the saved settings would differ with --save
 	SavedMount func(config.Mount) []string
 	SavedIn    string // the file of the saved settings
 	Mount      func(m config.Mount, same string) (daemon.MountInfo, error)

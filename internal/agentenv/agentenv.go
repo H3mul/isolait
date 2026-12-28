@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -130,8 +131,9 @@ type Answer struct {
 	Granted bool   `json:"granted"`
 	Target  string `json:"target"`
 	Why     string `json:"why"`
-	Fix     string `json:"fix,omitempty"`     // the command for the leader prompt; empty when none would help
-	Request string `json:"request,omitempty"` // the command for the agent, when it may ask the user itself
+	Fix     string `json:"fix,omitempty"`           // the command for the leader prompt; empty when none would help
+	Request string `json:"request,omitempty"`       // the command for the agent, when it may ask the user itself
+	Wider   string `json:"request_wider,omitempty"` // for a host: the one that opens the web
 }
 
 // Check says whether the policy grants a port, a host or a path. local says that this runs inside the session, where
@@ -151,9 +153,7 @@ func (p Policy) Check(kind, target string, local bool) (Answer, error) {
 	case kind == "tool" && a.Why != toolOff && strings.HasPrefix(a.Fix, "allow tool "):
 		a.Request = "request tool " + strings.TrimPrefix(a.Fix, "allow tool ")
 	case kind == "host" && !a.Granted && strings.HasPrefix(a.Fix, "allow egress host:"):
-		if name := strings.TrimPrefix(a.Fix, "allow egress host:"); netd.AnyoneCanPublish(name) == "" {
-			a.Request = "request host " + name
-		}
+		a.Request, a.Wider = "request host "+strings.TrimPrefix(a.Fix, "allow egress host:"), "request egress internet"
 	}
 	return a, nil
 }
@@ -189,7 +189,23 @@ func (p Policy) port(target string) (Answer, error) {
 	return Answer{Granted: true, Target: target, Why: "open: connect to 127.0.0.1"}, nil
 }
 
+// HostOf is the host of a web address, or target itself when it is none.
+func HostOf(target string) (string, error) {
+	if !strings.Contains(target, "://") {
+		return target, nil
+	}
+	u, err := url.Parse(target)
+	if err != nil || u.Hostname() == "" {
+		return "", errors.New("that web address has no host")
+	}
+	return u.Hostname(), nil
+}
+
 func (p Policy) host(target string) (Answer, error) {
+	target, err := HostOf(target)
+	if err != nil {
+		return Answer{}, err
+	}
 	a := Answer{Target: target}
 	if ip, err := netip.ParseAddr(target); target == "localhost" || err == nil && ip.IsLoopback() {
 		a.Why = "that is the sandbox itself; a service on the user's machine is behind a port: isolait whoami check port N"

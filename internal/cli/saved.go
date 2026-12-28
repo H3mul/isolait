@@ -141,13 +141,20 @@ func changed(cmd *cobra.Command, d deps, base, id string, note func(end *opened)
 type saveFunc = func(s *config.Saved, others config.Grants)
 
 // savesRequest is what the typed command would save for a request; it is told the project's directory.
-func savesRequest(kind, target string) func(workdir string) saveFunc {
+func savesRequest(kind string, targets ...string) func(workdir string) saveFunc {
+	target := targets[0]
 	return func(workdir string) saveFunc {
 		switch kind {
 		case "port":
 			return savesPorts(target, true)
 		case "host":
-			return func(s *config.Saved, others config.Grants) { saveAllow(s, others, target) }
+			return func(s *config.Saved, others config.Grants) {
+				for _, t := range targets {
+					saveAllow(s, others, t)
+				}
+			}
+		case "egress":
+			return func(s *config.Saved, others config.Grants) { saveLevel(s, others, target) }
 		case "write":
 			if rel, _ := inProject(workdir, []string{target}); len(rel) == 1 {
 				return func(s *config.Saved, others config.Grants) { saveWrite(s, others, rel[0], true, false) }

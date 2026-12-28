@@ -256,11 +256,12 @@ your policy file or the global config leaves the two files in `/etc` out.
 
 ### Requests of the agent
 
-For four things the agent can ask you directly, and its command waits for your answer:
+The agent can ask you directly for these things, and its command waits for your answer:
 
 ```
 isolait request port 3000                   # a port of your machine
-isolait request host docs.example.com       # a host name
+isolait request host docs.example.com       # a host name or web address; several are one question
+isolait request egress internet             # every public address, for research on the web; or safe
 isolait request write dist                  # a folder that is held in the sandbox, such as build output
 isolait request mount ~/dev/shared-lib      # a file or folder of your machine, read-only; --rw for a writable folder
 isolait request tool gh                     # a program that needs your login, without giving the login away
@@ -269,10 +270,13 @@ isolait request tool gh                     # a program that needs your login, w
 The question appears at the bottom of the session's terminal, over the agent:
 
 ```
-╭─ isolait session permission request ─────────────────────────╮
+╭─ isolait permission request ─────────────────────────────────╮
 │ isolait allow port 3000                                      │
 │                                                              │
-│ with --save:                                                 │
+│ ephemeral · this session                                     │
+│ the agent can reach port 3000 of this machine                │
+│                                                              │
+│ only with --save · ~/.config/isolait/workspaces/api-…/saved  │
 │ - ports = [40100]                                            │
 │ + ports = [40100, 3000]                                      │
 │                                                              │
@@ -281,9 +285,10 @@ The question appears at the bottom of the session's terminal, over the agent:
 ╰──────────────────────────────────────────────────────────────╯
 ```
 
-It shows the command that does the same; the agent's reasons are in the chat. A yes changes this session only, outside the
-agent's control, as if you had typed the command. The lines below `with --save:` are not applied: they show what would keep the
-change for later sessions.
+It shows the command that does the same; the agent's reasons are in the chat. A yes acts outside the
+agent's control, as if you had typed the command. What is below `ephemeral` ends with the session. What is below `persistent` stays:
+files that are let out, or the definition of a tool. The lines below `only with --save` are not applied: they show what would keep
+the change for later sessions.
 
 **For the first 5 seconds the question ignores every key**, and what you type goes nowhere. Then `n`, `1` or Escape denies and `y`
 or `2` allows, when nothing else is typed for half a second before and after it. The arrow keys with Enter work too. Without
@@ -296,7 +301,9 @@ an attached terminal, `isolait approve request` shows the question in another on
 | none within a minute | 75 | go on with other work, and ask again if it is still needed; after 20 in a row, nothing is asked for 5 minutes |
 | Allow, but it failed | 1 | that it failed |
 
-What an allowed port, host or folder gives: a port lets the agent use whatever answers there, as you can. A host can receive data.
+What an allowed port, host or folder gives: a port lets the agent use whatever answers there, as you can. A host can receive data,
+and at `egress internet` that is every public address, until the session ends or you type `isolait deny egress internet`. On some hosts
+anyone can publish, such as `someone.github.io`; the question says so.
 A folder that is let out (`write`) is on your disk at once, and your own tools may run what is in it.
 
 **Files and folders of your machine.** The agent cannot ask for your home itself, for anything hidden in it (`~/.ssh`, `~/.config`
@@ -306,9 +313,8 @@ gets the same answer for a path that does not exist, but a path that brings up a
 session, wherever they are: run an MCP server that is one on the host, make it answer on a port (`supergateway` does that, for
 example as a systemd unit), and allow the port.
 
-After three refusals the agent cannot ask any more in that session. Everything else stays a command that you type: network
-levels, wildcards, addresses, hosts where anyone can publish, files that your own tools run, tools with a credential, and
-`--save`. Requests are logged in `tools.log` in isolait's state directory. `agent_requests = false` turns them off
+After three refusals the agent cannot ask any more in that session. Everything else stays a command that you type: the network
+level `lan`, addresses, files that your own tools run, and `--save`. Requests are logged in `tools.log` in isolait's state directory. `agent_requests = false` turns them off
 ([config](docs/config.md)).
 
 Two things to know: an agent can draw something that looks like a question, but what you type there goes to the agent and grants

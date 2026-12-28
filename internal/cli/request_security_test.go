@@ -120,10 +120,11 @@ func TestRequestsInARealSession(t *testing.T) {
 		"write /etc/passwd":              "",
 		"write .isolait":                 "",
 		"port 3000-3001":                 "allow port 3000-3001",
-		"host '*.example.com'":           "",
-		"host x.github.io":               "allow egress host:x.github.io",
+		"host '*.github.io'":             "anyone can publish",
+		"egress lan":                     "isolait allow egress lan",
+		"egress npm":                     "only egress safe or egress internet",
 		"host 10.0.0.1":                  "allow egress cidr:10.0.0.1",
-		"level lan":                      "only a port, a host, write, mount or a tool",
+		"level lan":                      "only a port, a host, egress, write, mount or a tool",
 		"tool nope":                      "REQUESTS.md",
 		"tool a/b":                       "not the name of a tool",
 		"mount ~/.ssh":                   "cannot be requested",
@@ -237,7 +238,8 @@ func TestRequestsOff(t *testing.T) {
 	list, _ := e.plain("list")
 	sid := sidRe.FindString(list)
 	for script, want := range map[string]string{"isolait request port 39100": "they can type: isolait allow port 39100", "isolait whoami check port 39100": "allow port 39100",
-		`isolait request tool acmecli 'files = ["~/x"]'`: `they can type: isolait allow tool acmecli 'files = ["~/x"]'`, "isolait whoami check tool gh": "allow tool gh"} {
+		`isolait request tool acmecli 'files = ["~/x"]'`: `they can type: isolait allow tool acmecli 'files = ["~/x"]'`, "isolait whoami check tool gh": "allow tool gh",
+		"isolait request egress internet": "they can type: isolait allow egress internet", "isolait request host https://a.example/x b.example": "they can type: isolait allow egress host:a.example host:b.example"} {
 		p := e.onPTY("--sid", sid, "exec", "--", "sh", "-c", script)
 		if code := p.exitCode(); code != 1 || !strings.Contains(p.shown.String(), want) || strings.Contains(p.shown.String(), "isolait request port 39100\r") {
 			t.Errorf("%s: %d %s", script, code, p.shown.String())

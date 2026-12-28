@@ -20,7 +20,7 @@ import (
 	"github.com/H3mul/isolait/internal/toolwire"
 )
 
-// The agent may ask the user for one port, one host name, one held folder, one file or folder of the machine, or one tool.
+// The agent may ask the user for one port, host names, a wider network, one held folder, one file or folder of the machine, or one tool.
 // The question is written here, and a yes runs the code of the typed command.
 
 const maxNoes = 3 // after so many refusals the agent may not ask in this session any more
@@ -199,14 +199,14 @@ func (m *machine) look(want toolwire.Ask, how string) (*change, toolwire.Result)
 	}
 	check := kind
 	switch kind {
-	case "port", "host", "mount", "tool":
+	case "port", "host", "mount", "tool", "egress":
 	case "write":
 		check = "path"
 		if !path.IsAbs(target) {
 			return bad("write needs a path from the root, such as /workspaces/app/dist")
 		}
 	default:
-		return bad("only a port, a host, write, mount or a tool can be requested")
+		return bad("only a port, a host, egress, write, mount or a tool can be requested")
 	}
 	if target != clean(target, 1000) {
 		return bad("that is not a name that can be shown to the user")
@@ -220,6 +220,12 @@ func (m *machine) look(want toolwire.Ask, how string) (*change, toolwire.Result)
 	}
 	if kind == "mount" {
 		return m.lookMount(p, target, want.RW)
+	}
+	switch kind {
+	case "host":
+		return m.lookHosts(p, append([]string{target}, want.Settings...))
+	case "egress":
+		return m.lookLevel(p.Egress.Level, target)
 	}
 	a, err := p.Check(check, target, false)
 	if err != nil {
@@ -244,17 +250,6 @@ func (m *machine) look(want toolwire.Ask, how string) (*change, toolwire.Result)
 				return m.failed(c, err)
 			}
 			return toolwire.Result{Text: "granted: port " + a.Target + " is open; connect to 127.0.0.1"}
-		}
-	case "host":
-		name := a.Fix[len("allow egress host:"):]
-		c.name = "host " + name
-		c.ends = []string{"the agent can reach " + name}
-		c.saved = m.hooks.Saved("host", name)
-		c.do = func() toolwire.Result {
-			if _, err := daemon.EgressChange(m.base, m.id, "allow", "host:"+name); err != nil {
-				return m.failed(c, err)
-			}
-			return toolwire.Result{Text: "granted: " + name + " is open now"}
 		}
 	case "write":
 		if !slices.ContainsFunc(p.Mounts, func(mt agentenv.Mount) bool {

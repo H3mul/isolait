@@ -33,7 +33,7 @@ type Ask struct {
 	Target string `json:"target"`
 	RW     bool   `json:"rw,omitempty"` // mount: writable
 
-	Settings []string `json:"settings,omitempty"` // tool: KEY = VALUE each, for its definition
+	Settings []string `json:"settings,omitempty"` // tool: KEY = VALUE each, for its definition; host: further names
 }
 
 // Signal is sent after the request.

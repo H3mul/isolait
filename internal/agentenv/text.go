@@ -6,18 +6,18 @@ const Notes = `# You are in an isolait sandbox
 This session runs in a sandbox that the user controls. Some hosts, ports, files and tools are not open to you. That is a
 decision of the user, not a bug.
 
-- **Check first.** Before you take a refused connection, a port that does not answer, a file that cannot be written or a
-  tool that is not there for a bug, run ` + "`" + `isolait whoami check port|host|path|tool TARGET` + "`" + `. ` + "`" + `isolait whoami` + "`" + ` lists everything.
+- **Check first.** Before you take a web search or fetch that fails, a refused connection, a file that cannot be written or
+  a missing tool for a bug or a site that is down, run ` + "`" + `isolait whoami check port|host|path|tool TARGET` + "`" + `. ` + "`" + `isolait whoami` + "`" + ` lists everything.
 - **Then ask, or stop.** When the check prints a request, say in the chat what you need and why: the question shows the
   user the change, not the reason. Then run it once, one thing at a time. It waits up to a minute for the answer:
   - ` + "`" + `isolait request port 3000` + "`" + `: a service on the user's machine
-  - ` + "`" + `isolait request host docs.example.com` + "`" + `: a host on the network
+  - ` + "`" + `isolait request host docs.example.com` + "`" + `: a host of the web, or several; for open research ` + "`" + `isolait request egress internet` + "`" + `
   - ` + "`" + `isolait request write DIR` + "`" + `: let a held folder out; what you write in one stays in the sandbox until then
   - ` + "`" + `isolait request mount PATH` + "`" + `: a file or folder of the user's machine; ` + "`" + `--rw` + "`" + ` to write in a folder
   - ` + "`" + `isolait request tool gh` + "`" + `: a program of the user that needs a login. You get the program, not the login. A request
     can define one that isolait does not know: read /isolait/env/REQUESTS.md first
 - When the check prints no request, give the user the command that it prints. They type it; you cannot.
-- After a yes, go on: it holds at once. After a no, do not ask again. When nobody answered, do other work and try later.
+- A yes holds at once. After a no, do not ask again. When nobody answered, do other work and try later.
 - A grant ends with the session. What lasts: files let out of a held folder, what you write through a writable mount, and
   the definition of a tool.
 - Do not work around a refusal: no other host, port, path or tool to the same end.
@@ -29,7 +29,9 @@ const Requests = `A request shows the user a question in the terminal of the ses
 what would change, not why: say that in the chat before. Ask for one thing at a time.
 
   isolait request port 3000                   a service on the user's machine; then connect to 127.0.0.1:3000
-  isolait request host docs.example.com       one host name
+  isolait request host docs.example.com       a host name or web address; several are one question
+  isolait request egress internet             every public address, for this session; egress safe for package registries,
+                                              GitHub, documentation and search only
   isolait request write dist                  let a held folder out. The files that you wrote in it are copied to the
                                               user's disk at once and stay there; the question shows how many
   isolait request mount ~/dev/shared-lib      a file or folder of the user's machine, to read; prints where it is in here
@@ -43,6 +45,16 @@ ANSWERS (exit code)
   77  the user said no, or turned it off: do not ask again, go on without it
   75  nobody answered, or the question cannot be shown now: do other work, and do what the text says
   1   it cannot be requested, or it failed; the text says why
+
+THE WEB
+Most hosts are closed at first. When a web search or web fetch fails here, the network policy is the likely reason, in
+whatever words your tool says it: the name is not found, or the connection is refused. Do not answer from memory or try other
+sites instead.
+
+  - Check the host: isolait whoami check host https://docs.example.com/guide
+  - One or a few pages that you know: request their hosts together. A page can lead to another host, such as www.example.com.
+  - Open research, where you cannot name the sites yet: request egress internet.
+  - A search can work while its results do not open: your provider may search for you, but pages are fetched from here.
 
 TOOLS
 A tool runs in a sandbox of its own, which has its login. You run it as usual and see what it prints, and never get the

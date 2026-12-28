@@ -35,6 +35,14 @@
 - When a tool fails because its sandbox refused a host, the agent is told which one.
 - Agents find everything that they can ask for in `isolait request --help` and `/isolait/env/REQUESTS.md`.
 
+### Feature: the agent can ask for the web
+
+- **`isolait request egress internet`** (or `safe`) asks for a wider network for this session. `lan` stays a command that you type.
+- **`isolait request host`** takes several names and web addresses in one question. All are opened or none.
+- **Behaviour change: the agent can ask for every host that you could open,** also for patterns such as `*.example.com` and for hosts where
+  anyone can publish, such as `someone.github.io`; the question says so.
+- Agents are told that a web search or web fetch that fails is most likely stopped by the network policy, and what to ask for.
+
 ### Sessions
 
 - **Fix: `claude` and the other agents start from `isolait start bash`** and any other command, also when they are installed as a

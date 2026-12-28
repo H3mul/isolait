@@ -660,6 +660,16 @@ M = [
      './internal/keeper', 'TestAskAlwaysShowsTheWholeCommand', False, 60),
     ('M321', 'internal/config/secrettools.go', '\t\tdelete(layers, name)\n', '\t\t_ = name\n',
      './internal/config', 'TestABrokenFileLeavesAShippedToolOut', False, 60),
+    ('M322', 'internal/keeper/web.go', 'case netd.CheckAllowEntry(rule, wildOK) != nil:', 'case false:',
+     './internal/keeper', 'TestHostsToOpen', False, 60),
+    ('M323', 'internal/keeper/web.go', 'change("revoke", back)', 'change("deny", back)',
+     './internal/keeper', 'TestOpenAllOrNone', False, 60),
+    ('M324', 'internal/keeper/web.go', '\tcase string(netd.LevelLan):\n', '\tcase string(netd.LevelLan) + "x":\n',
+     './internal/keeper', 'TestLevelChange', False, 60),
+    ('M325', 'internal/agentenv/agentenv.go', 'return u.Hostname(), nil', 'return u.Host, nil',
+     './internal/agentenv', 'TestHostOf', False, 60),
+    ('M326', 'internal/keeper/web.go', 'case a.Fix == "":', 'case false:',
+     './internal/keeper', 'TestHostsToOpen', False, 60),
 ]
 
 

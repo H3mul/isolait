@@ -296,3 +296,40 @@ func TestToolRulesAndRequests(t *testing.T) {
 	}
 	ends(run(sid, "isolait whoami"), 0, "acmecli (no-ask, unlocked)")
 }
+
+// request-egress 1.1 to 1.3, 2.2: hosts in one question, and the web, until the session ends.
+func TestRequestWebAccess(t *testing.T) {
+	e, start, run, ends := requestBed(t, "egress_deny = [\"bad.example\"]\n")
+	sid, user := start()
+	before := tree(e.at("cfg"))
+	ends(run(sid, "isolait whoami check host https://docs.example/a?b"), 1, "not granted: docs.example:", "isolait request host docs.example\n", "isolait request egress internet\n")
+	ends(run(sid, "isolait request host docs.example bad.example"), 1, "bad.example cannot be requested")
+	p := run(sid, "isolait request host https://docs.example/a someone.github.io && isolait whoami check host docs.example && isolait whoami check host someone.github.io")
+	for _, w := range []string{"isolait allow egress host:docs.example host:someone.github.io", "the agent can reach docs.example", "anyone can publish on github.io", "+ egress_allow = ['docs.example', 'someone.github.io']"} {
+		user.waitFor(w)
+	}
+	user.answer("ephemeral", allowKey)
+	ends(p, 0, "granted: docs.example, someone.github.io")
+	if st, _ := e.plain("status", sid); !strings.Contains(st, "allow     docs.example") || !strings.Contains(st, "someone.github.io") {
+		t.Errorf("%s", st)
+	}
+	ends(run(sid, "isolait request host docs.example"), 0, "granted already")
+
+	p = run(sid, "isolait request egress internet && isolait whoami check host anything.example; isolait whoami check host bad.example")
+	user.waitFor("every public address")
+	user.waitFor("+ egress = 'internet'")
+	user.answer("isolait allow egress internet", allowKey)
+	ends(p, 1, "granted: the network level is internet now", "granted: anything.example", "not granted: bad.example")
+	ends(run(sid, "isolait request egress safe"), 0, "granted already")
+	if !maps.Equal(tree(e.at("cfg")), before) {
+		t.Error("a request was saved")
+	}
+	e.plain("stop", sid)
+	sid, user = start()
+	ends(run(sid, "isolait whoami check host anything.example"), 1)
+	p = run(sid, "isolait request egress internet")
+	user.answer("isolait allow egress internet", denyKey)
+	ends(p, 77, "Do not ask again")
+	ends(run(sid, "isolait request egress internet"), 77)
+	ends(run(sid, "isolait whoami check host anything.example"), 1)
+}
