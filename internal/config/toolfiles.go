@@ -37,13 +37,13 @@ func parseToolFile(src, name string, data []byte) (SecretToolLayer, error) {
 }
 
 // readToolFiles reads the definitions. One that is broken is left out with a warning: it must not stop every session.
-func readToolFiles(globalDir string) (tools map[string]SecretToolLayer, warn []string) {
+func readToolFiles(globalDir string) (tools map[string]SecretToolLayer, bad map[string]string, warn []string) {
 	dir := filepath.Join(globalDir, ToolsDir)
 	ents, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		warn = append(warn, fmt.Sprintf("the tools in %s are ignored: %v", dir, err))
 	}
-	tools = map[string]SecretToolLayer{}
+	tools, bad = map[string]SecretToolLayer{}, map[string]string{}
 	for _, e := range ents {
 		if strings.HasPrefix(e.Name(), ".") {
 			continue
@@ -57,9 +57,21 @@ func readToolFiles(globalDir string) (tools map[string]SecretToolLayer, warn []s
 				continue
 			}
 		}
-		warn = append(warn, fmt.Sprintf("the definition of the tool %s is ignored: %v", e.Name(), err))
+		bad[e.Name()] = err.Error()
+		warn = append(warn, fmt.Sprintf("the tool %s is left out, because its definition cannot be used: %v", e.Name(), err))
 	}
-	return tools, warn
+	return tools, bad, warn
+}
+
+// ToolBroken is why the file of a tool cannot be used, or nil.
+func (r Result) ToolBroken(name string) error {
+	if why := r.toolBad[name]; why != "" {
+		return fmt.Errorf("the definition of %s cannot be used; repair or delete the file: %s", name, why)
+	}
+	if _, err := r.catalog.Resolve(r.toolFiles[name].EgressProviders); err != nil {
+		return fmt.Errorf("%s: %w", r.toolFile(name), err)
+	}
+	return nil
 }
 
 // ToolDraft is a definition that is not written yet.
@@ -79,6 +91,9 @@ var ErrToolChanged = errors.New("the definition changed meanwhile")
 // present values of these keys.
 func (r Result) DraftTool(name string, settings []string) (ToolDraft, error) {
 	d := ToolDraft{File: r.toolFile(name)}
+	if err := r.ToolBroken(name); err != nil {
+		return d, err
+	}
 	var set SecretToolLayer
 	for _, s := range settings {
 		if strings.ContainsFunc(s, func(c rune) bool { return unicode.IsControl(c) || unicode.Is(unicode.Cf, c) }) {

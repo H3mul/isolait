@@ -176,7 +176,7 @@ func (m *machine) lookTool(name string, settings []string, how string) (*change,
 			return bad("%s cannot be requested like this: %v", name, r.error)
 		}
 		fmt.Fprintf(os.Stderr, "a request for the tool %s: %v\n", name, err)
-		return bad("the user's settings could not be read; tell the user to run: isolait status")
+		return bad("the user's settings for %s cannot be used; the user sees why with: isolait allow tool %s", name, name)
 	}
 	fix := "allow tool " + name
 	for _, s := range settings {
@@ -230,6 +230,13 @@ func (k *Keeper) grantTool(c *change) toolwire.Result {
 		fmt.Fprintf(os.Stderr, "%s was approved and failed: %s: %v\n", c.name, what, err)
 		return toolwire.Refused(1, "%s cannot be used, so nothing was changed: %s", name, what)
 	}
+	changed := toolwire.Refused(statusAway, "the user agreed, but changed %s after they were asked, so nothing was done. Look with: isolait whoami check tool %s", name, name)
+	k.mu.Lock()
+	late := w.Draft != nil && k.rounds[name] != c.round // before anything is written; without a definition setIf looks
+	k.mu.Unlock()
+	if late {
+		return changed
+	}
 	var env []string
 	if w.Draft != nil {
 		if err := k.h.try(w.Tool); err != nil {
@@ -245,7 +252,9 @@ func (k *Keeper) grantTool(c *change) toolwire.Result {
 			return fail("its definition could not be written", err)
 		}
 	}
-	if _, err := k.set(w.Tool, w.How); err != nil {
+	if _, err := k.setIf(w.Tool, w.How, c.round); errors.Is(err, errChanged) && w.Draft == nil {
+		return changed
+	} else if err != nil {
 		fmt.Fprintf(os.Stderr, "%s was approved and failed: %v\n", c.name, err)
 		more := ""
 		if w.Draft != nil {
@@ -255,7 +264,7 @@ func (k *Keeper) grantTool(c *change) toolwire.Result {
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if t := k.tools[name]; t != nil && w.How == config.ToolAsk {
+	if t := k.tools[name]; t != nil && w.How == config.ToolAsk && k.rounds[name] == c.round+1 {
 		k.answer(t, yes)
 		t.env = env
 	}

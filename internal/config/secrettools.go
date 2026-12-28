@@ -155,10 +155,15 @@ func (r Result) secretTools() (tools map[string]SecretTool, access map[string]st
 	}
 	rules := SecretTool{Answer: time.Minute}
 	layers := maps.Clone(shippedTools)
+	bad := maps.Clone(r.toolBad)
+	if bad == nil {
+		bad = map[string]string{}
+	}
 	for name, u := range r.toolFiles {
 		l := over(layers[name], u)
 		if _, err := r.catalog.Resolve(l.EgressProviders); err != nil {
-			warn = append(warn, fmt.Sprintf("%s is ignored: %v", r.toolFile(name), err))
+			warn = append(warn, fmt.Sprintf("the tool %s is left out: %s: %v", name, r.toolFile(name), err))
+			bad[name] = err.Error()
 			continue
 		}
 		layers[name] = l
@@ -178,6 +183,9 @@ func (r Result) secretTools() (tools map[string]SecretTool, access map[string]st
 		for name, how := range t.layer.ToolAccess {
 			access[name] = how
 		}
+	}
+	for name := range bad { // not with other settings than its file has: they may allow more
+		delete(layers, name)
 	}
 	for name, l := range layers {
 		t := rules
@@ -207,6 +215,9 @@ func (r Result) secretTools() (tools map[string]SecretTool, access map[string]st
 				continue
 			}
 			delete(access, name)
+			if bad[name] != "" {
+				continue
+			}
 			warn = append(warn, fmt.Sprintf("the settings allow the tool %s, but nothing defines it: there is no %s and no [secret_tool.%s] in the global config", name, r.toolFile(name), name))
 		}
 	}

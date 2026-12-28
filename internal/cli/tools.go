@@ -141,6 +141,9 @@ func toolWish(res config.Result, name string, settings []string, how string) (ke
 	if err != nil {
 		return keeper.ToolWish{}, err
 	}
+	if err := res.ToolBroken(name); err != nil {
+		return keeper.ToolWish{}, err
+	}
 	w := keeper.ToolWish{How: cmp.Or(how, def), Off: res.ToolOff(name)}
 	if len(settings) > 0 {
 		dr, err := res.DraftTool(name, settings)

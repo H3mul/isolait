@@ -37,6 +37,7 @@ type change struct {
 	title string   // what the question shows of it, when that is less
 	do    func() toolwire.Result
 	tool  *ToolWish // for a tool, instead of do
+	round int  // of the tool, when it was looked up
 	free  bool      // the user's settings allow it without a question
 }
 
@@ -94,6 +95,7 @@ func (k *Keeper) request(a toolwire.Ask, gone <-chan struct{}) toolwire.Result {
 	}
 	how := ""
 	k.mu.Lock()
+	round := k.rounds[a.Target]
 	if t := k.tools[a.Target]; t != nil && a.Kind == "tool" {
 		how = t.how
 	}
@@ -102,6 +104,7 @@ func (k *Keeper) request(a toolwire.Ask, gone <-chan struct{}) toolwire.Result {
 	if c == nil {
 		return finish("not asked", r)
 	}
+	c.round = round
 	if c.tool != nil {
 		if r := k.toolAlready(c); r != nil {
 			return finish("not asked", *r)

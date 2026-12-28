@@ -64,7 +64,7 @@ out stay as they are:
   refuse = ["auth"]                              words that you must not use with it: commands that print or change the login
   idle = "15m"                                   ask again after this time without use
   max = "8h"                                     ask again after this time
-  answer = "1m"                                  how long a question about it waits
+  answer = "1m"                                  how long the question for a command waits
 
 How to find a definition:
   1. Read the public documentation of the tool: where it keeps its login, which hosts it calls, which of its commands

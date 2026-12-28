@@ -12,10 +12,14 @@ import (
 	"net"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
+	"github.com/H3mul/isolait/internal/agentenv"
 	"github.com/H3mul/isolait/internal/attach"
 	"github.com/H3mul/isolait/internal/config"
 	"github.com/H3mul/isolait/internal/daemon"
@@ -108,10 +112,11 @@ type Keeper struct {
 
 	requests requests
 	off      map[string]bool // tools that the user turned off in this session
+	rounds   map[string]int  // how often each tool was changed
 }
 
 func newKeeper(h host) *Keeper {
-	return &Keeper{h: h, tools: map[string]*tool{}, turn: make(chan struct{}, 1), over: make(chan struct{}), off: map[string]bool{}, requests: requests{refused: map[string]bool{}}}
+	return &Keeper{h: h, tools: map[string]*tool{}, turn: make(chan struct{}, 1), over: make(chan struct{}), off: map[string]bool{}, rounds: map[string]int{}, requests: requests{refused: map[string]bool{}}}
 }
 
 // lock forgets the secret and ends what runs. The caller holds k.mu.
@@ -145,6 +150,14 @@ func (k *Keeper) expire() {
 
 // set gives a tool a treatment. It holds at once: commands that run are ended. The answer is for the user.
 func (k *Keeper) set(def config.SecretTool, how string) (notes []string, err error) {
+	return k.setIf(def, how, -1)
+}
+
+// errChanged says that the user changed the tool while a question about it was open.
+var errChanged = errors.New("the tool changed meanwhile")
+
+// setIf is set, unless the tool was changed since round, when that is not negative.
+func (k *Keeper) setIf(def config.SecretTool, how string, round int) (notes []string, err error) {
 	k.setting.Lock()
 	defer k.setting.Unlock()
 	var env []string
@@ -158,6 +171,11 @@ func (k *Keeper) set(def config.SecretTool, how string) (notes []string, err err
 		k.mu.Unlock()
 		return nil, errors.New("the session is ending")
 	}
+	if round >= 0 && k.rounds[def.Name] != round {
+		k.mu.Unlock()
+		return nil, errChanged
+	}
+	k.rounds[def.Name]++
 	if t := k.tools[def.Name]; t != nil {
 		delete(k.tools, def.Name)
 		k.lock(t)
@@ -344,6 +362,10 @@ func (k *Keeper) permitOne(name, command string, gone <-chan struct{}, refuse fu
 	defer cancel()
 	shown := make(chan answer, 1)
 	go func() {
+		if len(command) > maxShown {
+			shown <- unshown
+			return
+		}
 		shown <- k.shown(ctx, attach.Question{Title: "isolait approve " + name, Lines: []string{command}, Ends: []string{"the agent can use " + name + " for this command only"}})
 	}()
 	a := unanswered
@@ -365,7 +387,7 @@ func (k *Keeper) permitOne(name, command string, gone <-chan struct{}, refuse fu
 	}
 	k.answer(t, a)
 	switch a {
-	case yes:
+	case yes: // of the whole command: the terminal shows all of it or says that it cannot
 		t.granted = false
 		t.runs++
 		k.runs++
@@ -395,7 +417,7 @@ func (k *Keeper) question(t *tool, command string) {
 			ctx, cancel := context.WithTimeout(context.Background(), t.def.Answer)
 			shown := make(chan answer, 1)
 			go func() {
-				shown <- k.shown(ctx, attach.Question{Title: "isolait approve " + t.def.Name, Lines: []string{command}, Ends: useLines(t.def, t.how, t.def.Name)})
+				shown <- k.shown(ctx, attach.Question{Title: "isolait approve " + t.def.Name, Lines: []string{clean(command, 200)}, Ends: useLines(t.def, t.how, t.def.Name)})
 			}()
 			select {
 			case a = <-got:
@@ -524,7 +546,7 @@ func (k *Keeper) command(r toolwire.Request, files []*os.File, sig <-chan os.Sig
 	if w := refused(t.def.Refuse, r.Args, t.def.Deep); w != "" {
 		return finish("refused", toolwire.Refused(statusRefused, "%s %s is refused in the sandbox, because it can show or change the credential. This is not an error to work around", r.Tool, w))
 	}
-	t, stop, no := k.permit(r.Tool, clean(r.Tool+" "+strings.Join(r.Args, " "), 200), gone)
+	t, stop, no := k.permit(r.Tool, whole(r.Tool, r.Args), gone)
 	if no != nil {
 		t = k.toolNamed(r.Tool)
 		return finish("no permission", *no)
@@ -658,6 +680,21 @@ func (k *Keeper) end() {
 	}
 	wg.Wait()
 }
+
+// whole is a command with nothing left out: what cannot be seen is written as an escape.
+func whole(tool string, args []string) string {
+	s := tool
+	for _, a := range args {
+		if strings.ContainsFunc(a, func(r rune) bool { return !unicode.IsPrint(r) }) || !utf8.ValidString(a) {
+			s += " $" + strconv.QuoteToASCII(a)
+		} else {
+			s += " " + agentenv.Quote(a)
+		}
+	}
+	return s
+}
+
+const maxShown = 8000 // more fits no terminal
 
 // clean makes text of the agent safe to show: no control characters, one line, not endless.
 func clean(s string, limit int) string {

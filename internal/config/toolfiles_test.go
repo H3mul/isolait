@@ -82,6 +82,24 @@ func TestBrokenToolFilesAreLeftOut(t *testing.T) {
 	}
 }
 
+// Neither the shipped values nor the global config take the place of a file that cannot be used.
+func TestABrokenFileLeavesAShippedToolOut(t *testing.T) {
+	for _, file := range []string{"[", "[secret_tool.gh]\negress_providers = [\"gihub\"]\negress_allow = []"} {
+		p, load := toolHome(t, "tool_access = { gh = \"ask\" }\n[secret_tool.gh]\nidle = \"1m\"", map[string]string{"gh": file})
+		res := load()
+		tools, access, _, err := res.SecretTools()
+		if _, ok := tools["gh"]; ok || err != nil || len(access) != 0 || len(tools) != len(shippedTools)-1 || len(res.Warnings) != 1 {
+			t.Errorf("%q: %v %v %v %q", file, tools["gh"], access, err, res.Warnings)
+		}
+		if _, err := res.DraftTool("gh", []string{`max = "1h"`}); err == nil {
+			t.Error("a broken file would be written over")
+		}
+		if b, _ := os.ReadFile(filepath.Join(p.GlobalDir, ToolsDir, "gh")); string(b) != file {
+			t.Error("the file changed")
+		}
+	}
+}
+
 // request-tools 2.2, 2.4 and 4.2: what is shown is what is written.
 func TestDraftTool(t *testing.T) {
 	p, load := toolHome(t, "[secret_tool.mine]\nrefuse = [\"x\"]\n", nil)

@@ -58,6 +58,7 @@ type Result struct {
 
 	globalDir string
 	toolFiles map[string]SecretToolLayer // the definitions in ToolsDir
+	toolBad   map[string]string          // why a file there cannot be used: its tool is left out
 }
 
 // Sources of the profile selection, as printed at start.
@@ -156,7 +157,7 @@ func load(p Paths, workdir string, flags Layer, tr *trust.Store, saved *Saved) (
 	}
 	var warn, more []string
 	res.globalDir = p.GlobalDir
-	res.toolFiles, warn = readToolFiles(p.GlobalDir)
+	res.toolFiles, res.toolBad, warn = readToolFiles(p.GlobalDir)
 	_, _, _, more, _ = res.secretTools() // an error is for those who need the tools
 	res.Warnings = append(append(res.Warnings, warn...), more...)
 	return res, nil

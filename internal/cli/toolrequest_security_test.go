@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -285,5 +286,13 @@ func TestToolRulesAndRequests(t *testing.T) {
 	for i := range 40 {
 		big += `"` + string(rune('a'+i%26)) + long + `.example",`
 	}
-	ends(run(sid, big+`]'`), 75, "too small", "isolait allow tool acmecli 'egress_allow = [")
+	said := ends(run(sid, big+`]'`), 75, "too small", "isolait allow tool acmecli 'egress_allow = [")
+	_, line, _ := strings.Cut(said, "isolait allow tool ")
+	line, _, _ = strings.Cut(line, "\n") // it works in a shell of the user
+	c := exec.Command("sh", "-c", "isolait --sid "+sid+" allow tool "+line)
+	c.Env, c.Dir = e.env, e.proj
+	if out, err := c.CombinedOutput(); err != nil || !strings.Contains(string(out), "ephemeral") {
+		t.Errorf("the printed line: %v %s", err, out)
+	}
+	ends(run(sid, "isolait whoami"), 0, "acmecli (no-ask, unlocked)")
 }

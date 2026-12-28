@@ -263,3 +263,36 @@ func TestToolGroups(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// The question of ask-always shows the whole command, and what cannot be seen as an escape.
+func TestAskAlwaysShowsTheWholeCommand(t *testing.T) {
+	k, f, _ := setup(t, config.ToolAlways)
+	f.replies <- yes
+	use(k, "gh", "api", strings.Repeat("a", 300), "a b", "x\u202ey\n", "--hostname=evil.example")
+	if q := <-f.questions; !strings.HasSuffix(q, `a 'a b' $"x\u202ey\n" --hostname=evil.example`) {
+		t.Errorf("%s", q)
+	}
+	want(t, use(k, "gh", strings.Repeat("a", maxShown)), statusAway, "too small")
+	if len(f.questions) != 0 {
+		t.Error("a question that nobody can read")
+	}
+}
+
+// What the user changes while a question is open is stronger than the yes to it.
+func TestAChangeDuringAQuestionWins(t *testing.T) {
+	for _, draft := range []*config.ToolDraft{nil, {File: "F"}} {
+		for _, how := range []string{config.ToolOff, config.ToolAlways} {
+			k, f, _ := asking(t)
+			f.wish = ToolWish{Known: true, How: config.ToolAsk, Draft: draft, Tool: config.SecretTool{Answer: time.Second}}
+			res := make(chan toolwire.Result, 1)
+			go func() { res <- toolAsk(k, "glab") }()
+			<-f.questions
+			k.set(config.SecretTool{Name: "glab"}, how)
+			f.replies <- yes
+			want(t, <-res, statusAway, "changed glab after they were asked")
+			if tl := k.tools["glab"]; how == config.ToolOff && (tl != nil || !k.off["glab"]) || how != config.ToolOff && tl.how != how || len(f.written) != 0 {
+				t.Errorf("%s: the yes took the change back", how)
+			}
+		}
+	}
+}

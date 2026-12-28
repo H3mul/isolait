@@ -654,6 +654,12 @@ M = [
      './internal/relay', 'TestAQuestionWithoutRoomIsGivenBack', False, 60),
     ('M318', 'internal/keeper/tool.go', 'return err != nil })', 'return err != nil && false })',
      './internal/keeper', 'TestAMissingHostIsNamed', False, 60),
+    ('M319', 'internal/keeper/keeper.go', 'if round >= 0 && k.rounds[def.Name] != round {', 'if false {',
+     './internal/keeper', 'TestAChangeDuringAQuestionWins', False, 60),
+    ('M320', 'internal/keeper/keeper.go', 'whole(r.Tool, r.Args), gone)', 'clean(whole(r.Tool, r.Args), 200), gone)',
+     './internal/keeper', 'TestAskAlwaysShowsTheWholeCommand', False, 60),
+    ('M321', 'internal/config/secrettools.go', '\t\tdelete(layers, name)\n', '\t\t_ = name\n',
+     './internal/config', 'TestABrokenFileLeavesAShippedToolOut', False, 60),
 ]
 
 
