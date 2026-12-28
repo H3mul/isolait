@@ -196,7 +196,11 @@ func Typed(p agentenv.Policy, kind string, names []string) (fix string, r toolwi
 		}
 		return c.fix, r
 	}
-	open, r := hostsToOpen(p, nil, names)
+	var wildOK []string // the sandbox does not know which patterns the config names: the typed command judges them
+	for _, n := range names {
+		wildOK = append(wildOK, strings.ToLower(n))
+	}
+	open, r := hostsToOpen(p, wildOK, names)
 	if open == nil {
 		return "", r
 	}

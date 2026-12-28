@@ -90,7 +90,7 @@ func TestLevelChange(t *testing.T) {
 func TestTyped(t *testing.T) {
 	p := agentenv.New()
 	p.Egress = agentenv.Egress{Level: "tool", Allowed: []string{"open.example"}, Denied: []string{"bad.example"}}
-	for _, c := range [][3]string{{"host", "a.example open.example", "allow egress host:a.example"}, {"egress", "internet", "allow egress internet"}, {"host", "open.example", ""}, {"host", "a.example bad.example", ""}, {"egress", "npm", ""}} {
+	for _, c := range [][3]string{{"host", "a.example open.example", "allow egress host:a.example"}, {"egress", "internet", "allow egress internet"}, {"host", "*.OK.pages.dev", "allow egress 'host:*.ok.pages.dev'"}, {"host", "open.example", ""}, {"host", "a.example bad.example", ""}, {"egress", "npm", ""}} {
 		if fix, r := Typed(p, c[0], strings.Fields(c[1])); fix != c[2] || fix == "" && r.Text == "" {
 			t.Errorf("%q: %q %+v", c, fix, r)
 		}
