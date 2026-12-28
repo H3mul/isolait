@@ -3,6 +3,7 @@ package relay
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,6 +52,7 @@ const (
 // openLocked starts an overlay. The caller draws it.
 func (s *state) openLocked(k kind) {
 	s.over = overlay{kind: k, own: !s.san.Modes().AltScreen, behind: s.screen.rows()}
+	s.drewOver = true
 	if s.over.own {
 		s.over.covered = -1
 		s.writeOut([]byte("\x1b[?1049h\x1b[?6l\x1b[2J"))
@@ -119,7 +121,7 @@ func (s *state) closeLocked() {
 		s.writeOut([]byte("\x1b[?1049l"))
 	} else {
 		s.drawLocked(nil, 0)
-		s.writeOut([]byte("\x1b8"))
+		s.writeOut([]byte("\x1b[1;1H\x1b8")) // the last row may be full: not every terminal forgets with ESC 8 that the next character wraps
 	}
 	if s.san.Modes().CursorHidden {
 		s.writeOut([]byte("\x1b[?25l"))
@@ -143,8 +145,29 @@ func (s *state) closeLocked() {
 
 // agentOut writes output of the agent to the terminal and to the copy of its screen.
 func (s *state) agentOut(b []byte) {
+	if s.drewOver {
+		b = s.firstRepeat(b)
+	}
 	s.screen.write(b)
 	s.writeOut(b)
+}
+
+// firstRepeat writes out a repetition that comes before any character: the last one that the terminal has printed is
+// isolait's, from an overlay, and not the agent's.
+func (s *state) firstRepeat(b []byte) []byte {
+	for i := 0; i < len(b); {
+		size, r, times := piece(b[i:])
+		if times > 0 && s.screen.last != 0 {
+			s.drewOver = false
+			return slices.Concat(b[:i], []byte(strings.Repeat(string(s.screen.last), times)), b[i+size:])
+		}
+		if r != 0 {
+			s.drewOver = false
+			break
+		}
+		i += size
+	}
+	return b
 }
 
 func (s *state) openPrompt() {

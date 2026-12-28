@@ -139,6 +139,8 @@ type state struct {
 	over       overlay
 	closes     int // counts the overlays that closed, so that a timer of an old one does nothing
 	screen     *screen
+	cut        []byte           // the start of a character of the agent whose rest has not arrived
+	drewOver   bool             // the terminal has printed something of isolait since the agent's last character
 	touched    time.Time        // when the agent last got a key, the mouse or a paste
 	asked      *attach.Question // the question that has no answer yet
 
@@ -216,7 +218,8 @@ func (s *state) readOutput() {
 		switch f.Type {
 		case attach.Data:
 			s.mu.Lock()
-			clean := append([]byte(nil), s.san.Write(f.Payload)...)
+			clean, cut := whole(append(s.cut, s.san.Write(f.Payload)...)) // half a character would be lost when an overlay opens now
+			s.cut = append([]byte(nil), cut...)
 			s.filter.SetAgentPaste(s.san.Modes().BracketedPaste)
 			if s.over.kind != closed {
 				s.holdLocked(clean) // the overlay owns the last rows: show the agent's output once it closes

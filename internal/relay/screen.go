@@ -20,6 +20,7 @@ type screen struct {
 	do   chan func(*vt.Emulator)
 	gone chan struct{} // closed when the goroutine has ended
 	dead bool          // guarded by the relay's lock, as every method is
+	last rune          // the character that was printed last; 0: none
 }
 
 func newScreen(cols, rows int) *screen {
@@ -73,8 +74,36 @@ func (s *screen) close() {
 
 // write takes output that went to the terminal, sequences complete, as the sanitizer gives it.
 func (s *screen) write(b []byte) {
-	b = shortNumbers(b)
-	s.run(func(e *vt.Emulator) { e.Write(b) })
+	b, last := shortNumbers(b), s.last
+	for rest := b; len(rest) > 0; {
+		size, r, _ := piece(rest)
+		if rest = rest[size:]; r != 0 {
+			s.last = r
+		}
+	}
+	s.run(func(e *vt.Emulator) { draw(e, b, last) })
+}
+
+// draw writes b with its repetitions resolved: the emulator remembers only a character of ASCII for them. It writes in
+// parts, so that a short output that asks for much takes no memory.
+func draw(e *vt.Emulator, b []byte, last rune) {
+	var out []byte
+	for len(b) > 0 {
+		size, r, times := piece(b)
+		if times == 0 {
+			out = append(out, b[:size]...)
+		} else if last != 0 {
+			out = append(out, strings.Repeat(string(last), times)...)
+		}
+		if b = b[size:]; r != 0 {
+			last = r
+		}
+		if len(out) > 4096 {
+			e.Write(out)
+			out = out[:0]
+		}
+	}
+	e.Write(out)
 }
 
 func (s *screen) resize(cols, rows int) {

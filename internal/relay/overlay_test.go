@@ -27,7 +27,7 @@ func (r *ttyRelay) look(cols, rows int) []string {
 		}
 	}()
 	defer e.Close()
-	e.Write([]byte(r.shown.String()))
+	draw(e, []byte(r.shown.String()), 0) // as a terminal does; the emulator alone repeats only ASCII
 	lines := strings.Split(ansi.Strip(e.Render()), "\n")
 	for i := range lines {
 		lines[i] = strings.TrimRight(lines[i], " ")
