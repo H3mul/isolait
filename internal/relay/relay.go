@@ -38,6 +38,10 @@ type Options struct {
 	// Prompt runs a command line typed in the leader prompt for the current session and returns the text to
 	// show. Nil disables the prompt (leader then : does nothing).
 	Prompt func(line string) string
+	// History returns the commands that were run in the prompt, the last one at the end. Nil: none.
+	History func() []string
+	// Suggest returns what the last word of a line in the prompt can be. It may take its time. Nil: no suggestions.
+	Suggest func(line string) []Suggestion
 	// ResultHold is how long the prompt's result stays on screen before it closes (default 1.5 s).
 	ResultHold time.Duration
 	// Clipboard lets programs in the sandbox set the clipboard, shortly after the user did something there.
@@ -139,6 +143,9 @@ type state struct {
 	over       overlay
 	closes     int // counts the overlays that closed, so that a timer of an old one does nothing
 	screen     *screen
+	searching  bool             // Suggest runs
+	cut        []byte           // the start of a character of the agent whose rest has not arrived
+	drewOver   bool             // the terminal has printed something of isolait since the agent's last character
 	touched    time.Time        // when the agent last got a key, the mouse or a paste
 	asked      *attach.Question // the question that has no answer yet
 
@@ -216,7 +223,8 @@ func (s *state) readOutput() {
 		switch f.Type {
 		case attach.Data:
 			s.mu.Lock()
-			clean := append([]byte(nil), s.san.Write(f.Payload)...)
+			clean, cut := whole(append(s.cut, s.san.Write(f.Payload)...)) // half a character would be lost when an overlay opens now
+			s.cut = append([]byte(nil), cut...)
 			s.filter.SetAgentPaste(s.san.Modes().BracketedPaste)
 			if s.over.kind != closed {
 				s.holdLocked(clean) // the overlay owns the last rows: show the agent's output once it closes

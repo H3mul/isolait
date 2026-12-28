@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 )
 
@@ -46,16 +47,63 @@ func promptRunner(d deps, id string) func(line string) string {
 	}
 }
 
+const maxHistory = 200 // commands of the leader prompt that a session remembers
+
+// historyFile is next to the record of the session, which file names, and is there as long as that one: the sandbox does not
+// have it, and a resumed session goes on with it.
+func historyFile(file string) string { return strings.TrimSuffix(file, ".json") + ".history" }
+
+// promptHistory returns the commands of the leader prompt in the session of the record, the last one at the end.
+func promptHistory(record string) (out []string) {
+	if record == "" { // the name would be one in the current directory, where the agent can write
+		return nil
+	}
+	b, _ := os.ReadFile(historyFile(record))
+	for _, l := range strings.Split(string(b), "\n") {
+		if l != "" && (len(out) == 0 || out[len(out)-1] != l) {
+			out = append(out, l)
+		}
+	}
+	return out[max(len(out)-maxHistory, 0):]
+}
+
+// remembering writes each command down before it runs, since it may end the session. Without a record nothing would delete
+// the file, so there is none.
+func remembering(record string, run func(string) string) func(string) string {
+	return func(line string) string {
+		if _, err := os.Stat(record); err == nil {
+			if f, err := os.OpenFile(historyFile(record), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+				f.WriteString(strings.TrimSpace(line) + "\n")
+				f.Close()
+			}
+			if _, err := os.Stat(record); err != nil { // the session ended in between
+				os.Remove(historyFile(record))
+			}
+		}
+		return run(line)
+	}
+}
+
 // tokenize splits a command line like a shell would for simple cases: spaces separate words, single and double
-// quotes group, and a backslash escapes the next character outside single quotes.
+// quotes group, a backslash escapes the next character outside single quotes, and ~ or ~/ at the start of a word is the
+// user's home.
 func tokenize(line string) ([]string, error) {
-	var words []string
+	words, _, err := split(line)
+	return words, err
+}
+
+// split is tokenize, and says at which byte of the line the last word starts: at its end when no word has begun there.
+func split(line string) (words []string, last int, err error) {
 	var cur strings.Builder
 	inWord := false
 	var quote rune
 	runes := []rune(line)
+	at := func(i int) int { return len(string(runes[:i])) }
 	for i := 0; i < len(runes); i++ {
 		r := runes[i]
+		if !inWord && r != ' ' && r != '\t' {
+			last = at(i)
+		}
 		switch {
 		case quote == '\'':
 			if r == '\'' {
@@ -77,7 +125,7 @@ func tokenize(line string) ([]string, error) {
 			quote, inWord = r, true
 		case r == '\\':
 			if i+1 >= len(runes) {
-				return nil, errors.New("a backslash at the end of the line")
+				return nil, 0, errors.New("a backslash at the end of the line")
 			}
 			i++
 			cur.WriteRune(runes[i])
@@ -88,16 +136,25 @@ func tokenize(line string) ([]string, error) {
 				cur.Reset()
 				inWord = false
 			}
+		case r == '~' && !inWord && (i+1 == len(runes) || strings.ContainsRune("/ \t", runes[i+1])):
+			inWord = true
+			if home, err := os.UserHomeDir(); err == nil {
+				cur.WriteString(home)
+			} else {
+				cur.WriteRune(r)
+			}
 		default:
 			cur.WriteRune(r)
 			inWord = true
 		}
 	}
 	if quote != 0 {
-		return nil, errors.New("unterminated quote")
+		return nil, 0, errors.New("unterminated quote")
 	}
 	if inWord {
 		words = append(words, cur.String())
+	} else {
+		last = len(line)
 	}
-	return words, nil
+	return words, last, nil
 }

@@ -79,18 +79,9 @@ func profileListCmd(d deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			names := map[string]bool{profile.Default: true}
-			for _, dir := range []string{filepath.Join(p.GlobalDir, "profiles"), filepath.Join(p.StateDir, "profiles")} {
-				ents, _ := os.ReadDir(dir)
-				for _, e := range ents {
-					if e.IsDir() && profile.ValidName(e.Name()) == nil {
-						names[e.Name()] = true
-					}
-				}
-			}
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
 			fmt.Fprintln(tw, "PROFILE\tDECLARED\tLIVE\tSESSIONS")
-			for _, n := range sortedKeys(names) {
+			for _, n := range profileNames(p) {
 				declared := "no"
 				if profile.Exists(p.GlobalDir, n) {
 					declared = "yes"

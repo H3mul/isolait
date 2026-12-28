@@ -3,11 +3,12 @@ package relay
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
-	"charm.land/lipgloss/v2"
 	"github.com/H3mul/isolait/internal/attach"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // maxHeld bounds the agent output kept while an overlay is open; beyond it chunks are dropped and the agent is
@@ -51,6 +52,7 @@ const (
 // openLocked starts an overlay. The caller draws it.
 func (s *state) openLocked(k kind) {
 	s.over = overlay{kind: k, own: !s.san.Modes().AltScreen, behind: s.screen.rows()}
+	s.drewOver = true
 	if s.over.own {
 		s.over.covered = -1
 		s.writeOut([]byte("\x1b[?1049h\x1b[?6l\x1b[2J"))
@@ -60,8 +62,8 @@ func (s *state) openLocked(k kind) {
 }
 
 // drawLocked paints lines on the last rows, and above them the rows of the agent that are no longer covered. column is
-// where the cursor stands in the last row; 0 hides it.
-func (s *state) drawLocked(lines []string, column int) {
+// where the cursor stands, up rows above the last one; 0 hides it.
+func (s *state) drawLocked(lines []string, column, up int) {
 	if len(lines) > s.rows {
 		lines = lines[len(lines)-s.rows:]
 	}
@@ -82,7 +84,7 @@ func (s *state) drawLocked(lines []string, column int) {
 		fmt.Fprintf(&b, "\x1b[%d;1H\x1b[0m\x1b[2K%s\x1b[0m", r+1, row)
 	}
 	if column > 0 {
-		fmt.Fprintf(&b, "\x1b[%d;%dH\x1b[?25h", s.rows, column)
+		fmt.Fprintf(&b, "\x1b[%d;%dH\x1b[?25h", s.rows-up, column)
 	}
 	o.covered = len(lines)
 	s.writeOut([]byte(b.String()))
@@ -92,13 +94,12 @@ func (s *state) drawLocked(lines []string, column int) {
 func (s *state) redrawLocked() {
 	switch s.over.kind {
 	case prompt:
-		shown := barLine(":"+s.over.editor.text(), s.cols)
-		s.drawLocked([]string{shown}, lipgloss.Width(shown)+1)
+		s.drawLocked(promptLines(&s.over.editor, s.cols, s.rows))
 	case busy, result:
-		s.drawLocked(s.over.lines, 0)
+		s.drawLocked(s.over.lines, 0, 0)
 	case question:
 		if b := s.over.pop.box(s.cols, s.rows, time.Now()); b != nil {
-			s.drawLocked(b, 0)
+			s.drawLocked(b, 0, 0)
 		} else {
 			s.closeLocked() // the terminal became too small; it comes back when there is room
 		}
@@ -118,8 +119,8 @@ func (s *state) closeLocked() {
 	if o.own {
 		s.writeOut([]byte("\x1b[?1049l"))
 	} else {
-		s.drawLocked(nil, 0)
-		s.writeOut([]byte("\x1b8"))
+		s.drawLocked(nil, 0, 0)
+		s.writeOut([]byte("\x1b[1;1H\x1b8")) // the last row may be full: not every terminal forgets with ESC 8 that the next character wraps
 	}
 	if s.san.Modes().CursorHidden {
 		s.writeOut([]byte("\x1b[?25l"))
@@ -143,8 +144,29 @@ func (s *state) closeLocked() {
 
 // agentOut writes output of the agent to the terminal and to the copy of its screen.
 func (s *state) agentOut(b []byte) {
+	if s.drewOver {
+		b = s.firstRepeat(b)
+	}
 	s.screen.write(b)
 	s.writeOut(b)
+}
+
+// firstRepeat writes out a repetition that comes before any character: the last one that the terminal has printed is
+// isolait's, from an overlay, and not the agent's.
+func (s *state) firstRepeat(b []byte) []byte {
+	for i := 0; i < len(b); {
+		size, r, times := piece(b[i:])
+		if times > 0 && s.screen.last != 0 {
+			s.drewOver = false
+			return slices.Concat(b[:i], []byte(strings.Repeat(string(s.screen.last), times)), b[i+size:])
+		}
+		if r != 0 {
+			s.drewOver = false
+			break
+		}
+		i += size
+	}
+	return b
 }
 
 func (s *state) openPrompt() {
@@ -164,7 +186,35 @@ func (s *state) openPrompt() {
 	}
 	s.filter.OpenPrompt()
 	s.openLocked(prompt)
+	if s.o.History != nil {
+		s.over.editor = newEditor(s.o.History()...)
+	} else {
+		s.over.editor = newEditor()
+	}
 	s.redrawLocked()
+}
+
+// suggestLocked looks for suggestions for the line as it is now, one search at a time. The user can go on typing.
+func (s *state) suggestLocked() {
+	line := s.over.editor.text()
+	if s.o.Suggest == nil || s.searching || line == "" || s.over.editor.recalled() {
+		return
+	}
+	s.searching = true
+	go func() {
+		got := s.o.Suggest(line)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.searching = false
+		switch {
+		case s.over.kind != prompt:
+		case s.over.editor.text() == line:
+			s.over.editor.offer(got)
+			s.redrawLocked()
+		default:
+			s.suggestLocked()
+		}
+	}()
 }
 
 // overlayInput takes the keys that do not go to the agent.
@@ -182,11 +232,12 @@ func (s *state) overlayInput(data []byte, now time.Time) {
 			s.closeLocked()
 		case act == actRun:
 			s.over.kind = busy
-			s.over.lines = []string{barLine(":"+s.over.editor.text(), s.cols)}
+			s.over.lines = commandLines(dimStyle.Render(ansi.Truncate(mark+plain(s.over.editor.text()), max(min(s.cols, 100)-4, 1), "…")), s.cols, s.rows)
 			s.filter.ClosePrompt() // keyboard goes back to the agent while the result is showing
 			go s.runPrompt(s.over.editor.text())
 		case changed:
 			s.redrawLocked()
+			s.suggestLocked()
 		}
 	case result:
 		s.closeLocked()
@@ -226,7 +277,8 @@ func (s *state) runPrompt(line string) {
 		return
 	}
 	hold := s.o.ResultHold
-	if s.over.lines = resultLines(text, s.cols, s.rows); len(s.over.lines) > 1 {
+	var stay bool
+	if s.over.lines, stay = resultLines(text, s.cols, s.rows); stay {
 		s.over.kind, hold = result, resultWait
 		s.filter.Capture(true)
 	}

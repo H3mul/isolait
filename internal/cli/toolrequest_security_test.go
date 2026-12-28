@@ -172,7 +172,7 @@ func TestRequestAToolInARealSession(t *testing.T) {
 		t.Errorf("%s", st)
 	}
 	user.type_("\x1c:")
-	user.waitFor(":")
+	user.waitFor("isolait command")
 	user.type_("allow tool acmecli 'egress_allow = [\"four.example\"]'\r")
 	user.waitFor("+ egress_allow = ['four.example']")
 	user.type_(" ")

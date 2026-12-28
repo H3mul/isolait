@@ -23,8 +23,8 @@ const minCols = 34 // narrower, the two answers do not fit
 
 // The headings of the boxes.
 const (
-	headAsk    = "isolait permission request"
-	headResult = "isolait"
+	headAsk     = "isolait permission request"
+	headCommand = "isolait command"
 )
 
 // boxLines frames text, which may be styled, for a terminal of cols columns, with head in the upper border.
@@ -265,25 +265,55 @@ func (p *popup) box(cols, rows int, now time.Time) []string {
 	return nil
 }
 
-// barLine is one row in reverse video.
-func barLine(text string, cols int) string {
-	return barStyle.Render(ansi.Truncate(plain(text), max(cols-1, 1), "…"))
+// commandLines is the box around text, or one plain row when the terminal has no room for it.
+func commandLines(text string, cols, rows int) []string {
+	if cols < minCols || rows < 3 {
+		return []string{ansi.Truncate(text, max(cols-1, 1), "…")}
+	}
+	return boxLines(headCommand, text, cols)
 }
 
-// resultLines shows what a command of the leader prompt printed: one line as a bar, more in a box.
-func resultLines(text string, cols, rows int) []string {
+// promptLines draws the leader prompt: the suggestions, when there is room for them, and the line that the user types. The
+// cursor stands in the given column, counted from 1, of the row that is up rows above the last one.
+func promptLines(e *editor, cols, rows int) (lines []string, column, up int) {
+	if cols < minCols || rows < 3 {
+		row, at := e.row(cols)
+		return []string{row}, at + 1, 0
+	}
+	inner := min(cols, 100) - 4
+	row, at := e.row(inner)
+	all := append(e.list(inner), row)
+	if len(all)+2 > rows {
+		all = all[len(all)-1:]
+	}
+	return boxLines(headCommand, strings.Join(all, "\n"), cols), at + 3, 1
+}
+
+// resultLines shows what a command of the leader prompt printed; a single long line, such as an error, is wrapped. stay says that it is more than one row, which takes a
+// moment to read.
+func resultLines(text string, cols, rows int) (out []string, stay bool) {
 	var lines []string
 	for _, l := range strings.Split(strings.ReplaceAll(text, "\t", "    "), "\n") {
 		if l = strings.TrimRight(plain(l), " "); l != "" {
-			lines = append(lines, ansi.Truncate(l, max(min(cols, 100)-4, 1), "…"))
+			lines = append(lines, l)
 		}
 	}
+	inner := max(min(cols, 100)-4, 1)
 	room := rows - 3 // the frame and the hint
+	if len(lines) == 0 {
+		lines = []string{"done"}
+	}
+	if len(lines) == 1 && cols >= minCols {
+		lines = strings.Split(ansi.Wrap(lines[0], inner, ""), "\n")
+	}
 	if len(lines) < 2 || cols < minCols || room < 2 {
-		return []string{barLine(strings.Join(lines, " | "), cols)}
+		return commandLines(strings.Join(lines, " | "), cols, rows), false
+	}
+	for i, l := range lines {
+		lines[i] = ansi.Truncate(l, inner, "…")
 	}
 	if n := len(lines); n > room {
 		lines = append(lines[:room-1], dimStyle.Render(fmt.Sprintf("… %d more; run it in a shell to read all of it", n-room+1)))
 	}
-	return boxLines(headResult, strings.Join(lines, "\n")+"\n"+dimStyle.Render("press a key to close"), cols)
+	return boxLines(headCommand, strings.Join(lines, "\n")+"\n"+dimStyle.Render("press a key to close"), cols), true
 }
