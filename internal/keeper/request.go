@@ -134,7 +134,7 @@ func (k *Keeper) request(a toolwire.Ask, gone <-chan struct{}) toolwire.Result {
 		}
 		cancel()
 	}()
-	ans := k.shown(ctx, attach.Question{Title: "isolait " + cmp.Or(c.title, c.fix), Keeps: c.keeps, Ends: c.ends, Saved: c.saved, SavedIn: k.h.savedIn()})
+	ans := k.shown(ctx, attach.Question{Title: "isolait " + cmp.Or(c.title, c.fix), Keeps: c.keeps, Ends: c.ends, Saved: c.saved, SavedIn: k.h.savedIn(), Back: k.h.resumable()})
 	early := false // the command was ended while the question was open
 	select {
 	case <-gone: // nobody waits for it any more, so a yes in this moment grants nothing
@@ -176,10 +176,10 @@ func (k *Keeper) request(a toolwire.Ask, gone <-chan struct{}) toolwire.Result {
 		if r.Code == statusAway {
 			return finish("changed meanwhile", r)
 		}
+		k.h.changed() // also after a failure: a part may have been done
 		if r.Code != 0 {
 			return finish("failed", r)
 		}
-		k.h.changed()
 		return finish("granted", r)
 	case no:
 		return finish("refused by the user", toolwire.Refused(statusRefused, "the user refused %s. Do not ask again; go on without it.", c.name))

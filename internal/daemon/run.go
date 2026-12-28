@@ -238,7 +238,7 @@ func Run(spec Spec) error {
 		guard: mounts.Guard{Files: spec.GuardFiles, Open: spec.GuardOpen, Git: spec.Git, Home: spec.HostHome}}
 	defer hm.releaseHold()
 	hold, holdNotes := hm.takeHold(sandbox.Workspaces+"/"+spec.Name, spec.Workdir, spec.RO, spec.Hold)
-	layers, err := mounts.MountWorkspace(stage, spec.Name, spec.Workdir, spec.RO, empty, deny, hm.guard, hold...)
+	layers, err := mounts.MountWorkspace(stage, spec.Name, spec.Workdir, spec.RO, empty, deny, hm.guardOf(spec.Hold), hold...)
 	if err != nil {
 		return err
 	}

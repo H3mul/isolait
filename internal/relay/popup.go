@@ -136,6 +136,8 @@ const (
 	keyPart      // the start of a sequence
 	keyLeft
 	keyRight
+	keyUp
+	keyDown
 	keyTab
 	keyEnter
 	keyEscape
@@ -201,6 +203,10 @@ func arrow(b byte) key {
 		return keyLeft
 	case 'C':
 		return keyRight
+	case 'A':
+		return keyUp
+	case 'B':
+		return keyDown
 	}
 	return keyOther
 }
@@ -243,7 +249,11 @@ func (p *popup) box(cols, rows int, now time.Time) []string {
 	if g := p.q.Keeps; g != nil {
 		head += part(g.Name(), g.Where, g.Lines)
 	}
-	head += part(attach.HeadEnds, "", p.q.Ends)
+	ends := attach.HeadEnds
+	if p.q.Back {
+		ends = attach.HeadBack
+	}
+	head += part(ends, "", p.q.Ends)
 	saved := part(attach.HeadSaved, p.q.SavedIn, p.q.Saved)
 	answers := "\n\n" + denyB + "  " + allowB
 	hint = "\n" + dimStyle.Render(hint)

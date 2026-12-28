@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"github.com/H3mul/isolait/internal/review"
@@ -46,7 +47,7 @@ func agentOrShell(args []string) []string {
 }
 
 func sessionCmds(d deps) []*cobra.Command {
-	return []*cobra.Command{startCmd(d), attachCmd(d), execCmd(d), listCmd(d), statusCmd(d), stopCmd(d), killServerCmd(d), mountCmd(d), unmountCmd(d), allowCmd(d), denyCmd(d), daemonCmd(), spawnCmd()}
+	return []*cobra.Command{startCmd(d), resumeCmd(d), attachCmd(d), execCmd(d), listCmd(d), statusCmd(d), stopCmd(d), killServerCmd(d), mountCmd(d), unmountCmd(d), allowCmd(d), denyCmd(d), daemonCmd(), spawnCmd()}
 }
 
 // target resolves the session a command acts on: a positional id, else --sid, else the most recently used.
@@ -270,6 +271,261 @@ func killServerCmd(d deps) *cobra.Command {
 	}
 }
 
+// startOptions is what `isolait start` was told, or what `isolait resume` knows about the session.
+type startOptions struct {
+	args                                     []string
+	flags                                    config.Layer
+	ro, detached, ephemeral, noReview, learn bool
+	record                                   string
+	resume                                   *ended
+}
+
+// runStart starts a session in the present directory.
+func runStart(cmd *cobra.Command, d deps, o startOptions) error {
+	stderr := cmd.ErrOrStderr()
+	args, ro, ephemeral := o.args, o.ro, o.ephemeral
+	wd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	p, err := d.paths()
+	if err != nil {
+		return err
+	}
+	base, err := d.runtime()
+	if err != nil {
+		return err
+	}
+	if o.resume == nil {
+		printLines(stderr, oldUnsaved(p, base, wd))
+	}
+	dropOldRecords(p, base)
+	res, err := config.Load(p, wd, o.flags, trust.Open(p.StateDir))
+	if err != nil {
+		return err
+	}
+	eg, notices, err := res.Egress(filepath.Base(args[0]), os.LookupEnv)
+	if err != nil {
+		return err
+	}
+	tools, access, _, err := res.SecretTools()
+	if err != nil {
+		return err
+	}
+	if o.learn {
+		record := ""
+		if o.record != "" {
+			if record, err = filepath.Abs(o.record); err != nil {
+				return err
+			}
+		}
+		eg = res.Learn(eg, record)
+	}
+	keep := changes{Workdir: wd, Program: filepath.Base(args[0]), Flags: o.flags, RO: ro, Throwaway: ephemeral}
+	if o.learn {
+		keep.Flags.Egress = nil // the level of a recording is not one to come back to
+	}
+	var back opened // the settings of a resumed session
+	if o.resume != nil {
+		back = again(o.resume.Start, o.resume.End, openedBy(res.Config, eg, access, wd))
+		if eg.Level != back.Level {
+			eg.Level, eg.LevelFrom = back.Level, "the session"
+		}
+		eg.Allow, eg.Deny, access = back.Allow, back.Deny, back.Tools
+		res.Config.Ports, res.Config.Mounts = back.Ports, back.Mounts
+	}
+	res.Config.Egress = eg
+	if err := preflight.Run(preflight.System()); err != nil {
+		return err
+	}
+	for _, w := range res.Warnings {
+		fmt.Fprintln(cmd.ErrOrStderr(), "warning:", printable(w))
+	}
+	line := profileLine(res)
+	if ephemeral {
+		line += " (ephemeral)"
+	}
+	fmt.Fprintln(cmd.ErrOrStderr(), line)
+	if res.PolicyFile != "" {
+		fmt.Fprintln(cmd.ErrOrStderr(), "workspace policy "+res.PolicyFile)
+	}
+	if res.Saved != nil {
+		fmt.Fprintln(stderr, "saved for this project:", printable(strings.Join(res.Saved.Lines(), "; ")), "(isolait workspace saved)")
+	}
+	for _, l := range egressLines(res.Config.Egress, notices) {
+		fmt.Fprintln(cmd.ErrOrStderr(), l)
+	}
+	if res.Config.Hints && !ephemeral { // an ephemeral home is always made from the declared part: nothing to remind
+		if h, err := profileHint(p, res.Profile); err == nil && h != "" {
+			fmt.Fprintln(cmd.ErrOrStderr(), h) // before the agent starts: never inside its terminal
+		}
+	}
+	if err := checkWorkdir(wd, p, base); err != nil {
+		return err
+	}
+	if !ephemeral { // an ephemeral session leaves the profile alone
+		if err := profile.Ensure(p.GlobalDir, p.StateDir, res.Profile); err != nil {
+			return err
+		}
+	}
+	exe, err := selfExe()
+	if err != nil {
+		return err
+	}
+	bwrap, err := exec.LookPath("bwrap")
+	if err != nil {
+		return err
+	}
+	u, err := user.Current()
+	if err != nil {
+		return err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	in, isFile := cmd.InOrStdin().(*os.File)
+	attached := !o.detached && isFile && pty.IsTerminal(int(in.Fd()))
+	var id string
+	if o.resume != nil {
+		id = o.resume.id
+		o.resume.command, o.resume.profile = filepath.Base(args[0]), res.Profile
+		if err := showOverrides(cmd, p, wd, res.Config, back, *o.resume, attached); err != nil {
+			return err
+		}
+		if err := session.CreateAs(base, id); errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("session %s is running or starting; use `isolait attach %s`", id, id)
+		} else if err != nil {
+			return err
+		}
+	} else if id, err = session.Create(base, wd, func(id string) bool { return hasRecord(p, id) }); err != nil {
+		return err
+	}
+	spec := daemon.Spec{Detached: !attached, Term: os.Getenv("TERM"),
+		ID: id, RuntimeBase: base, GlobalDir: p.GlobalDir, StateDir: p.StateDir, Profile: res.Profile, ProfileSource: res.ProfileSource, Ephemeral: ephemeral, Workdir: wd, Name: mounts.NameFor(wd), RO: ro,
+		Agent: args, HostEnv: os.Environ(), EnvNames: res.Config.Env, InheritEnv: res.Config.InheritEnv, AllowSensitiveLink: res.Config.AllowSensitiveLink,
+		InheritPath: res.Config.InheritPath, Tools: res.Config.Tools, AllowUserns: res.Config.AllowUserns,
+		HostHome: home, HostPath: os.Getenv("PATH"), User: u.Username, UID: os.Getuid(), GID: os.Getgid(), InitExe: exe, Bwrap: bwrap,
+		Limits: daemon.Limits{Pids: res.Config.Limits.Pids, Memory: res.Config.Limits.Memory, CPU: res.Config.Limits.CPU, Required: res.Config.Limits.Required},
+	}
+	if sd, err := exec.LookPath("systemd-run"); err == nil {
+		spec.SystemdRun = sd
+	}
+	spec.Leader, spec.NoAgentNotes, spec.Requests, spec.NoClipboard = res.Config.Leader, !res.Config.AgentNotes, res.Config.AgentRequests, !res.Config.Clipboard
+	spec.GuardFiles, spec.GuardOpen = res.Config.GuardFiles, res.Config.GuardOpen
+	if git, err := exec.LookPath("git"); err == nil {
+		spec.Git = git
+	}
+	spec.Egress = res.Config.Egress
+	if !ro {
+		note := recordProject(p, wd, spec.GuardFiles, spec.Egress, o.noReview, func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), s) })
+		if note != "" {
+			fmt.Fprintln(cmd.ErrOrStderr(), "review:", review.Printable(note))
+		}
+	}
+	if !ro {
+		saveSnapshot(p, wd, res.Config, func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), printable(s)) })
+		var notes []string
+		spec.Hold, notes = holdFolders(p, wd, spec.GuardFiles)
+		for _, n := range notes {
+			fmt.Fprintln(cmd.ErrOrStderr(), "warning:", printable(n))
+		}
+	}
+	if o.resume != nil {
+		changedIn(o.resume.changes, back, mounts.NameFor(wd), &spec.Hold)
+	}
+	if err := daemon.Launch(spec, exe); err != nil {
+		session.Remove(base, id)
+		return err
+	}
+	st, err := daemon.Query(base, id)
+	if err == nil {
+		for _, w := range st.Warnings {
+			fmt.Fprintln(cmd.ErrOrStderr(), "warning:", printable(w))
+		}
+	}
+	if err == nil && len(st.Guard.Held) > 0 {
+		fmt.Fprintf(cmd.ErrOrStderr(), "held in the sandbox, not on the host: %s (isolait allow write DIR lets one out)\n", printable(strings.Join(st.Guard.Held, ", ")))
+	}
+	for _, m := range res.Config.Mounts {
+		if _, err := addMount(cmd, p, base, id, m, "", func(name string, h *daemon.Hold) {
+			if o.resume != nil {
+				changedIn(o.resume.changes, back, name, h)
+			}
+		}); err != nil {
+			fmt.Fprintf(stderr, "warning: %s is not mounted: %s\n", printable(m.Path), printable(err.Error()))
+		}
+	}
+	for _, r := range config.PortList(res.Config.Ports) {
+		if _, err := daemon.AllowPorts(base, id, fmt.Sprint(r)); err != nil {
+			fmt.Fprintf(stderr, "warning: port %v is not open: %s\n", r, printable(err.Error()))
+		}
+	}
+	// before anything can change the session; what the tools are is known when they have started
+	noted := false
+	if st, err := daemon.Query(base, id); err == nil {
+		keep.End = openedNow(st)
+		for name, how := range access {
+			if how != config.ToolOff {
+				keep.End.Tools[name] = how
+			}
+		}
+		keep.End.Guard = back.Guard
+		keep.Start = keep.End
+		if o.resume != nil {
+			keep.Start = undo(o.resume.changes, keep.End)
+			keeper.LogResume(p.StateDir, id, wd)
+		}
+		if err := noteStart(p, id, keep); err != nil {
+			fmt.Fprintf(stderr, "warning: this session cannot be resumed, and changes that are not saved will not be listed when it ends: %v\n", err)
+		}
+		noted = err == nil
+	}
+	if spec.Requests {
+		if err := keeper.Start(base, id, exe); err != nil {
+			fmt.Fprintf(stderr, "warning: the agent cannot ask you for changes: %s\n", printable(err.Error()))
+		}
+	}
+	missing := startTools(base, id, tools, access, func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), printable(s)) })
+	if st, err := daemon.Query(base, id); err == nil && noted && len(missing) > 0 {
+		noteEnd(p, base, st, func(c *changes) { // one that did not start was not turned off by the user
+			for _, n := range missing {
+				if how := c.End.Tools[n]; how == "" {
+					delete(c.Start.Tools, n)
+				}
+			}
+		})
+	}
+	if attached {
+		return attachTo(cmd, d, base, id, attach.HelloMsg{Mode: attach.ModeAgent})
+	}
+	// detached: the agent is already running; one that fails at once ends the session and fails the start
+	up, err := daemon.WaitStartup(base, id)
+	if err != nil {
+		return fmt.Errorf("session %s: %w", id, err)
+	}
+	if up.Exited {
+		daemon.WaitGone(base, id)
+		if up.Tail != "" {
+			fmt.Fprintln(cmd.ErrOrStderr(), strings.TrimRight(up.Tail, "\n"))
+		}
+		code := up.Code
+		if up.Signal != 0 {
+			code = 128 + up.Signal
+		}
+		fmt.Fprintf(cmd.ErrOrStderr(), "the agent exited at start with status %d; no session was left\n", code)
+		if code == 0 {
+			code = 1
+		}
+		if o.resume == nil {
+			dropRecord(p, wd, id)
+		}
+		return &ExitError{Code: code}
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "started %s (detached)\n", id)
+	return nil
+}
+
 func startCmd(d deps) *cobra.Command {
 	var ro, inheritEnv, inheritPath, allowUserns, detached, ephemeral, noReview bool
 	var envNames, egressAllow, egressDeny, egressProviders []string
@@ -279,21 +535,6 @@ func startCmd(d deps) *cobra.Command {
 		Short: "Start a sandboxed session in the current directory",
 		Args:  cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			args = agentOrShell(args)
-			stderr := cmd.ErrOrStderr()
-			wd, err := os.Getwd()
-			if err != nil {
-				return err
-			}
-			p, err := d.paths()
-			if err != nil {
-				return err
-			}
-			base, err := d.runtime()
-			if err != nil {
-				return err
-			}
-			printLines(stderr, oldUnsaved(p, base, wd))
 			flags := config.Layer{Env: envNames}
 			if cmd.Flags().Changed("profile") {
 				flags.Profile = &profileName
@@ -318,172 +559,8 @@ func startCmd(d deps) *cobra.Command {
 				flags.Egress = &egressLevel
 			}
 			flags.EgressAllow, flags.EgressDeny, flags.EgressProviders = egressAllow, egressDeny, egressProviders
-			res, err := config.Load(p, wd, flags, trust.Open(p.StateDir))
-			if err != nil {
-				return err
-			}
-			eg, notices, err := res.Egress(filepath.Base(args[0]), os.LookupEnv)
-			if err != nil {
-				return err
-			}
-			tools, access, _, err := res.SecretTools()
-			if err != nil {
-				return err
-			}
-			if learn {
-				record := ""
-				if egressRecord != "" {
-					if record, err = filepath.Abs(egressRecord); err != nil {
-						return err
-					}
-				}
-				eg = res.Learn(eg, record)
-			}
-			res.Config.Egress = eg
-			if err := preflight.Run(preflight.System()); err != nil {
-				return err
-			}
-			for _, w := range res.Warnings {
-				fmt.Fprintln(cmd.ErrOrStderr(), "warning:", printable(w))
-			}
-			line := profileLine(res)
-			if ephemeral {
-				line += " (ephemeral)"
-			}
-			fmt.Fprintln(cmd.ErrOrStderr(), line)
-			if res.PolicyFile != "" {
-				fmt.Fprintln(cmd.ErrOrStderr(), "workspace policy "+res.PolicyFile)
-			}
-			if res.Saved != nil {
-				fmt.Fprintln(stderr, "saved for this project:", printable(strings.Join(res.Saved.Lines(), "; ")), "(isolait workspace saved)")
-			}
-			for _, l := range egressLines(res.Config.Egress, notices) {
-				fmt.Fprintln(cmd.ErrOrStderr(), l)
-			}
-			if res.Config.Hints && !ephemeral { // an ephemeral home is always made from the declared part: nothing to remind
-				if h, err := profileHint(p, res.Profile); err == nil && h != "" {
-					fmt.Fprintln(cmd.ErrOrStderr(), h) // before the agent starts: never inside its terminal
-				}
-			}
-			if err := checkWorkdir(wd, p, base); err != nil {
-				return err
-			}
-			if !ephemeral { // an ephemeral session leaves the profile alone
-				if err := profile.Ensure(p.GlobalDir, p.StateDir, res.Profile); err != nil {
-					return err
-				}
-			}
-			exe, err := selfExe()
-			if err != nil {
-				return err
-			}
-			bwrap, err := exec.LookPath("bwrap")
-			if err != nil {
-				return err
-			}
-			u, err := user.Current()
-			if err != nil {
-				return err
-			}
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return err
-			}
-			id, err := session.Create(base, wd)
-			if err != nil {
-				return err
-			}
-			in, isFile := cmd.InOrStdin().(*os.File)
-			attached := !detached && isFile && pty.IsTerminal(int(in.Fd()))
-			spec := daemon.Spec{Detached: !attached, Term: os.Getenv("TERM"),
-				ID: id, RuntimeBase: base, GlobalDir: p.GlobalDir, StateDir: p.StateDir, Profile: res.Profile, ProfileSource: res.ProfileSource, Ephemeral: ephemeral, Workdir: wd, Name: mounts.NameFor(wd), RO: ro,
-				Agent: args, HostEnv: os.Environ(), EnvNames: res.Config.Env, InheritEnv: res.Config.InheritEnv, AllowSensitiveLink: res.Config.AllowSensitiveLink,
-				InheritPath: res.Config.InheritPath, Tools: res.Config.Tools, AllowUserns: res.Config.AllowUserns,
-				HostHome: home, HostPath: os.Getenv("PATH"), User: u.Username, UID: os.Getuid(), GID: os.Getgid(), InitExe: exe, Bwrap: bwrap,
-				Limits: daemon.Limits{Pids: res.Config.Limits.Pids, Memory: res.Config.Limits.Memory, CPU: res.Config.Limits.CPU, Required: res.Config.Limits.Required},
-			}
-			if sd, err := exec.LookPath("systemd-run"); err == nil {
-				spec.SystemdRun = sd
-			}
-			spec.Leader, spec.NoAgentNotes, spec.Requests, spec.NoClipboard = res.Config.Leader, !res.Config.AgentNotes, res.Config.AgentRequests, !res.Config.Clipboard
-			spec.GuardFiles, spec.GuardOpen = res.Config.GuardFiles, res.Config.GuardOpen
-			if git, err := exec.LookPath("git"); err == nil {
-				spec.Git = git
-			}
-			spec.Egress = res.Config.Egress
-			if !ro {
-				note := recordProject(p, wd, spec.GuardFiles, spec.Egress, noReview, func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), s) })
-				if note != "" {
-					fmt.Fprintln(cmd.ErrOrStderr(), "review:", review.Printable(note))
-				}
-			}
-			if !ro {
-				saveSnapshot(p, wd, res.Config, func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), printable(s)) })
-				var notes []string
-				spec.Hold, notes = holdFolders(p, wd, spec.GuardFiles)
-				for _, n := range notes {
-					fmt.Fprintln(cmd.ErrOrStderr(), "warning:", printable(n))
-				}
-			}
-			if err := daemon.Launch(spec, exe); err != nil {
-				session.Remove(base, id)
-				return err
-			}
-			st, err := daemon.Query(base, id)
-			if err == nil {
-				for _, w := range st.Warnings {
-					fmt.Fprintln(cmd.ErrOrStderr(), "warning:", printable(w))
-				}
-			}
-			if err == nil && len(st.Guard.Held) > 0 {
-				fmt.Fprintf(cmd.ErrOrStderr(), "held in the sandbox, not on the host: %s (isolait allow write DIR lets one out)\n", printable(strings.Join(st.Guard.Held, ", ")))
-			}
-			for _, m := range res.Config.Mounts {
-				if _, err := addMount(cmd, p, base, id, m, ""); err != nil {
-					fmt.Fprintf(stderr, "warning: %s is not mounted: %s\n", printable(m.Path), printable(err.Error()))
-				}
-			}
-			for _, r := range config.PortList(res.Config.Ports) {
-				if _, err := daemon.AllowPorts(base, id, fmt.Sprint(r)); err != nil {
-					fmt.Fprintf(stderr, "warning: port %v is not open: %s\n", r, printable(err.Error()))
-				}
-			}
-			if spec.Requests {
-				if err := keeper.Start(base, id, exe); err != nil {
-					fmt.Fprintf(stderr, "warning: the agent cannot ask you for changes: %s\n", printable(err.Error()))
-				}
-			}
-			startTools(base, id, tools, access, func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), printable(s)) })
-			if st, err := daemon.Query(base, id); err == nil {
-				if err := noteStart(p, st); err != nil {
-					fmt.Fprintf(stderr, "warning: changes that are not saved will not be listed when the session ends: %v\n", err)
-				}
-			}
-			if attached {
-				return attachTo(cmd, d, base, id, attach.HelloMsg{Mode: attach.ModeAgent})
-			}
-			// detached: the agent is already running; one that fails at once ends the session and fails the start
-			up, err := daemon.WaitStartup(base, id)
-			if err != nil {
-				return fmt.Errorf("session %s: %w", id, err)
-			}
-			if up.Exited {
-				daemon.WaitGone(base, id)
-				if up.Tail != "" {
-					fmt.Fprintln(cmd.ErrOrStderr(), strings.TrimRight(up.Tail, "\n"))
-				}
-				code := up.Code
-				if up.Signal != 0 {
-					code = 128 + up.Signal
-				}
-				fmt.Fprintf(cmd.ErrOrStderr(), "the agent exited at start with status %d; no session was left\n", code)
-				if code == 0 {
-					code = 1
-				}
-				return &ExitError{Code: code}
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "started %s (detached)\n", id)
-			return nil
+			o := startOptions{args: agentOrShell(args), flags: flags, ro: ro, detached: detached, ephemeral: ephemeral, noReview: noReview, learn: learn, record: egressRecord}
+			return runStart(cmd, d, o)
 		},
 	}
 	cmd.Flags().SetInterspersed(false) // flags belong to isolait only until the agent command starts
@@ -715,7 +792,7 @@ func mountCmd(d deps) *cobra.Command {
 
 // addMount adds a directory to a running session, with a record for review, a snapshot and held folders of its own. same is
 // for one that the user was shown, see daemon.AddShown.
-func addMount(cmd *cobra.Command, p config.Paths, base, id string, m config.Mount, same string) (daemon.MountInfo, error) {
+func addMount(cmd *cobra.Command, p config.Paths, base, id string, m config.Mount, same string, more ...func(name string, h *daemon.Hold)) (daemon.MountInfo, error) {
 	fi, err := os.Stat(m.Path)
 	if err != nil {
 		return daemon.MountInfo{}, err
@@ -738,6 +815,9 @@ func addMount(cmd *cobra.Command, p config.Paths, base, id string, m config.Moun
 		for _, n := range notes {
 			fmt.Fprintln(cmd.ErrOrStderr(), "warning:", printable(n))
 		}
+	}
+	for _, f := range more {
+		f(cmp.Or(m.As, mounts.NameFor(m.Path)), &hold)
 	}
 	mi, err := daemon.AddShown(base, id, m.Path, m.As, m.RO, same, hold)
 	for _, n := range mi.Notes {
@@ -835,7 +915,7 @@ func writeCmd(d deps, allow bool) *cobra.Command {
 			a := c.Ask
 			home, _ := os.UserHomeDir()
 			keeps, ends := keeper.WriteGroups(keeper.HostPath(before.Mounts, c.Path, home), a.Added, a.Replaced, a.Deleted)
-			printGroups(w, keeps, ends)
+			printGroups(w, keeps, ends, before.Ephemeral)
 			for _, x := range a.Sample {
 				fmt.Fprintf(w, "  %s\n", printable(x))
 			}
@@ -881,10 +961,10 @@ func writeCmd(d deps, allow bool) *cobra.Command {
 			refused = fmt.Errorf("the change holds for this session, but only paths in the session's own directory can be saved, and %s is not", p)
 		}
 		added := !allow && !slices.Contains(before.Guard.Opened, c.Path)
-		return errors.Join(refused, changed(cmd, d, base, id, func(end *opened) {
-			end.Guard = without(end.Guard, []string{c.Path})
-			if added {
-				end.Guard = append(end.Guard, c.Path)
+		return errors.Join(refused, changed(cmd, d, base, id, func(now *changes) {
+			now.End.Guard = without(now.End.Guard, []string{c.Path})
+			if added || !allow && !c.Held && len(rel) == 0 { // in a directory that was added, no setting says it
+				now.End.Guard = append(now.End.Guard, c.Path)
 			}
 		}, func(s *config.Saved, others config.Grants) { saveWrite(s, others, rel[0], allow, added) }))
 	}

@@ -145,7 +145,7 @@ isolait keeps these in a file `saved` beside your policy file and never writes y
 lists what comes from it. Nothing in a sandbox can save. A host that you denied stays closed until the session ends, also when you
 allow it again: a denial wins. With `--save`, the later command decides about the next sessions.
 
-When a session ends with changes that were not saved, isolait prints them as lines for your policy file. If no terminal is there, the next
+When a session ends with changes that were not saved, isolait prints them as lines for your policy file. `isolait resume` brings them back for that session. If no terminal is there, the next
 start in the project prints them, once.
 
 ## Profiles

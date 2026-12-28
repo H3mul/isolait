@@ -43,6 +43,13 @@
   anyone can publish, such as `someone.github.io`; the question says so.
 - Agents are told that a web search or web fetch that fails is most likely stopped by the network policy, and what to ask for.
 
+### Feature: resume a session
+
+- **`isolait resume [agent [args...]]`** starts an ended session again, in its own directory and with the settings it had: choose from the
+  sessions of all directories, or use `--last` or `--sid`. A box shows first what differs from your settings (README, "Resuming a session").
+- isolait keeps a record of each session in its state directory for 30 days after its last use, not of those with `--ephemeral`.
+- The list of unsaved changes at the end names the command that brings them back.
+
 ### Sessions
 
 - **Fix: `claude` and the other agents start from `isolait start bash`** and any other command, also when they are installed as a

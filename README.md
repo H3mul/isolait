@@ -9,7 +9,7 @@ an explicit, user-granted, revocable grant.
 Most sandboxes are fixed when they start: you pick the permissions, restart, and lose the agent's context. isolait
 starts from a secure base (the agent sees one project directory, a private home, no host network, no secrets) and
 lets you open it up as you go, while the agent keeps running: mount another directory, open a port to a local
-service, change what it can reach. Every change takes effect immediately and ends with the session; nothing is
+service, change what it can reach. Every change takes effect immediately and ends with the session, until you resume it; nothing is
 widened by default and nothing needs a restart. Grants are made by you from outside, or from the leader prompt
 inside the terminal, never by the agent.
 
@@ -154,6 +154,38 @@ isolait workspace saved              # what is saved for this project; --clear d
 What you changed without `--save` is listed when the session ends, as lines for `isolait workspace edit`. More:
 [docs/config.md](docs/config.md#saving-a-change-of-a-running-session).
 
+### Resuming a session
+
+```
+isolait resume claude -r             # choose a session, and let Claude Code offer its conversations
+isolait resume --last                # the one that was used last, with a shell
+isolait resume --sid <sid> -d claude
+```
+
+A session that ended, also by a crash or a restart of the machine, can be started again for 30 days after its last use. The list has the
+sessions of all directories, whatever the one you are in; the session starts in its own. After the flags comes the agent, as for `start`.
+
+It has the flags of its start and everything that was opened or closed while it ran, by you or by a request that you allowed, on top of
+your settings as they are now: what you have since taken out of the configuration stays out, and what it denies stays denied. A tool asks again.
+Before the agent starts, a box shows what differs from your settings; a key closes it, and Ctrl-C starts nothing:
+
+```
+╭─ isolait session overrides ──────────────────────────────────╮
+│ api-3f2a · ~/dev/api                                         │
+│                                                              │
+│ differs from your settings, for this session:                │
+│ + egress internet                                            │
+│ + port 3000                                                  │
+│ + tool gh: direct · gives the agent the credential           │
+│ - port 5432                                                  │
+│                                                              │
+│ Enter continues · Ctrl-C starts nothing                      │
+╰──────────────────────────────────────────────────────────────╯
+```
+
+Conversations belong to the agent, in the profile's home. Running programs and `/tmp` do not come back. Sessions with `--ephemeral`
+cannot be resumed. What isolait keeps for this is in its state directory: names of variables, not values, and no arguments of the agent.
+
 ### Targeting a session
 
 `attach`, `exec`, `list`, `status` and `stop` take a session id (`isolait stop <sid>`), or `--sid <sid>`. Without
@@ -273,7 +305,7 @@ The question appears at the bottom of the session's terminal, over the agent:
 ╭─ isolait permission request ─────────────────────────────────╮
 │ isolait allow port 3000                                      │
 │                                                              │
-│ ephemeral · this session                                     │
+│ ephemeral · this session, and when you resume it             │
 │ the agent can reach port 3000 of this machine                │
 │                                                              │
 │ only with --save · ~/.config/isolait/workspaces/api-…/saved  │
@@ -286,7 +318,7 @@ The question appears at the bottom of the session's terminal, over the agent:
 ```
 
 It shows the command that does the same; the agent's reasons are in the chat. A yes acts outside the
-agent's control, as if you had typed the command. What is below `ephemeral` ends with the session. What is below `persistent` stays:
+agent's control, as if you had typed the command. What is below `ephemeral` ends with the session and comes back when you resume it. What is below `persistent` stays:
 files that are let out, or the definition of a tool. The lines below `only with --save` are not applied: they show what would keep
 the change for later sessions.
 
@@ -520,7 +552,7 @@ isolait deny port 3000-3010      # closes the open ones and ends their connectio
   address, to `::1` or to a socket file is not, and the sandbox cannot pick a different destination.
 - The sandbox port is the host port. If something inside the sandbox already uses it, the grant fails.
 - A grant is all or nothing: if one port in a range cannot be opened, none stay open. `deny` closes the ports of
-  its range that are open and ignores the rest. Grants end with the session.
+  its range that are open and ignores the rest. Grants end with the session, until you resume it.
 - **Attribution caveat:** to the host service the sandbox's connections look exactly like your own local ones
   (from `127.0.0.1`, as your user). It cannot tell the agent from you, so it cannot apply a different policy or
   log who connected. Grant only services you would let the agent use with your own authority; a service with no

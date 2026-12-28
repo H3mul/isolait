@@ -119,7 +119,8 @@ func toolChangeCmd(d deps, allow bool) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("nothing was changed: %w", err)
 			}
-			printGroups(cmd.OutOrStdout(), keeps, ends)
+			st, _ := daemon.Query(base, id)
+			printGroups(cmd.OutOrStdout(), keeps, ends, st.Ephemeral)
 			written = "the definition was written to " + printable(w.Draft.File) + ", but the tool could not be allowed: "
 		}
 		lines, err := setTool(base, id, t, how)
@@ -170,14 +171,18 @@ func keepOff(base, id string, t config.SecretTool) error {
 }
 
 // printGroups prints the parts of a question for a command that the user typed.
-func printGroups(w io.Writer, keeps *attach.Group, ends []string) {
+func printGroups(w io.Writer, keeps *attach.Group, ends []string, throwaway bool) {
 	if keeps != nil {
 		fmt.Fprintf(w, "%s · %s\n", keeps.Name(), printable(keeps.Where))
 		for _, l := range keeps.Lines {
 			fmt.Fprintf(w, "  %s\n", printable(l))
 		}
 	}
-	fmt.Fprintln(w, attach.HeadEnds)
+	if throwaway {
+		fmt.Fprintln(w, attach.HeadEnds)
+	} else {
+		fmt.Fprintln(w, attach.HeadBack)
+	}
 	for _, l := range ends {
 		fmt.Fprintf(w, "  %s\n", printable(l))
 	}
@@ -243,7 +248,7 @@ func shortTime(d fmt.Stringer) string {
 }
 
 // startTools gives a new session the tools that its config allows. A tool that fails does not end the start.
-func startTools(base, id string, tools map[string]config.SecretTool, access map[string]string, say func(string)) {
+func startTools(base, id string, tools map[string]config.SecretTool, access map[string]string, say func(string)) (missing []string) {
 	for _, name := range slices.Sorted(maps.Keys(access)) {
 		how := access[name]
 		if how == config.ToolOff {
@@ -251,6 +256,7 @@ func startTools(base, id string, tools map[string]config.SecretTool, access map[
 		}
 		if _, err := setTool(base, id, tools[name], how); err != nil {
 			say(fmt.Sprintf("warning: the tool %s is not there: %v", name, err))
+			missing = append(missing, name)
 			continue
 		}
 		if how == config.ToolDirect {
@@ -258,6 +264,7 @@ func startTools(base, id string, tools map[string]config.SecretTool, access map[
 		}
 		say(fmt.Sprintf("tool %s: %s", name, how))
 	}
+	return missing
 }
 
 func approveCmd(d deps) *cobra.Command {
@@ -315,7 +322,7 @@ func keeperCmd(d deps) *cobra.Command {
 			h := keeper.Hooks{Home: home, Own: []string{p.GlobalDir, p.StateDir, base}}
 			h.Changed = func() {
 				if st, err := daemon.Query(base, args[0]); err == nil {
-					if err := noteEnd(p, st, nil); err != nil {
+					if err := noteEnd(p, base, st, nil); err != nil {
 						fmt.Fprintf(os.Stderr, "a granted request will not be listed when the session ends: %v\n", err)
 					}
 				}
@@ -327,6 +334,7 @@ func keeperCmd(d deps) *cobra.Command {
 				load := func() (config.Result, error) {
 					return config.Load(p, st.Workdir, config.Layer{}, trust.Open(p.StateDir))
 				}
+				h.Throwaway = st.Ephemeral
 				if file, _, err := config.SavedPath(p.GlobalDir, st.Workdir); err == nil {
 					h.SavedIn = keeper.Tilde(file, home)
 				}

@@ -213,7 +213,7 @@ func TestPrintedLinesGiveTheSameState(t *testing.T) {
 			end := start
 			end.Allow, end.Ports, end.Mounts, end.Open = slices.Clone(g.Allow), slices.Clone(g.Ports), slices.Clone(g.Mounts), slices.Clone(start.Open)
 			c.change(&end)
-			lines := unsavedLines(p, changes{proj, start, end})
+			lines := unsavedLines(p, "api-0a1b", changes{Workdir: proj, Start: start, End: end})
 			if (len(lines) == 0) != (c.want == nil) {
 				t.Fatalf("printed: %q", lines)
 			}

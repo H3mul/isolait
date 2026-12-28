@@ -164,6 +164,7 @@ func (f *fake) look(a toolwire.Ask, _ string) (*change, toolwire.Result) {
 		do: func() toolwire.Result { return f.do }}, toolwire.Result{}
 }
 func (f *fake) changed()                     { f.changes++ }
+func (f *fake) resumable() bool              { return true }
 func (f *fake) savedIn() string              { return "" }
 func (f *fake) known() (names, off []string) { return []string{"gh"}, []string{"kubectl"} }
 func (f *fake) try(config.SecretTool) error  { return f.tried }
