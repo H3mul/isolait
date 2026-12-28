@@ -24,9 +24,8 @@ func (m *machine) lookHosts(p agentenv.Policy, names []string) (*change, toolwir
 	if open == nil {
 		return nil, r
 	}
-	c := &change{name: "host " + strings.Join(open, " "), fix: "allow egress"}
+	c := &change{name: "host " + strings.Join(slices.Sorted(slices.Values(open)), " "), fix: allowHosts(open)}
 	for _, n := range open {
-		c.fix += " " + agentenv.Quote("host:"+n)
 		c.ends = append(c.ends, "the agent can reach "+n)
 		if on := netd.AnyoneCanPublish(strings.TrimPrefix(n, "*.")); on != "" {
 			c.ends = append(c.ends, "anyone can publish on "+on)
@@ -34,15 +33,46 @@ func (m *machine) lookHosts(p agentenv.Policy, names []string) (*change, toolwir
 	}
 	c.saved = m.hooks.Saved("host", open...)
 	c.do = func() toolwire.Result {
+		now, late := m.networkSince(p.Egress)
+		if late != nil {
+			return *late
+		}
 		if err := openAll(func(verb, name string) error {
 			_, err := daemon.EgressChange(m.base, m.id, verb, "host:"+name)
 			return err
-		}, open); err != nil {
+		}, now.Allowed, open); err != nil {
 			return m.failed(c, err)
 		}
 		return toolwire.Result{Text: "granted: " + strings.Join(open, ", ") + " can be reached now"}
 	}
 	return c, toolwire.Result{}
+}
+
+func allowHosts(names []string) string {
+	fix := "allow egress"
+	for _, n := range names {
+		fix += " " + agentenv.Quote("host:"+n)
+	}
+	return fix
+}
+
+// networkSince is the network policy now, or the answer to the agent when the user narrowed or changed it since then, while
+// the question was open: that is stronger than the yes.
+func (m *machine) networkSince(then agentenv.Egress) (agentenv.Egress, *toolwire.Result) {
+	p, err := daemon.AgentPolicy(m.base, m.id)
+	if err != nil {
+		r := toolwire.Refused(1, "the user agreed, but the session did not answer; nothing was changed")
+		return p.Egress, &r
+	}
+	if changedSince(then, p.Egress) {
+		r := toolwire.Refused(statusAway, "the user agreed, but changed the network after they were asked, so nothing was done. Look with isolait whoami, and ask again if you still need it")
+		return p.Egress, &r
+	}
+	return p.Egress, nil
+}
+
+func changedSince(then, now agentenv.Egress) bool {
+	return then.Level != now.Level || !slices.Equal(then.Denied, now.Denied)
 }
 
 // hostsToOpen are the names that are not open yet, or nil and the answer when there is nothing to ask.
@@ -91,11 +121,13 @@ func everyHost(level string) bool {
 	return err == nil && l.Rank() >= netd.LevelInternet.Rank()
 }
 
-// openAll opens every host or none: it lends them, which can be taken back without a trace, before it allows them.
-func openAll(change func(verb, name string) error, names []string) error {
-	for i, n := range names {
+// openAll opens every host or none: it lends them, which can be taken back without a trace, before it allows them. What is
+// in already was opened by somebody else, such as a tool, and is not taken back.
+func openAll(change func(verb, name string) error, already, names []string) error {
+	mine := slices.DeleteFunc(slices.Clone(names), func(n string) bool { return slices.Contains(already, n) })
+	for i, n := range mine {
 		if err := change("lend", n); err != nil {
-			for _, back := range names[:i] {
+			for _, back := range mine[:i] {
 				if err := change("revoke", back); err != nil {
 					fmt.Fprintf(os.Stderr, "%s stays open: %v\n", back, err)
 				}
@@ -112,13 +144,16 @@ func openAll(change func(verb, name string) error, names []string) error {
 }
 
 // lookLevel is look for a wider network.
-func (m *machine) lookLevel(now, want string) (*change, toolwire.Result) {
-	c, r := levelChange(now, want)
+func (m *machine) lookLevel(egress agentenv.Egress, want string) (*change, toolwire.Result) {
+	c, r := levelChange(egress.Level, want)
 	if c == nil {
 		return nil, r
 	}
 	c.saved = m.hooks.Saved("egress", want)
 	c.do = func() toolwire.Result {
+		if _, late := m.networkSince(egress); late != nil {
+			return *late
+		}
 		if _, err := daemon.EgressChange(m.base, m.id, "allow", want); err != nil {
 			return m.failed(c, err)
 		}
@@ -135,6 +170,9 @@ func levelChange(now, want string) (*change, toolwire.Result) {
 	case string(netd.LevelInternet):
 		c.ends = []string{"the agent can reach every public address, and send to it what it can read here"}
 	case string(netd.LevelLan):
+		if now == want {
+			break
+		}
 		return nil, toolwire.Refused(1, "lan cannot be requested. Tell the user what you need and why; they can type: isolait allow egress lan")
 	default:
 		return nil, toolwire.Refused(1, "only egress safe or egress internet can be requested; for one host: isolait request host NAME")
@@ -146,4 +184,21 @@ func levelChange(now, want string) (*change, toolwire.Result) {
 		return nil, toolwire.Result{Text: "granted already: the network level is " + now}
 	}
 	return c, toolwire.Result{}
+}
+
+// Typed is the command that the user can type for a request about the network, for a session in which requests are off; or
+// the answer when there is none.
+func Typed(p agentenv.Policy, kind string, names []string) (fix string, r toolwire.Result) {
+	if kind == "egress" {
+		c, r := levelChange(p.Egress.Level, names[0])
+		if c == nil {
+			return "", r
+		}
+		return c.fix, r
+	}
+	open, r := hostsToOpen(p, nil, names)
+	if open == nil {
+		return "", r
+	}
+	return allowHosts(open), r
 }

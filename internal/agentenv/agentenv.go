@@ -207,7 +207,7 @@ func (p Policy) host(target string) (Answer, error) {
 		return Answer{}, err
 	}
 	a := Answer{Target: target}
-	if ip, err := netip.ParseAddr(target); target == "localhost" || err == nil && ip.IsLoopback() {
+	if ip, err := netip.ParseAddr(target); strings.TrimSuffix(strings.ToLower(target), ".") == "localhost" || err == nil && ip.IsLoopback() {
 		a.Why = "that is the sandbox itself; a service on the user's machine is behind a port: isolait whoami check port N"
 		return a, nil
 	}

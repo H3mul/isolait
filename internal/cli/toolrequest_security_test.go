@@ -315,6 +315,22 @@ func TestRequestWebAccess(t *testing.T) {
 	}
 	ends(run(sid, "isolait request host docs.example"), 0, "granted already")
 
+	// what the user types while a question is open is stronger than the yes
+	p = run(sid, "isolait request host late.example")
+	user.waitFor("isolait allow egress host:late.example")
+	e.plain("deny", "egress", "host:late.example", "--sid", sid)
+	user.answer("the agent can reach late.example", allowKey)
+	ends(p, 75, "changed the network after they were asked")
+	e.plain("allow", "egress", "safe", "--sid", sid)
+	p = run(sid, "isolait request egress internet")
+	user.waitFor("isolait allow egress internet")
+	e.plain("deny", "egress", "safe", "--sid", sid)
+	user.answer("every public address", allowKey)
+	ends(p, 75, "changed the network after they were asked")
+	if st, _ := e.plain("status", sid); !strings.Contains(st, "egress      tool") || strings.Contains(st, "allow     late.example") {
+		t.Errorf("the yes took the change back: %s", st)
+	}
+
 	p = run(sid, "isolait request egress internet && isolait whoami check host anything.example; isolait whoami check host bad.example")
 	user.waitFor("every public address")
 	user.waitFor("+ egress = 'internet'")
@@ -331,5 +347,9 @@ func TestRequestWebAccess(t *testing.T) {
 	user.answer("isolait allow egress internet", denyKey)
 	ends(p, 77, "Do not ask again")
 	ends(run(sid, "isolait request egress internet"), 77)
+	p = run(sid, "isolait request host a.example b.example")
+	user.answer("host:a.example host:b.example", denyKey)
+	ends(p, 77)
+	ends(run(sid, "isolait request host b.example a.example"), 77, "Do not ask again")
 	ends(run(sid, "isolait whoami check host anything.example"), 1)
 }

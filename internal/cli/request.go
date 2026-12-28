@@ -12,6 +12,7 @@ import (
 	"github.com/H3mul/isolait/internal/agentenv"
 	"github.com/H3mul/isolait/internal/attach"
 	"github.com/H3mul/isolait/internal/daemon"
+	"github.com/H3mul/isolait/internal/keeper"
 	"github.com/H3mul/isolait/internal/relay"
 	"github.com/H3mul/isolait/internal/sandbox"
 	"github.com/H3mul/isolait/internal/toolwire"
@@ -79,12 +80,10 @@ func requestCmd() *cobra.Command {
 				}
 				var a agentenv.Answer
 				switch {
-				case kind == "egress":
-					a.Fix = "allow egress " + agentenv.Quote(target)
-				case kind == "host" && len(args) > 2:
-					a.Fix = "allow egress"
-					for _, h := range args[1:] {
-						a.Fix += " " + agentenv.Quote("host:"+h)
+				case kind == "egress", kind == "host":
+					var r toolwire.Result
+					if a.Fix, r = keeper.Typed(p, kind, args[1:]); a.Fix == "" {
+						return say(r.Code, r.Text)
 					}
 				default:
 					a, err = p.Check(check, target, true)

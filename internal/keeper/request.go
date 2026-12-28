@@ -225,7 +225,7 @@ func (m *machine) look(want toolwire.Ask, how string) (*change, toolwire.Result)
 	case "host":
 		return m.lookHosts(p, append([]string{target}, want.Settings...))
 	case "egress":
-		return m.lookLevel(p.Egress.Level, target)
+		return m.lookLevel(p.Egress, target)
 	}
 	a, err := p.Check(check, target, false)
 	if err != nil {

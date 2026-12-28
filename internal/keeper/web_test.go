@@ -24,6 +24,8 @@ func TestHostsToOpen(t *testing.T) {
 		{"a.example 192.168.1.5", "", "cidr:192.168.1.5"},
 		{"a.example 8.8.8.8", "", "cidr:8.8.8.8"},
 		{"localhost", "", "cannot be requested"},
+		{"LOCALHOST", "", "cannot be requested"},
+		{"localhost.", "", "cannot be requested"},
 		{"a.example/x", "", "paths are not allowed"},
 		{"a\u202e.example", "", "cannot be shown"},
 	} {
@@ -57,10 +59,16 @@ func TestOpenAllOrNone(t *testing.T) {
 			return nil
 		}
 	}
-	if err := openAll(change("lend c"), []string{"a", "b", "c"}); err == nil || !slices.Equal(sent, []string{"lend a", "lend b", "lend c", "revoke a", "revoke b"}) {
+	if err := openAll(change("lend c"), nil, []string{"a", "b", "c"}); err == nil || !slices.Equal(sent, []string{"lend a", "lend b", "lend c", "revoke a", "revoke b"}) {
 		t.Errorf("%v %q", err, sent)
 	}
-	if err := openAll(change(""), []string{"a", "b"}); err != nil || !slices.Equal(sent, []string{"lend a", "lend b", "allow a", "allow b"}) {
+	if err := openAll(change(""), nil, []string{"a", "b"}); err != nil || !slices.Equal(sent, []string{"lend a", "lend b", "allow a", "allow b"}) {
+		t.Errorf("%v %q", err, sent)
+	}
+	if err := openAll(change("lend c"), []string{"a"}, []string{"a", "b", "c"}); err == nil || !slices.Equal(sent, []string{"lend b", "lend c", "revoke b"}) {
+		t.Errorf("a host that a tool opened: %v %q", err, sent)
+	}
+	if err := openAll(change(""), []string{"a"}, []string{"a", "b"}); err != nil || !slices.Equal(sent, []string{"lend b", "allow a", "allow b"}) {
 		t.Errorf("%v %q", err, sent)
 	}
 }
@@ -72,9 +80,19 @@ func TestLevelChange(t *testing.T) {
 			t.Errorf("%q: %+v %+v", c, ch, r)
 		}
 	}
-	for _, c := range [][3]string{{"internet", "safe", "granted already"}, {"lan", "internet", "granted already"}, {"tool", "lan", "allow egress lan"}, {"internet", "lan", "cannot be requested"}, {"tool", "tool", "only egress"}, {"tool", "npm", "only egress"}, {"", "safe", "no level"}} {
+	for _, c := range [][3]string{{"internet", "safe", "granted already"}, {"lan", "internet", "granted already"}, {"lan", "lan", "granted already"}, {"tool", "lan", "allow egress lan"}, {"internet", "lan", "cannot be requested"}, {"tool", "tool", "only egress"}, {"tool", "npm", "only egress"}, {"", "safe", "no level"}} {
 		if ch, r := levelChange(c[0], c[1]); ch != nil || !strings.Contains(r.Text, c[2]) || (r.Code == 0) != (c[2] == "granted already") {
 			t.Errorf("%q: %+v %+v", c, ch, r)
+		}
+	}
+}
+
+func TestTyped(t *testing.T) {
+	p := agentenv.New()
+	p.Egress = agentenv.Egress{Level: "tool", Allowed: []string{"open.example"}, Denied: []string{"bad.example"}}
+	for _, c := range [][3]string{{"host", "a.example open.example", "allow egress host:a.example"}, {"egress", "internet", "allow egress internet"}, {"host", "open.example", ""}, {"host", "a.example bad.example", ""}, {"egress", "npm", ""}} {
+		if fix, r := Typed(p, c[0], strings.Fields(c[1])); fix != c[2] || fix == "" && r.Text == "" {
+			t.Errorf("%q: %q %+v", c, fix, r)
 		}
 	}
 }

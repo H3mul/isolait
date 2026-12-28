@@ -85,7 +85,7 @@ func TestWhatCanBeRequested(t *testing.T) {
 			t.Errorf("%s %s: %+v %v", c[0], c[1], a, err)
 		}
 		p.Requests = false
-		if a, _ := p.Check(c[0], c[1], false); a.Request != "" {
+		if a, _ := p.Check(c[0], c[1], false); a.Request != "" || a.Wider != "" {
 			t.Errorf("%s %s: %q although requests are off", c[0], c[1], a.Request)
 		}
 	}

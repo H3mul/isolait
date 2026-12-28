@@ -582,8 +582,8 @@ M = [
      './internal/keeper', 'TestRequestsDoNotNag', False, 60),
     ('M282', 'internal/keeper/request.go', 'm.id, true, a.Target, ask.ID, false)', 'm.id, true, a.Target, func() string { w, _ := daemon.SetWrite(m.base, m.id, true, a.Target, "", false); return w.Ask.ID }(), false)',
      './internal/cli', 'TestRequestsInARealSession', True, 120),
-    ('M283', 'internal/agentenv/agentenv.go', 'netd.AnyoneCanPublish(name) == ""', 'true',
-     './internal/agentenv', 'TestWhatCanBeRequested', False, 60),
+    ('M283', 'internal/keeper/web.go', '; on != "" {', '; on != "" && false {',
+     './internal/cli', 'TestRequestWebAccess', True, 180),
     ('M284', 'internal/config/load.go', 'if l.AgentRequests != nil && *l.AgentRequests {', 'if false {',
      './internal/config', 'TestKeyPlacement', False, 60),
     ('M285', 'internal/daemon/question.go', 'if o == nil || o.ID != id {\n\t\tt.mu.Unlock()\n\t\treturn false', 'if o == nil {\n\t\tt.mu.Unlock()\n\t\treturn false',
@@ -670,6 +670,8 @@ M = [
      './internal/agentenv', 'TestHostOf', False, 60),
     ('M326', 'internal/keeper/web.go', 'case a.Fix == "":', 'case false:',
      './internal/keeper', 'TestHostsToOpen', False, 60),
+    ('M327', 'internal/keeper/web.go', 'if changedSince(then, p.Egress) {', 'if changedSince(then, p.Egress) && false {',
+     './internal/cli', 'TestRequestWebAccess', True, 180),
 ]
 
 
