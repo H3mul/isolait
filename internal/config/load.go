@@ -55,6 +55,10 @@ type Result struct {
 
 	tiers   []tier        // the layers, lowest precedence first (see Result.Egress)
 	catalog *netd.Catalog // the provider table in force
+
+	globalDir string
+	toolFiles map[string]SecretToolLayer // the definitions in ToolsDir
+	toolBad   map[string]string          // why a file there cannot be used: its tool is left out
 }
 
 // Sources of the profile selection, as printed at start.
@@ -151,6 +155,11 @@ func load(p Paths, workdir string, flags Layer, tr *trust.Store, saved *Saved) (
 		c.Mounts = slices.DeleteFunc(c.Mounts, func(m Mount) bool { return slices.Contains(w.Mounts, m.Path) })
 		c.GuardOpen = slices.DeleteFunc(c.GuardOpen, func(g string) bool { return slices.Contains(w.GuardOpen, g) })
 	}
+	var warn, more []string
+	res.globalDir = p.GlobalDir
+	res.toolFiles, res.toolBad, warn = readToolFiles(p.GlobalDir)
+	_, _, _, more, _ = res.secretTools() // an error is for those who need the tools
+	res.Warnings = append(append(res.Warnings, warn...), more...)
 	return res, nil
 }
 

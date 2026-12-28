@@ -13,17 +13,26 @@ import (
 // openQuestion is the question of the keeper that waits for the user. There is one at a time.
 type openQuestion struct {
 	attach.Question
-	got chan bool
+	got chan Answer
 }
 
-// ask shows q to the attached client, now or when one attaches, and waits for the answer. ok is false when there was none
-// in time or the question was taken back.
-func (t *terminals) ask(q attach.Question, wait time.Duration) (yes, ok bool) {
-	o := &openQuestion{q, make(chan bool, 1)}
+// Answer is what became of a question.
+type Answer string
+
+const (
+	NoAnswer Answer = "" // not in time, or it was taken back
+	Yes      Answer = "yes"
+	No       Answer = "no"
+	Unshown  Answer = "unshown" // it does not fit the terminal
+)
+
+// ask shows q to the attached client, now or when one attaches, and waits for the answer.
+func (t *terminals) ask(q attach.Question, wait time.Duration) Answer {
+	o := &openQuestion{q, make(chan Answer, 1)}
 	t.mu.Lock()
 	if t.takenBack == q.ID {
 		t.mu.Unlock()
-		return false, false
+		return NoAnswer
 	}
 	t.question = o // one of a keeper that is gone has no one to answer to
 	c := t.attached
@@ -32,16 +41,17 @@ func (t *terminals) ask(q attach.Question, wait time.Duration) (yes, ok bool) {
 		t.sendJSON(c, attach.Ask, q)
 	}
 	select {
-	case yes, ok = <-o.got: // not ok: it was taken back
-		return yes, ok
+	case a := <-o.got: // closed when it was taken back
+		return a
 	case <-time.After(wait):
 		t.takeBack(q.ID)
 	}
 	select {
-	case yes, ok = <-o.got: // answered in the last moment, unless it was closed
+	case a := <-o.got: // answered in the last moment, or closed
+		return a
 	default:
+		return NoAnswer
 	}
-	return yes, ok
 }
 
 func (t *terminals) sendJSON(c *client, typ byte, v any) {
@@ -51,7 +61,7 @@ func (t *terminals) sendJSON(c *client, typ byte, v any) {
 }
 
 // answer settles the question id. Only the first answer counts.
-func (t *terminals) answer(id string, yes bool) bool {
+func (t *terminals) answer(id string, a Answer) bool {
 	t.mu.Lock()
 	o, c := t.question, t.attached
 	if o == nil || o.ID != id {
@@ -59,7 +69,7 @@ func (t *terminals) answer(id string, yes bool) bool {
 		return false
 	}
 	t.question = nil
-	o.got <- yes
+	o.got <- a
 	t.mu.Unlock()
 	if c != nil { // it may have been answered elsewhere
 		t.sendJSON(c, attach.Ask, attach.Question{})
@@ -94,18 +104,17 @@ func (t *terminals) openQuestion() *attach.Question {
 }
 
 // Ask puts a question to the user of a session, in its terminal, and waits for the answer.
-func Ask(base, id string, q attach.Question, wait time.Duration) (yes, ok bool, err error) {
+func Ask(base, id string, q attach.Question, wait time.Duration) (Answer, error) {
 	b, err := json.Marshal(q)
 	if err != nil {
-		return false, false, err
+		return NoAnswer, err
 	}
 	resp, err := ctl.CallWait(session.SocketPath(base, id), ctl.Request{Op: "ask", Args: []string{string(b), wait.String()}}, wait+10*time.Second)
 	if err != nil {
-		return false, false, err
+		return NoAnswer, err
 	}
-	var a string
-	err = json.Unmarshal(resp.Data, &a)
-	return a == "yes", a == "yes" || a == "no", err
+	var a Answer
+	return a, json.Unmarshal(resp.Data, &a)
 }
 
 // TakeBack ends a question that nobody needs an answer to any more.
@@ -146,20 +155,18 @@ func (t *terminals) questionOp(r ctl.Request) (any, error) {
 		if err != nil || q.ID == "" {
 			return nil, fmt.Errorf("ask needs a question and a time")
 		}
-		switch yes, ok := t.ask(q, wait); {
-		case !ok:
-			return "", nil
-		case yes:
-			return "yes", nil
-		}
-		return "no", nil
+		return t.ask(q, wait), nil
 	case r.Op == "ask-end" && len(r.Args) == 1:
 		t.takeBack(r.Args[0])
 		return "ok", nil
 	case r.Op == "ask-open":
 		return t.openQuestion(), nil
 	case r.Op == "ask-answer" && len(r.Args) == 2:
-		if !t.answer(r.Args[0], r.Args[1] == "yes") {
+		a := No
+		if r.Args[1] == "yes" {
+			a = Yes
+		}
+		if !t.answer(r.Args[0], a) {
 			return nil, fmt.Errorf("the question is no longer open")
 		}
 		return "ok", nil

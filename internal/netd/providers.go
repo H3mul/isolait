@@ -4,8 +4,10 @@ import (
 	"bytes"
 	_ "embed"
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -225,6 +227,9 @@ func (c *Catalog) SafeSet() []string {
 	}
 	return out
 }
+
+// Agents are the commands that isolait knows as agents.
+func (c *Catalog) Agents() []string { return slices.Sorted(maps.Keys(c.tools)) }
 
 // ShippedTools returns the shipped providers for a command basename, if the table has one.
 func (c *Catalog) ShippedTools(command string) ([]string, bool) {

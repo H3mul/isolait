@@ -70,14 +70,41 @@ const AskGuard = 5 * time.Second
 type Question struct {
 	ID    string   `json:"id"`
 	Title string   `json:"title"`           // the command that does the same
-	Lines []string `json:"lines,omitempty"` // what the command does not say; always shown
-	Saved []string `json:"saved,omitempty"` // how the saved settings would differ with --save
+	Lines []string `json:"lines,omitempty"` // for a tool: the command of the agent
+
+	Keeps   *Group   `json:"keeps,omitempty"`    // what a yes changes for good
+	Ends    []string `json:"ends,omitempty"`     // what a yes changes until the session ends
+	Saved   []string `json:"saved,omitempty"`    // how the saved settings would differ with --save, which a yes does not do
+	SavedIn string   `json:"saved_in,omitempty"` // their file
 }
+
+// Group is what changes in one place.
+type Group struct {
+	Scope string   `json:"scope,omitempty"` // when it is more than this project
+	Where string   `json:"where"`
+	Lines []string `json:"lines"`
+}
+
+// Name is the heading of the group.
+func (g Group) Name() string {
+	if g.Scope != "" {
+		return HeadKeeps + ", " + g.Scope
+	}
+	return HeadKeeps
+}
+
+// The headings of the parts of a question.
+const (
+	HeadKeeps = "persistent"
+	HeadEnds  = "ephemeral · this session"
+	HeadSaved = "only with --save"
+)
 
 // AnswerMsg answers the question ID.
 type AnswerMsg struct {
-	ID  string `json:"id"`
-	Yes bool   `json:"yes"`
+	ID      string `json:"id"`
+	Yes     bool   `json:"yes"`
+	Unshown bool   `json:"unshown,omitempty"` // it does not fit the terminal
 }
 
 // Conn writes frames safely from several goroutines.

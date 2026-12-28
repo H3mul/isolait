@@ -23,7 +23,7 @@ const minCols = 34 // narrower, the two answers do not fit
 
 // The headings of the boxes.
 const (
-	headAsk    = "isolait session permission request"
+	headAsk    = "isolait permission request"
 	headResult = "isolait"
 )
 
@@ -206,7 +206,7 @@ func arrow(b byte) key {
 }
 
 // box draws the question. It is nil when the terminal is too small for what a yes does and the two answers. The settings
-// are left out first, then the hint.
+// that only --save would write are left out first, then the hint.
 func (p *popup) box(cols, rows int, now time.Time) []string {
 	if cols < minCols {
 		return nil
@@ -227,13 +227,24 @@ func (p *popup) box(cols, rows int, now time.Time) []string {
 	for _, l := range p.q.Lines {
 		head += "\n" + plain(l)
 	}
-	saved := ""
-	if len(p.q.Saved) > 0 {
-		saved = "\n\n" + dimStyle.Render("with --save:")
-		for _, l := range p.q.Saved {
-			saved += "\n" + plain(l)
+	part := func(name, where string, lines []string) string {
+		if len(lines) == 0 {
+			return ""
 		}
+		if where != "" {
+			name += " · " + plain(where)
+		}
+		s := "\n\n" + dimStyle.Render(name)
+		for _, l := range lines {
+			s += "\n" + plain(l)
+		}
+		return s
 	}
+	if g := p.q.Keeps; g != nil {
+		head += part(g.Name(), g.Where, g.Lines)
+	}
+	head += part(attach.HeadEnds, "", p.q.Ends)
+	saved := part(attach.HeadSaved, p.q.SavedIn, p.q.Saved)
 	answers := "\n\n" + denyB + "  " + allowB
 	hint = "\n" + dimStyle.Render(hint)
 	for _, text := range []string{head + saved + answers + hint, head + answers + hint, head + answers} {

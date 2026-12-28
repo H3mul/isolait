@@ -92,5 +92,10 @@ tmux.
 4. Leave a question for a minute. The agent goes on and says what is left.
 5. Type a sentence while a question is open. It answers nothing.
 6. Ask for a folder and for a file outside of the project. The question is clear enough to decide.
+   Ask for something that needs a tool of yours that isolait does not know, without saying how. The agent finds the request and a fitting
+   definition, and the question tells you what lasts and where (request-tools 6.3).
+   At level `tool`, ask the agent to read a web page, then to research a topic, without mentioning the sandbox. It says why, asks for the
+   host in the first case and for `egress internet` in the second, and goes on after the yes. Note the error that its web tool showed and
+   whether its search worked before the yes (request-egress 3.2).
 7. Leader, `d`, and attach again: both work, and your shell has its normal keys meanwhile. Shift-Enter works in the agent.
 8. Leader, `:`, then `status`. The prompt covers the last row only, the result is a box, and a key closes it.

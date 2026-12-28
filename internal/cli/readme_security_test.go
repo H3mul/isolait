@@ -129,6 +129,8 @@ func readmeHarness(t *testing.T) (run func(string) (string, error), proj, short 
 	return run, proj, short
 }
 
+var toolRoots = regexp.MustCompile(`(?m)^(tool roots\s+).*$`)
+
 // runSteps executes the commands of a README section against the binary and compares each output with the README.
 func runSteps(t *testing.T, heading string, run func(string) (string, error), proj, short string) {
 	t.Helper()
@@ -148,6 +150,7 @@ func runSteps(t *testing.T, heading string, run func(string) (string, error), pr
 				t.Fatalf("no session id in the output of `%s`:\n%s", command, out)
 			}
 		}
+		out = toolRoots.ReplaceAllString(out, "${1}none") // the agents that this machine has
 		got := normalize(strings.Split(out, "\n"), proj, filepath.Join(short, "state"))
 		want := normalize(s.expect, "<never>", "<never>")
 		if strings.Join(got, "\n") != strings.Join(want, "\n") {

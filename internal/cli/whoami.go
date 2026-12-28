@@ -74,7 +74,7 @@ func whoamiCmd(d deps) *cobra.Command {
 			}
 			row("ports", orNone(p.Ports))
 			if p.Requests {
-				row("requests", "on: isolait request port|host|write TARGET asks the user")
+				row("requests", "on: isolait request port|host|egress|write|mount|tool TARGET asks the user")
 			} else {
 				row("requests", "off: give the user the command")
 			}
@@ -136,6 +136,9 @@ func whoamiCmd(d deps) *cobra.Command {
 				ask := a.Request != "" && inside
 				if ask {
 					fmt.Fprintf(w, "you can ask the user, once; say why in the chat first:\n  isolait %s\n", printable(a.Request))
+					if a.Wider != "" {
+						fmt.Fprintf(w, "or, to open pages that you cannot name yet, for the whole web:\n  isolait %s\n", a.Wider)
+					}
 				}
 				switch {
 				case a.Fix != "" && a.Granted:

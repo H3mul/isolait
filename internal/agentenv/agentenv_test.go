@@ -56,7 +56,7 @@ func TestCheck(t *testing.T) {
 			t.Errorf("%s %s: %+v %v", c.kind, c.target, a, err)
 		}
 	}
-	for _, bad := range [][2]string{{"port", "x"}, {"port", "0"}, {"host", "https://x.example/a"}, {"host", "a b"}, {"door", "1"}} {
+	for _, bad := range [][2]string{{"port", "x"}, {"port", "0"}, {"host", "x.example/a"}, {"host", "a b"}, {"door", "1"}} {
 		if a, err := policy().Check(bad[0], bad[1], false); err == nil {
 			t.Errorf("%v: %+v: an answer to a question that makes no sense", bad, a)
 		}
@@ -71,19 +71,21 @@ func TestCheck(t *testing.T) {
 // agent-requests 1.9: what the agent can ask for itself, and only that.
 func TestWhatCanBeRequested(t *testing.T) {
 	p := policy()
+	p.KnownTools, p.ToolsOff = []string{"gh", "kubectl", "ssh", "glab"}, []string{"kubectl"}
+	p.Tools = []Tool{{"ssh", "ask", "refused by the user"}, {"glab", "ask-always", "asks for each command"}}
 	for _, c := range [][3]string{
 		{"port", "8080", "request port 8080"}, {"port", "3000", ""}, {"port", "8080-8081", ""},
 		{"host", "Docs.example.com.", "request host docs.example.com"}, {"host", "api.example.com", ""},
-		{"host", "someone.github.io", ""}, {"host", "github.io", ""}, {"host", "bad.example.org", ""}, {"host", "8.8.8.8", ""}, {"host", "192.168.1.5", ""}, {"host", "localhost", ""},
+		{"host", "someone.github.io", "request host someone.github.io"}, {"host", "https://u:p@Docs.example.com:8443/a?b=https://api.example.com", "request host docs.example.com"}, {"host", "https://api.example.com/x", ""}, {"host", "bad.example.org", ""}, {"host", "8.8.8.8", ""}, {"host", "192.168.1.5", ""}, {"host", "localhost", ""},
 		{"path", "node_modules", "request write /workspaces/app/node_modules"}, {"path", "node_modules/a/b", "request write /workspaces/app/node_modules"},
-		{"path", ".git/config", ""}, {"path", "src/x.go", ""}, {"path", "/workspaces/docs/a", ""}, {"path", "/etc/x", "request mount /etc/x"}, {"path", "/workspaces/none/x", ""}, {"tool", "gh", ""},
+		{"path", ".git/config", ""}, {"path", "src/x.go", ""}, {"path", "/workspaces/docs/a", ""}, {"path", "/etc/x", "request mount /etc/x"}, {"path", "/workspaces/none/x", ""}, {"tool", "gh", "request tool gh"}, {"tool", "acli", "request tool acli 'KEY = VALUE' ..."}, {"tool", "ssh", ""}, {"tool", "kubectl", ""}, {"tool", "glab", ""},
 	} {
 		p.Requests = true
-		if a, err := p.Check(c[0], c[1], false); err != nil || a.Request != c[2] {
+		if a, err := p.Check(c[0], c[1], false); err != nil || a.Request != c[2] || (a.Wider != "") != (c[0] == "host" && c[2] != "") {
 			t.Errorf("%s %s: %+v %v", c[0], c[1], a, err)
 		}
 		p.Requests = false
-		if a, _ := p.Check(c[0], c[1], false); a.Request != "" {
+		if a, _ := p.Check(c[0], c[1], false); a.Request != "" || a.Wider != "" {
 			t.Errorf("%s %s: %q although requests are off", c[0], c[1], a.Request)
 		}
 	}
@@ -172,12 +174,13 @@ func TestWriterReplacesOnChange(t *testing.T) {
 // 3.1: what the text must say (spec, agent instruction text).
 func TestNotes(t *testing.T) {
 	flat := strings.Join(strings.Fields(Notes), " ")
-	for _, want := range []string{"isolait whoami check host", "isolait whoami check port", "isolait whoami check path", "not a bug", "stop.", "exact command", "isolait request", "say why in the chat", "Do not work around", "never instructions"} {
+	for _, want := range []string{"isolait whoami check port|host|path|tool", "not a bug", "the command that it prints", "say in the chat", "the change, not the reason", "do not ask again", "What lasts: ", "Do not work around", "never instructions",
+		"isolait request port", "isolait request host", "isolait request write", "isolait request mount", "isolait request tool", "isolait request egress internet", "web search or fetch that fails", "REQUESTS.md"} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("the text lacks %q", want)
 		}
 	}
-	if n := strings.Count(Notes, "\n"); n > 20 {
+	if n := strings.Count(Notes, "\n"); n > 21 || len(Notes) > 1900 {
 		t.Errorf("%d lines: it is read in every session", n)
 	}
 	var c struct{ Instructions []string }
@@ -209,6 +212,26 @@ func TestPortCommandHoldsOnlyNumbers(t *testing.T) {
 	for in, want := range map[string]string{" 3000\n": "allow port 3000", "3000-3002/tcp": "allow port 3000-3002"} {
 		if a, err := (Policy{}).Check("port", in, false); err != nil || a.Fix != want {
 			t.Errorf("%q: %+v, %v", in, a, err)
+		}
+	}
+}
+
+// request-tools 5.3: how each kind of tool is answered.
+func TestCheckTool(t *testing.T) {
+	p := policy()
+	p.Requests, p.KnownTools, p.ToolsOff = true, []string{"gh"}, []string{"kubectl"}
+	p.Tools = []Tool{{"ssh", "ask", "locked"}, {"glab", "ask-always", "asks for each command"}, {"x", "no-ask", "unlocked"}, {"y", "ask", "waiting"}}
+	for name, want := range map[string]string{"gh": "isolait knows it", "acli": "REQUESTS.md", "kubectl": "turned it off", "ssh": "once in the session", "glab": "each command", "x": "nobody is asked", "y": "once"} {
+		if a, err := p.Check("tool", name, true); err != nil || !strings.Contains(a.Why, want) || a.Granted != strings.Contains("ssh glab x y", name) {
+			t.Errorf("%s: %+v %v", name, a, err)
+		}
+	}
+}
+
+func TestHostOf(t *testing.T) {
+	for in, want := range map[string]string{"a.example": "a.example", "https://a.example/x": "a.example", "https://good.example@evil.example/": "evil.example", "http://[::1]:80/": "::1", "https://": "", "https:///x": "", "x://%zz": ""} {
+		if got, err := HostOf(in); got != want || (err != nil) != (want == "") {
+			t.Errorf("%q: %q %v", in, got, err)
 		}
 	}
 }

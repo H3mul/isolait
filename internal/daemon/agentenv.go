@@ -64,6 +64,7 @@ func (s *sessionState) about() (agentenv.Policy, []agentenv.Denied) {
 	defer s.mu.Unlock()
 	p := agentPolicy(s.spec, s.plan, s.guard(), s.egress, ports)
 	p.Requests = keeper.Requests == RequestsOn
+	p.KnownTools, p.ToolsOff = keeper.Known, keeper.Off
 	for _, t := range keeper.Tools {
 		p.Tools = append(p.Tools, agentenv.Tool{Name: t.Name, How: t.How, State: t.State})
 	}

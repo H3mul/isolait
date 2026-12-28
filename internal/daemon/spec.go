@@ -75,7 +75,7 @@ type MountInfo struct {
 // ToolStatus is one secret tool as status and whoami show it.
 type ToolStatus struct {
 	Name  string `json:"name"`
-	How   string `json:"how"`            // ask, no-ask or direct
+	How   string `json:"how"`            // ask, ask-always, no-ask or direct
 	State string `json:"state"`          // locked, waiting, unlocked, or refused with the reason
 	Last  string `json:"last,omitempty"` // the last problem, for the user
 }
@@ -83,7 +83,9 @@ type ToolStatus struct {
 // KeeperStatus is what the keeper of a session says about itself.
 type KeeperStatus struct {
 	Tools    []ToolStatus `json:"tools"`
-	Requests string       `json:"requests"` // on, or why not
+	Requests string       `json:"requests"`        // on, or why not
+	Known    []string     `json:"known,omitempty"` // the tools that have a definition
+	Off      []string     `json:"off,omitempty"`   // those that the settings or the user turned off
 }
 
 // RequestsOn is the state in which the agent may ask.

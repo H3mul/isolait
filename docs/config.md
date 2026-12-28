@@ -28,7 +28,7 @@ is read: never sub-directories, never directories added later with `isolait moun
 | `ports` | list of ports and ranges | none | Ports of your machine that a session starts with, as `isolait allow port` takes them, such as `[3000, "8000-8010"]`. One that cannot be opened gives a warning. Global config and policy file only |
 | `mounts` | list of tables | none | More directories that a session starts with: `path`, and optionally `ro = true` and `as = "name"`, as `isolait mount` takes them. One that cannot be mounted gives a warning. Global config and policy file only |
 | `agent_notes` | bool | `true` | Tell Claude Code and OpenCode, through their files under `/etc` in the sandbox, to ask `isolait whoami` before they take a refusal for a bug. Not in a workspace config |
-| `agent_requests` | bool | `true` | The agent may ask you, in the session's terminal, for one port, one host name, one held folder, or one file or folder of your machine (see the README, [Requests of the agent](../README.md#requests-of-the-agent)). `false`: it can only tell you the command. A workspace config can only say `false` |
+| `agent_requests` | bool | `true` | The agent may ask you, in the session's terminal, for one port, host names, a wider network, one held folder, one file or folder of your machine, or a tool (see the README, [Requests of the agent](../README.md#requests-of-the-agent)). `false`: it can only tell you the command. A workspace config can only say `false` |
 | `clipboard` | bool | `true` | Programs in the session may put text on your clipboard, shortly after you pressed a key or used the mouse there; they can never read it. A workspace config can only say `false` |
 | `snapshots` | string | `auto` | The copy of a git project that each start makes (see the README, [A way back](../README.md#a-way-back)): `auto` saves projects with less git data than `snapshots_auto_limit`, `on` always, `off` never. Global config and policy file only |
 | `snapshots_auto_limit` | string | `"2G"` | Up to how much git data `snapshots = "auto"` saves a project; ignored, untracked and Git LFS files do not count (global config only) |
@@ -45,12 +45,12 @@ is read: never sub-directories, never directories added later with `isolait moun
 | `egress_allow_wildcards_ok` | list of entries | none | Wildcard entries under user-content platforms that the global config accepts (global config only) |
 | `egress_providers` | list of names | `[]` in a workspace or flags; `["anthropic", "openrouter"]` in a new profile | Named endpoint sets the session may reach at level `tool` (extends across tiers; `isolait egress providers` lists them) |
 | `egress_tool_providers` | table: command name to list of provider names | none | Overrides the command's provider mapping for that command name, e.g. `aider = ["openrouter"]` (not in a workspace config; replaces the shipped entry for that name) |
-| `tool_access` | table: tool name to `ask`, `no-ask`, `direct` or `off` | none | Which tools with a credential a session starts with (see [secret-tools.md](secret-tools.md)); in a workspace config only `off` |
-| `tool_rules.default` | string | `ask` | What `isolait allow tool NAME` means without an option: `ask`, `no-ask` or `direct` (global config only) |
-| `tool_rules.idle` | string | `"15m"` | A tool asks again after this time without use (global config only) |
-| `tool_rules.max` | string | `"8h"` | A tool asks again after this time at the latest (global config only) |
+| `tool_access` | table: tool name to `ask`, `ask-always`, `no-ask`, `direct` or `off` | none | Which tools with a credential a session starts with (see [secret-tools.md](secret-tools.md)); in a workspace config only `off` |
+| `tool_rules.default` | string | `ask` | What `isolait allow tool NAME` and a request of the agent for a known tool mean: `ask`, `ask-always`, `no-ask` or `direct` (global config only) |
+| `tool_rules.idle` | string | none | A tool asks again after this time without use, such as `"15m"` (global config only) |
+| `tool_rules.max` | string | none: a yes holds until the session ends | A tool asks again after this time at the latest, such as `"8h"` (global config only) |
 | `tool_rules.answer` | string | `"60s"` | How long a command waits for your answer, more than `5s` (global config only) |
-| `secret_tool` | table: tool name to its definition | `gh`, `kubectl` and `ssh` are known | Adds a tool that needs a credential, or changes a known one (global config only; keys in [secret-tools.md](secret-tools.md)) |
+| `secret_tool` | table: tool name to its definition | `gh`, `kubectl` and `ssh` are known | Adds a tool that needs a credential, or changes a known one (global config, or a file for each tool in `tools/` beside it; keys in [secret-tools.md](secret-tools.md)) |
 | `egress_provider` | table: provider name to `description` and `hosts` | none | Adds a provider, or extends a shipped one with more hosts (global config only; hosts follow the `egress_allow` grammar, no user-content platforms) |
 
 Example with every key:

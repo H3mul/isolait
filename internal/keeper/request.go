@@ -1,6 +1,7 @@
 package keeper
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -19,8 +20,8 @@ import (
 	"github.com/H3mul/isolait/internal/toolwire"
 )
 
-// The agent may ask the user for one port, one host name, one held folder, or one file or folder of the machine. It only names it: the question is written
-// here, and a yes runs the code of the typed command.
+// The agent may ask the user for one port, host names, a wider network, one held folder, one file or folder of the machine, or one tool.
+// The question is written here, and a yes runs the code of the typed command.
 
 const maxNoes = 3 // after so many refusals the agent may not ask in this session any more
 
@@ -28,11 +29,16 @@ var requestWait = time.Minute // how long a question waits for the user; shorter
 
 // change is what a request would do.
 type change struct {
-	name  string   // such as "port 3000": what the user refused is not asked again
-	lines []string // for the user: what the command does not say
+	name  string // such as "port 3000": what the user refused is not asked again
+	keeps *attach.Group
+	ends  []string
 	saved []string // the same change in the saved settings
-	fix   string   // the command that the user can type, which is what the question shows
+	fix   string   // the command that the user can type
+	title string   // what the question shows of it, when that is less
 	do    func() toolwire.Result
+	tool  *ToolWish // for a tool, instead of do
+	round int       // of the tool, when it was looked up
+	free  bool      // the user's settings allow it without a question
 }
 
 // requests is what the user said to the agent's requests so far.
@@ -80,15 +86,32 @@ func (k *Keeper) request(a toolwire.Ask, gone <-chan struct{}) toolwire.Result {
 		if a.RW {
 			args = append(args, "--rw")
 		}
+		args = append(args, a.Settings...)
 		k.h.log(entry{Tool: "request", Args: args, Decision: decision, Exit: r.Code})
 		return r
 	}
 	if !k.requests.on {
 		return toolwire.Refused(1, "requests are off in this session; `isolait whoami check` has the command for the user")
 	}
-	c, r := k.h.look(a)
+	how := ""
+	k.mu.Lock()
+	round := k.rounds[a.Target]
+	if t := k.tools[a.Target]; t != nil && a.Kind == "tool" {
+		how = t.how
+	}
+	k.mu.Unlock()
+	c, r := k.h.look(a, how)
 	if c == nil {
 		return finish("not asked", r)
+	}
+	c.round = round
+	if c.tool != nil {
+		if r := k.toolAlready(c); r != nil {
+			return finish("not asked", *r)
+		}
+		if c.free {
+			return finish("granted by the settings", k.grantTool(c))
+		}
 	}
 	select {
 	case k.turn <- struct{}{}:
@@ -111,7 +134,7 @@ func (k *Keeper) request(a toolwire.Ask, gone <-chan struct{}) toolwire.Result {
 		}
 		cancel()
 	}()
-	ans := k.shown(ctx, attach.Question{Title: "isolait " + c.fix, Lines: c.lines, Saved: c.saved})
+	ans := k.shown(ctx, attach.Question{Title: "isolait " + cmp.Or(c.title, c.fix), Keeps: c.keeps, Ends: c.ends, Saved: c.saved, SavedIn: k.h.savedIn()})
 	early := false // the command was ended while the question was open
 	select {
 	case <-gone: // nobody waits for it any more, so a yes in this moment grants nothing
@@ -132,6 +155,7 @@ func (k *Keeper) request(a toolwire.Ask, gone <-chan struct{}) toolwire.Result {
 		q.missed = 0
 	case ans == yes:
 		q.missed = 0
+	case ans == unshown:
 	default:
 		if q.missed++; early || q.missed >= maxAway { // early: else the agent could flash questions that nobody can read
 			q.away = k.h.now().Add(awayPause)
@@ -140,10 +164,17 @@ func (k *Keeper) request(a toolwire.Ask, gone <-chan struct{}) toolwire.Result {
 	paused := q.away.Sub(k.h.now())
 	k.mu.Unlock()
 	switch ans {
+	case unshown:
+		return finish("not shown", toolwire.Refused(statusAway, "the user's terminal is too small for the question, so nobody was asked."+typeIt, c.fix))
 	case yes:
-		r := c.do()
+		var r toolwire.Result
+		if c.tool != nil {
+			r = k.grantTool(c)
+		} else {
+			r = c.do()
+		}
 		if r.Code == statusAway {
-			return finish("folder changed", r)
+			return finish("changed meanwhile", r)
 		}
 		if r.Code != 0 {
 			return finish("failed", r)
@@ -161,24 +192,27 @@ func (k *Keeper) request(a toolwire.Ask, gone <-chan struct{}) toolwire.Result {
 }
 
 // look says what a request would do, or answers it without the user.
-func (m *machine) look(want toolwire.Ask) (*change, toolwire.Result) {
+func (m *machine) look(want toolwire.Ask, how string) (*change, toolwire.Result) {
 	kind, target := want.Kind, want.Target
 	bad := func(format string, a ...any) (*change, toolwire.Result) {
 		return nil, toolwire.Refused(1, format, a...)
 	}
 	check := kind
 	switch kind {
-	case "port", "host", "mount":
+	case "port", "host", "mount", "tool", "egress":
 	case "write":
 		check = "path"
 		if !path.IsAbs(target) {
 			return bad("write needs a path from the root, such as /workspaces/app/dist")
 		}
 	default:
-		return bad("only a port, a host, write or mount can be requested")
+		return bad("only a port, a host, egress, write, mount or a tool can be requested")
 	}
 	if target != clean(target, 1000) {
 		return bad("that is not a name that can be shown to the user")
+	}
+	if kind == "tool" {
+		return m.lookTool(target, want.Settings, how)
 	}
 	p, err := daemon.AgentPolicy(m.base, m.id)
 	if err != nil {
@@ -186,6 +220,12 @@ func (m *machine) look(want toolwire.Ask) (*change, toolwire.Result) {
 	}
 	if kind == "mount" {
 		return m.lookMount(p, target, want.RW)
+	}
+	switch kind {
+	case "host":
+		return m.lookHosts(p, append([]string{target}, want.Settings...))
+	case "egress":
+		return m.lookLevel(p.Egress, target)
 	}
 	a, err := p.Check(check, target, false)
 	if err != nil {
@@ -203,22 +243,13 @@ func (m *machine) look(want toolwire.Ask) (*change, toolwire.Result) {
 	switch kind {
 	case "port":
 		c.name = "port " + a.Target
+		c.ends = []string{"the agent can reach port " + a.Target + " of this machine"}
 		c.saved = m.hooks.Saved("port", a.Target)
 		c.do = func() toolwire.Result {
 			if _, err := daemon.AllowPorts(m.base, m.id, a.Target); err != nil {
 				return m.failed(c, err)
 			}
 			return toolwire.Result{Text: "granted: port " + a.Target + " is open; connect to 127.0.0.1"}
-		}
-	case "host":
-		name := a.Fix[len("allow egress host:"):]
-		c.name = "host " + name
-		c.saved = m.hooks.Saved("host", name)
-		c.do = func() toolwire.Result {
-			if _, err := daemon.EgressChange(m.base, m.id, "allow", "host:"+name); err != nil {
-				return m.failed(c, err)
-			}
-			return toolwire.Result{Text: "granted: " + name + " is open now"}
 		}
 	case "write":
 		if !slices.ContainsFunc(p.Mounts, func(mt agentenv.Mount) bool {
@@ -235,7 +266,11 @@ func (m *machine) look(want toolwire.Ask) (*change, toolwire.Result) {
 		}
 		ask := *w.Ask
 		c.name = "write " + a.Target
-		c.lines = []string{fmt.Sprintf("%d files added, %d replaced, %d deleted on your disk", ask.Added, ask.Replaced, ask.Deleted)}
+		st, err := daemon.Query(m.base, m.id)
+		if err != nil {
+			return bad("the session did not answer; try again")
+		}
+		c.keeps, c.ends = WriteGroups(HostPath(st.Mounts, a.Target, m.hooks.Home), ask.Added, ask.Replaced, ask.Deleted)
 		c.saved = m.hooks.Saved("write", a.Target)
 		c.do = func() toolwire.Result {
 			w, err := daemon.SetWrite(m.base, m.id, true, a.Target, ask.ID, false)
@@ -300,7 +335,8 @@ func (m *machine) lookMount(p agentenv.Policy, target string, rw bool) (*change,
 		how += "--as " + as + " "
 	}
 	mount := config.Mount{Path: src.Path, RO: !rw, As: as}
-	c := &change{fix: "mount " + how + agentenv.Quote(shown), saved: m.hooks.SavedMount(mount)}
+	keeps, ends := mountGroups(Tilde(src.Path, m.hooks.Home), rw)
+	c := &change{keeps: keeps, ends: ends, fix: "mount " + how + agentenv.Quote(shown), saved: m.hooks.SavedMount(mount)}
 	c.name = strings.TrimSuffix("mount "+strings.TrimPrefix(how, "--ro "), " ") + " " + src.Path
 	c.do = func() toolwire.Result {
 		mi, err := m.hooks.Mount(mount, src.Same)

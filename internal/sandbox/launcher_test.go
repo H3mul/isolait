@@ -2,10 +2,13 @@ package sandbox
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/H3mul/isolait/internal/plan"
 )
 
 func TestLauncherTargets(t *testing.T) {
@@ -145,5 +148,44 @@ func TestLauncherTargetRefusedByDenyList(t *testing.T) {
 	}
 	if vetted != filepath.Dir(bin) {
 		t.Errorf("vetted %q", vetted)
+	}
+}
+
+// shell-agents 1.1: agents that a shell may start are exposed like the session's own command.
+func TestAgentsBesideAShell(t *testing.T) {
+	wrapper, bin, sys := launcherFixture(t)
+	write(t, filepath.Join(sys, "bin/bash"), "\x7fELF\x00", 0o755)
+	home := realTemp(t)
+	real := filepath.Join(home, ".local/share/opencode/1.2/opencode")
+	write(t, real, "\x7fELF\x00", 0o755)
+	write(t, filepath.Join(home, ".local/bin/x"), "", 0o644)
+	if err := os.Symlink(real, filepath.Join(home, ".local/bin/opencode")); err != nil {
+		t.Fatal(err)
+	}
+	o := BinOptions{Agent: "bash", Also: []string{"claude", "codex", "opencode"}, HostPath: filepath.Dir(wrapper) + ":" + filepath.Join(home, ".local/bin")}
+	b, err := ResolveBinaries(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{bin, filepath.Dir(real)}; !slices.Equal(b.Roots, want) || len(b.Warnings) != 0 {
+		t.Errorf("roots %v, want %v; warnings %v", b.Roots, want, b.Warnings)
+	}
+	if !slices.ContainsFunc(b.Entries, func(e plan.Entry) bool {
+		return e.Kind == plan.Symlink && e.Src == real && e.Dst == AgentLinkDir+"/opencode"
+	}) {
+		t.Errorf("opencode is not on the path: %v", b.Entries)
+	}
+	if b.AgentPath != filepath.Join(sys, "bin/bash") {
+		t.Errorf("the session starts %s", b.AgentPath)
+	}
+
+	o.Deny = func(dir string) error {
+		if strings.HasPrefix(dir, home) || dir == filepath.Dir(bin) {
+			return fmt.Errorf("refused")
+		}
+		return nil
+	}
+	if b, err = ResolveBinaries(o); err != nil || len(b.Roots) != 0 || len(b.Entries) != 0 || len(b.Warnings) != 2 {
+		t.Errorf("refused ones: roots %v entries %v warnings %v, %v", b.Roots, b.Entries, b.Warnings, err)
 	}
 }

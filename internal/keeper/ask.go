@@ -17,6 +17,7 @@ const (
 	unanswered answer = iota // nobody there, or no way to ask
 	yes
 	no
+	unshown // the terminal is too small for the question
 )
 
 // ask puts a question on the session's terminal, or on one that attaches in time. Without a terminal it stays open for
@@ -28,15 +29,18 @@ func (m *machine) ask(ctx context.Context, q attach.Question) answer {
 		wait = time.Until(t)
 	}
 	defer context.AfterFunc(ctx, func() { daemon.TakeBack(m.base, m.id, q.ID) })()
-	y, ok, err := daemon.Ask(m.base, m.id, q, wait)
-	switch {
-	case err != nil:
+	a, err := daemon.Ask(m.base, m.id, q, wait)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "a question could not be shown: %v\n", err)
 		<-ctx.Done()
-	case ok && y:
+	}
+	switch a {
+	case daemon.Yes:
 		return yes
-	case ok:
+	case daemon.No:
 		return no
+	case daemon.Unshown:
+		return unshown
 	}
 	return unanswered
 }
