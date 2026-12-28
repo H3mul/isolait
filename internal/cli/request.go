@@ -22,12 +22,9 @@ import (
 func requestCmd() *cobra.Command {
 	var rw bool
 	c := &cobra.Command{
-		Use: "request port|host|write|mount TARGET", Short: "Inside a session: ask the user for one port, one host name, one held folder, or one file or folder of the machine", Args: cobra.ExactArgs(2),
-		Long: "Shows the user a question in the session's terminal and waits up to a minute for the answer. The user sees what you ask\n" +
-			"for, not why: say that in the chat. Exits 0 when it is granted, 77 when the user refused, 75 when nobody answered or\n" +
-			"cannot be asked now, and 1 when it cannot be requested or failed. A grant holds until the session ends.\n" +
-			"mount takes a path of the user's machine and prints where it is in the sandbox. It is read-only without --rw.",
-		Example: "  isolait request port 3000\n  isolait request host docs.example.com\n  isolait request write dist\n  isolait request mount ~/dev/shared-lib",
+		Use: "request port|host|write|mount|tool TARGET", Short: "Inside a session: ask the user for one port, one host name, one held folder, one file or folder of the machine, or one tool", Args: cobra.MinimumNArgs(2),
+		Long:    agentenv.Requests,
+		Example: "  isolait request port 3000\n  isolait request host docs.example.com\n  isolait request write dist\n  isolait request mount ~/dev/shared-lib\n  isolait request tool gh",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dir := os.Getenv("ISOLAIT_ENV")
 			if dir == "" {
@@ -40,6 +37,9 @@ func requestCmd() *cobra.Command {
 			kind, target := args[0], args[1]
 			if rw && kind != "mount" {
 				return errors.New("--rw is for mount")
+			}
+			if len(args) > 2 && kind != "tool" {
+				return errors.New("one thing at a time: only a tool takes more than its name")
 			}
 			if kind == "mount" { // where a link in here leads means nothing on the host
 				if target, err = filepath.Abs(target); err != nil {
@@ -70,6 +70,12 @@ func requestCmd() *cobra.Command {
 					check = kind
 				}
 				a, err := p.Check(check, target, true)
+				if len(args) > 2 && err == nil {
+					a.Fix = "allow tool " + target
+					for _, s := range args[2:] {
+						a.Fix += " " + agentenv.Quote(s)
+					}
+				}
 				switch {
 				case err != nil:
 					return err
@@ -84,7 +90,7 @@ func requestCmd() *cobra.Command {
 			signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 			stop := make(chan struct{})
 			go func() { <-sig; close(stop) }()
-			res, err := toolwire.Run(sandbox.StandInDir+"/.sock", toolwire.Request{Ask: &toolwire.Ask{Kind: kind, Target: target, RW: rw}},
+			res, err := toolwire.Run(sandbox.StandInDir+"/.sock", toolwire.Request{Ask: &toolwire.Ask{Kind: kind, Target: target, RW: rw, Settings: args[2:]}},
 				[]*os.File{os.Stdin, os.Stdout, os.Stderr}, nil, stop)
 			if err != nil {
 				return fmt.Errorf("the user could not be asked: %w", err)

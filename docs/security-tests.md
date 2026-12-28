@@ -274,6 +274,16 @@ Each mutation is applied by `scripts/mutations.py` to a scratch copy; the named 
 | M102 | The sandbox shares the host's network namespace | same |
 | M103 | Launcher scripts' targets are not exposed (a wrapper in a system directory cannot run its binary) | `sandbox.TestLauncherInSystemDirRunsInSandbox` |
 | M308 | The sandbox of a secret tool gets the agents that a shell gets | `daemon.TestAgentsBesideTheCommand` |
+| M309 | A definition is written over one that changed after the question | `config.TestTwoWritersOfATool` |
+| M310 | A definition that cannot work is written | `keeper.TestRequestADefinition` |
+| M311 | With `no-ask` the agent defines a tool without a question | `cli.TestToolRulesAndRequests` |
+| M312 | With `ask-always` one yes lets every command run | `keeper.TestAskAlways` |
+| M313 | The file of one tool can define another | `config.TestBrokenToolFilesAreLeftOut` |
+| M314 | A refused word below another command is not found | `keeper.TestRefused` |
+| M315 | The agent can ask for a tool that the user turned off in the session | `keeper.TestRequestAKnownTool` |
+| M316 | A definition can hold marks that the question does not show | `config.TestDraftTool` |
+| M317 | Nobody learns that a question was not shown | `relay.TestAQuestionWithoutRoomIsGivenBack` |
+| M318 | What a tool looked up is passed to the agent as it is | `keeper.TestAMissingHostIsNamed` |
 
 Not mutated on purpose: the `os.Getpid() == 1` guard before `kill(-1)` in the init shim (outside a PID namespace
 it would signal every process the user owns; `initshim.TestShutdownLeavesUnrelatedProcessesAlone` guards it). Not
@@ -374,6 +384,11 @@ directories), with the tool mounted read-only. Last run: 2026-11-18, WSL2 kernel
 | secret-tools 1.5 | Nothing runs without a yes; a no holds; no answer refuses within the time and is not asked again at once; waiting commands share one question; the time limits forget the credential | secret-tools spec: presence | `keeper.TestYesHoldsUntilIdleOrTheEnd`, `keeper.TestNoAndNobody`, `keeper.TestWaitingCommandsShareOneQuestionAndToolsTakeTurns`, `keeper.TestDenyBetweenPermissionAndStart` | M254 (credential kept), M255 (no is forgotten), M256 (no maximum), M258 (lock missed) | fast |
 | secret-tools 1.6 | Leaving `direct` removes the credential and closes the hosts it opened, and no others | secret-tools spec: treatments | `keeper.TestTreatments`, `cli.TestSecretToolDirectAndBack` | M257 (not undone), M263 (hosts stay open) | fast, security |
 | secret-tools 1.8 | The credential is not written to the log, and control characters of the agent are not either | secret-tools spec: the log | `keeper.TestRefusedWordsAndTheLog` | M259 (not taken out) | fast |
+| request-tools 1.1 to 1.4 | A question is whole or not shown; what it calls persistent is all that changes for good | agent-requests spec: the question says what lasts | `relay.TestWhatTheBoxKeeps`, `cli.TestWhatAQuestionSaysLasts` | M317 | fast, security |
+| request-tools 2.1, 2.2 | A file defines its own tool only, and what was shown is what is written | secret-tools spec: definitions made by a command or a request | `config.TestBrokenToolFilesAreLeftOut`, `config.TestDraftTool`, `config.TestTwoWritersOfATool` | M309, M313, M316 | fast |
+| request-tools 2.3, 3.1 | A refused word is found below other commands; with `ask-always` a yes is for one command | secret-tools spec: how often a tool asks | `keeper.TestRefused`, `keeper.TestAskAlways` | M312, M314 | fast |
+| request-tools 4.1, 4.2 | Nothing is written and no command runs before the yes; a definition asks with every setting; a tool that is off is not asked for; the login stays outside of the agent's sandbox | agent-requests spec: the agent can define a tool | `keeper.TestRequestADefinition`, `cli.TestRequestAToolInARealSession`, `cli.TestToolRulesAndRequests` | M310, M311, M315 | fast, security |
+| request-tools 4.4 | The agent gets the names of refused hosts, and nothing else of what a tool looked up | secret-tools spec: a refused host is named | `keeper.TestAMissingHostIsNamed` | M318 | fast |
 | profile-setup 1.2, 1.3 | The wizard writes nothing before the user agrees, never changes the user's home or an existing profile, and removes its own half after a failure; no login, transcript, account or project data is copied, a link to a credential is not followed, and a file that seems to hold a key stays out of the declared part | Guided profile setup (home-profiles spec) | `cli.TestProfileSetupCopiesTheWholeSetupAndNothingElse`, `cli.TestProfileSetupStoppedWritesNothing`, `cli.TestProfileSetupCleansUpAfterAFailure` | M241 to M251 | fast |
 | agent-awareness 1.1 to 1.4 | The agent can read what is granted, current within a second and never half written, and can change nothing; the files name nothing of the host; refused names are data, not text to follow | Decisions 1, 2, 5, 6 | `daemon.TestAgentPolicyNamesNothingOfTheHost`, `daemon.TestAgentEnvironmentInASession` (real kernel), `agentenv.TestWriterReplacesOnChange`, `agentenv.TestRefusedNamesAreData` | name the source path (M229), a writable directory (M230), write in place (M231), no variables (M232), repeat any name (M234) |
 | agent-awareness 2.1 to 2.3 | `whoami check` says granted, not granted or cannot say, by the engine's own rules, with the command that would grant it, in a session and in the leader prompt | The table in the design | `agentenv.TestCheck`, `agentenv.TestCheckPathInTheSession`, `cli.TestWhoami` (real kernel) | |

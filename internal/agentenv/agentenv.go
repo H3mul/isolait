@@ -3,6 +3,7 @@
 package agentenv
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,6 +37,8 @@ type Policy struct {
 	Mounts     []Mount         `json:"mounts"`
 	Ports      []string        `json:"ports"`
 	Tools      []Tool          `json:"tools,omitempty"`
+	KnownTools []string        `json:"known_tools,omitempty"` // those with a definition, allowed here or not
+	ToolsOff   []string        `json:"tools_off,omitempty"`   // those that the user or the project turned off
 	Egress     Egress          `json:"egress"`
 	Requests   bool            `json:"requests"` // the agent may ask with isolait request
 	Features   map[string]bool `json:"features"`
@@ -145,6 +148,8 @@ func (p Policy) Check(kind, target string, local bool) (Answer, error) {
 		a.Request = "request mount " + Quote(a.Target)
 	case kind == "port" && !a.Granted && a.Fix != "" && !strings.Contains(a.Target, "-"):
 		a.Request = "request port " + a.Target
+	case kind == "tool" && a.Why != toolOff && strings.HasPrefix(a.Fix, "allow tool "):
+		a.Request = "request tool " + strings.TrimPrefix(a.Fix, "allow tool ")
 	case kind == "host" && !a.Granted && strings.HasPrefix(a.Fix, "allow egress host:"):
 		if name := strings.TrimPrefix(a.Fix, "allow egress host:"); netd.AnyoneCanPublish(name) == "" {
 			a.Request = "request host " + name
@@ -210,13 +215,29 @@ func (p Policy) tool(target string) (Answer, error) {
 		if t.Name != target {
 			continue
 		}
-		if t.State == "locked" || t.State == "unlocked" {
-			return Answer{Granted: true, Target: target, Why: "run it as usual; the user may be asked first"}, nil
+		if strings.HasPrefix(t.State, "refused") {
+			return Answer{Target: target, Why: t.State, Fix: "approve " + target}, nil
 		}
-		return Answer{Target: target, Why: t.State, Fix: "approve " + target}, nil
+		why := map[string]string{"ask": "run it as usual; the user is asked once in the session", "ask-always": "run it as usual; the user is asked for each command"}[t.How]
+		return Answer{Granted: true, Target: target, Why: cmp.Or(why, "run it as usual; nobody is asked")}, nil
 	}
-	return Answer{Target: target, Why: "it has no credential here", Fix: "allow tool " + target}, nil
+	a := Answer{Target: target, Fix: "allow tool " + target}
+	switch {
+	case slices.Contains(p.ToolsOff, target):
+		a.Why = toolOff
+	case slices.Contains(p.KnownTools, target):
+		a.Why = "isolait knows it, and it is not allowed in this session"
+	default:
+		a.Why = "isolait does not know it. It needs a definition, see " + Dir + "/REQUESTS.md"
+		a.Fix += toolSettings
+	}
+	return a, nil
 }
+
+const (
+	toolOff      = "the user turned it off; go on without it"
+	toolSettings = " 'KEY = VALUE' ..."
+)
 
 const notMounted = "it is not in a mounted directory"
 

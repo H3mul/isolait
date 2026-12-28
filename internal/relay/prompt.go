@@ -208,10 +208,14 @@ func (s *state) overlayInput(data []byte, now time.Time) {
 }
 
 func (s *state) answerLocked(yes bool) {
-	b, _ := json.Marshal(attach.AnswerMsg{ID: s.over.pop.q.ID, Yes: yes})
-	s.conn.Send(attach.Frame{Type: attach.Answer, Payload: b})
+	s.sendAnswer(attach.AnswerMsg{ID: s.over.pop.q.ID, Yes: yes})
 	s.asked = nil
 	s.closeLocked()
+}
+
+func (s *state) sendAnswer(a attach.AnswerMsg) {
+	b, _ := json.Marshal(a)
+	s.conn.Send(attach.Frame{Type: attach.Answer, Payload: b})
 }
 
 func (s *state) runPrompt(line string) {
@@ -260,14 +264,16 @@ func (s *state) ask(q attach.Question) {
 	}
 }
 
-// showLocked shows the question that waits, if there is one and nothing else is open. One that does not fit stays open
-// for `isolait approve request`.
+// showLocked shows the question that waits, if there is one and nothing else is open. One that does not fit is
+// given back at once.
 func (s *state) showLocked() {
 	if s.asked == nil || s.over.kind != closed {
 		return
 	}
 	p := &popup{q: *s.asked, since: time.Now(), guard: s.o.AskGuard}
 	if p.box(s.cols, s.rows, p.since) == nil {
+		s.sendAnswer(attach.AnswerMsg{ID: s.asked.ID, Unshown: true})
+		s.asked = nil
 		return
 	}
 	s.openLocked(question)

@@ -74,7 +74,7 @@ func whoamiCmd(d deps) *cobra.Command {
 			}
 			row("ports", orNone(p.Ports))
 			if p.Requests {
-				row("requests", "on: isolait request port|host|write TARGET asks the user")
+				row("requests", "on: isolait request port|host|write|mount|tool TARGET asks the user")
 			} else {
 				row("requests", "off: give the user the command")
 			}

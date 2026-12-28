@@ -23,22 +23,30 @@ func TestRefused(t *testing.T) {
 		list []string
 		args string
 		want string
+		deep bool
 	}{
-		{gh, "auth token", "auth"},
-		{gh, "-R o/r auth token", "auth"},
-		{gh, "--repo=o/r auth token", "auth"},
-		{gh, "-- auth token", "auth"},
-		{gh, "issue list --label config", ""},
-		{gh, "pr create --title auth", ""},
-		{gh, "", ""},
-		{kube, "-n x config view --raw", "config"},
-		{kube, "-v 3 -n x config view", "config"},
-		{kube, "get pods --kubeconfig=x", "--kubeconfig"},
-		{kube, "get pods --kubeconfig x", "--kubeconfig"},
-		{kube, "exec pod -- app --kubeconfig=x", ""},
-		{kube, "get configmaps", ""},
+		{gh, "auth token", "auth", false},
+		{gh, "-R o/r auth token", "auth", false},
+		{gh, "--repo=o/r auth token", "auth", false},
+		{gh, "-- auth token", "auth", false},
+		{gh, "issue list --label config", "", false},
+		{gh, "pr create --title auth", "", false},
+		{gh, "", "", false},
+		{kube, "-n x config view --raw", "config", false},
+		{kube, "-v 3 -n x config view", "config", false},
+		{kube, "get pods --kubeconfig=x", "--kubeconfig", false},
+		{kube, "get pods --kubeconfig x", "--kubeconfig", false},
+		{kube, "exec pod -- app --kubeconfig=x", "", false},
+		{kube, "get configmaps", "", false},
+		{gh, "pr view auth", "", false},
+		{gh, "-- auth", "auth", true},
+		{gh, "jira auth status", "auth", true},
+		{gh, "--x y auth", "auth", true},
+		{gh, "issue list --label config", "config", true},
+		{gh, "issue list -- x config", "config", true},
+		{gh, "issue list --author authors", "", true},
 	} {
-		if got := refused(c.list, strings.Fields(c.args)); got != c.want {
+		if got := refused(c.list, strings.Fields(c.args), c.deep); got != c.want {
 			t.Errorf("%q: %q, want %q", c.args, got, c.want)
 		}
 	}
@@ -59,10 +67,17 @@ type fake struct {
 	fail      error
 	early     bool            // yes comes before anybody can have read the question
 	do        toolwire.Result // what a granted request gives
+	wish      ToolWish        // what a request for a tool finds
+	tried     error
+	writeErr  error
+	written   []string
+	missing   []string // hosts that the tool's network refused
+	hows      []string // what the questions say about how long
 	changes   int
 }
 
 type fakeBox struct {
+	f      *fake
 	env    []string
 	closed chan struct{}
 	block  chan struct{} // when set, commands run until it closes
@@ -87,6 +102,9 @@ func (f *fake) pass(d time.Duration) {
 	f.mu.Unlock()
 }
 func (f *fake) ask(ctx context.Context, q attach.Question) answer {
+	f.mu.Lock()
+	f.hows = append(f.hows, strings.Join(q.Ends, "\n"))
+	f.mu.Unlock()
 	f.questions <- strings.Join(append([]string{q.Title}, q.Lines...), "\n")
 	select {
 	case a := <-f.replies:
@@ -112,7 +130,7 @@ func (f *fake) workspaces() (daemon.ToolBase, error) {
 func (f *fake) open(_ config.SecretTool, env []string, _ daemon.ToolBase) (box, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	b := &fakeBox{env: env, closed: make(chan struct{})}
+	b := &fakeBox{f: f, env: env, closed: make(chan struct{})}
 	if len(f.opened) == 0 {
 		b.block = f.block()
 	}
@@ -131,15 +149,29 @@ func (f *fake) standIn(n string) error { f.mu.Lock(); f.standIns[n] = true; f.mu
 func (f *fake) noStandIn(n string)     { f.mu.Lock(); delete(f.standIns, n); f.mu.Unlock() }
 func (f *fake) log(e entry)            { f.mu.Lock(); f.logged = append(f.logged, e); f.mu.Unlock() }
 
-func (f *fake) look(a toolwire.Ask) (*change, toolwire.Result) {
+func (f *fake) look(a toolwire.Ask, _ string) (*change, toolwire.Result) {
 	kind, target := a.Kind, a.Target
+	if kind == "tool" {
+		w := f.wish
+		w.Tool.Name = target
+		return &change{name: "tool " + target + strings.Join(a.Settings, " "), fix: "allow tool " + target, title: "allow tool " + target, tool: &w,
+			free: w.Draft == nil && w.How != config.ToolAsk && w.How != config.ToolDirect}, toolwire.Result{}
+	}
 	if kind != "port" {
 		return nil, toolwire.Refused(1, "type it")
 	}
 	return &change{name: "port " + target, fix: "allow port " + target,
 		do: func() toolwire.Result { return f.do }}, toolwire.Result{}
 }
-func (f *fake) changed() { f.changes++ }
+func (f *fake) changed()                     { f.changes++ }
+func (f *fake) savedIn() string              { return "" }
+func (f *fake) known() (names, off []string) { return []string{"gh"}, []string{"kubectl"} }
+func (f *fake) try(config.SecretTool) error  { return f.tried }
+func (f *fake) write(d *config.ToolDraft) error {
+	f.written = append(f.written, d.File)
+	return f.writeErr
+}
+func (b *fakeBox) refusedHosts(time.Time) []string { return b.f.missing }
 
 func setup(t *testing.T, how string) (*Keeper, *fake, config.SecretTool) {
 	t.Helper()

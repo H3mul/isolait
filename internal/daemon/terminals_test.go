@@ -428,10 +428,9 @@ func TestAttachAndDetachRecordUseButExecDoesNot(t *testing.T) {
 // agent-requests 1.3: a question reaches the client that is there or comes, and is answered once.
 func TestAQuestionFindsTheUser(t *testing.T) {
 	tm := newRunningTerms(t, "cat")
-	type res struct{ yes, ok bool }
-	got := make(chan res, 1)
+	got := make(chan Answer, 1)
 	ask := func(id string, wait time.Duration) {
-		go func() { yes, ok := tm.ask(attach.Question{ID: id, Title: "t"}, wait); got <- res{yes, ok} }()
+		go func() { got <- tm.ask(attach.Question{ID: id, Title: "t"}, wait) }()
 		eventually(t, "the question", func() bool { q := tm.openQuestion(); return q != nil && q.ID == id })
 	}
 	conn := func() *attach.Conn {
@@ -459,12 +458,12 @@ func TestAQuestionFindsTheUser(t *testing.T) {
 	if q := next(c); q.ID != "one" || q.Title != "t" {
 		t.Errorf("%+v", q)
 	}
-	if tm.answer("other", true) {
+	if tm.answer("other", Yes) {
 		t.Error("an answer to another question counts")
 	}
 	c.SendJSON(attach.Answer, attach.AnswerMsg{ID: "one", Yes: true})
-	if r := <-got; !r.yes || !r.ok || tm.answer("one", false) {
-		t.Errorf("%+v, or answered twice", r)
+	if r := <-got; r != Yes || tm.answer("one", No) {
+		t.Errorf("%q, or answered twice", r)
 	}
 	next(c) // it is told that the question is over
 	ask("two", 5*time.Second)
@@ -472,14 +471,21 @@ func TestAQuestionFindsTheUser(t *testing.T) {
 		t.Errorf("%+v", q)
 	}
 	tm.takeBack("two")
-	if r := <-got; r.ok || next(c).ID != "" {
+	if r := <-got; r != NoAnswer || next(c).ID != "" {
 		t.Errorf("taken back: %+v", r)
 	}
 	tm.takeBack("three") // before the question itself has come
-	if yes, ok := tm.ask(attach.Question{ID: "three"}, 5*time.Second); yes || ok {
+	if tm.ask(attach.Question{ID: "three"}, 5*time.Second) != NoAnswer {
 		t.Error("a question that was taken back is asked")
 	}
-	if yes, ok := tm.ask(attach.Question{ID: "four"}, 50*time.Millisecond); yes || ok || tm.openQuestion() != nil {
+	if tm.ask(attach.Question{ID: "four"}, 50*time.Millisecond) != NoAnswer || tm.openQuestion() != nil {
 		t.Error("nobody answered, and it is still open")
+	}
+	next(c)
+	ask("five", 5*time.Second) // request-tools 1.2: a terminal without room says so at once
+	next(c)
+	c.SendJSON(attach.Answer, attach.AnswerMsg{ID: "five", Unshown: true})
+	if r := <-got; r != Unshown {
+		t.Errorf("no room: %q", r)
 	}
 }

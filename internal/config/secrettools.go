@@ -14,9 +14,10 @@ import (
 
 // The treatments of a secret tool: who holds the secret, and whether the user is asked.
 const (
-	ToolAsk    = "ask"    // the tool's own sandbox holds the secret; the user is asked first
-	ToolNoAsk  = "no-ask" // the same, without a question
-	ToolDirect = "direct" // the agent's sandbox gets the tool and the secret
+	ToolAsk    = "ask"        // the tool's own sandbox holds the secret; the user is asked once in a session
+	ToolAlways = "ask-always" // the same, for each command
+	ToolNoAsk  = "no-ask"     // the same, without a question
+	ToolDirect = "direct"     // the agent's sandbox gets the tool and the secret
 	ToolOff    = "off"
 )
 
@@ -51,8 +52,9 @@ type SecretTool struct {
 	Hosts     []string // host names from egress_providers
 	Allow     []string // egress_allow
 	Refuse    []string
-	Idle      time.Duration // locked again after this time without use
-	Max       time.Duration // and after this time at the latest
+	Deep      bool          // Refuse is not the shipped list: its words count wherever they stand
+	Idle      time.Duration // locked again after this time without use; 0: never
+	Max       time.Duration // and after this time at the latest; 0: when the session ends
 	Answer    time.Duration // how long a command waits for the user
 }
 
@@ -66,8 +68,13 @@ var shippedTools = map[string]SecretToolLayer{
 
 var toolRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$`)
 
+// ValidToolName says whether name can be the name of a secret tool.
+func ValidToolName(name string) bool {
+	return toolRe.MatchString(name) && name != "isolait" && name != "request"
+}
+
 func validTreatment(t string) bool {
-	return slices.Contains([]string{ToolAsk, ToolNoAsk, ToolDirect, ToolOff}, t)
+	return slices.Contains([]string{ToolAsk, ToolAlways, ToolNoAsk, ToolDirect, ToolOff}, t)
 }
 
 // validateTools checks the keys about secret tools of one file.
@@ -88,7 +95,7 @@ func (l Layer) validateTools(src string) error {
 	}
 	for _, name := range slices.Sorted(maps.Keys(l.SecretTool)) {
 		t, key := l.SecretTool[name], "secret_tool."+name
-		if !toolRe.MatchString(name) || name == "isolait" || name == "request" {
+		if !ValidToolName(name) {
 			return bad(key, "is not a command name")
 		}
 		for v, c := range t.SecretEnv {
@@ -118,12 +125,12 @@ func (l Layer) validateTools(src string) error {
 	}
 	for name, t := range l.ToolAccess {
 		if !validTreatment(t) {
-			return bad("tool_access."+name, `must be "ask", "no-ask", "direct" or "off"`)
+			return bad("tool_access."+name, `must be "ask", "ask-always", "no-ask", "direct" or "off"`)
 		}
 	}
 	if r := l.ToolRules; r != nil {
 		if r.Default != nil && (!validTreatment(*r.Default) || *r.Default == ToolOff) {
-			return bad("tool_rules.default", `must be "ask", "no-ask" or "direct"`)
+			return bad("tool_rules.default", `must be "ask", "ask-always", "no-ask" or "direct"`)
 		}
 		return times("tool_rules", r.Idle, r.Max, r.Answer)
 	}
@@ -132,15 +139,30 @@ func (l Layer) validateTools(src string) error {
 
 // SecretTools returns the tools that exist, the treatment that each has in this session's config (none: off), and the
 // treatment that a plain `allow tool` gives.
+//
+// A tool that cannot be used because of its own file, or because it has no definition any more, is left out; Load warned.
 func (r Result) SecretTools() (tools map[string]SecretTool, access map[string]string, def string, err error) {
+	tools, access, def, _, err = r.secretTools()
+	return tools, access, def, err
+}
+
+func (r Result) secretTools() (tools map[string]SecretTool, access map[string]string, def string, warn []string, err error) {
 	tools, access, def = map[string]SecretTool{}, map[string]string{}, ToolAsk
 	set := func(d *time.Duration, s *string) {
 		if s != nil {
 			*d, _ = time.ParseDuration(*s) // validated with the file
 		}
 	}
-	rules := SecretTool{Idle: 15 * time.Minute, Max: 8 * time.Hour, Answer: time.Minute}
+	rules := SecretTool{Answer: time.Minute}
 	layers := maps.Clone(shippedTools)
+	for name, u := range r.toolFiles {
+		l := over(layers[name], u)
+		if _, err := r.catalog.Resolve(l.EgressProviders); err != nil {
+			warn = append(warn, fmt.Sprintf("%s is ignored: %v", r.toolFile(name), err))
+			continue
+		}
+		layers[name] = l
+	}
 	for _, t := range r.tiers {
 		if tr := t.layer.ToolRules; tr != nil {
 			set(&rules.Idle, tr.Idle)
@@ -151,20 +173,7 @@ func (r Result) SecretTools() (tools map[string]SecretTool, access map[string]st
 			}
 		}
 		for name, u := range t.layer.SecretTool { // only the global config has any
-			l := layers[name]
-			if u.SecretEnv != nil {
-				l.SecretEnv = u.SecretEnv
-			}
-			for _, f := range []struct{ to, from *[]string }{{&l.Files, &u.Files}, {&l.EgressProviders, &u.EgressProviders}, {&l.EgressAllow, &u.EgressAllow}, {&l.Refuse, &u.Refuse}} {
-				if *f.from != nil {
-					*f.to = *f.from
-				}
-			}
-			if u.SSHAgent != nil {
-				l.SSHAgent = u.SSHAgent
-			}
-			l.Idle, l.Max, l.Answer = u.Idle, u.Max, u.Answer
-			layers[name] = l
+			layers[name] = over(layers[name], u)
 		}
 		for name, how := range t.layer.ToolAccess {
 			access[name] = how
@@ -173,12 +182,13 @@ func (r Result) SecretTools() (tools map[string]SecretTool, access map[string]st
 	for name, l := range layers {
 		t := rules
 		t.Name, t.SecretEnv, t.SSHAgent, t.Allow, t.Refuse = name, l.SecretEnv, l.SSHAgent != nil && *l.SSHAgent, l.EgressAllow, l.Refuse
+		t.Deep = !slices.Equal(l.Refuse, shippedTools[name].Refuse)
 		for _, f := range l.Files {
 			t.Files = append(t.Files, strings.TrimPrefix(f, "~/"))
 		}
 		ps, err := r.catalog.Resolve(l.EgressProviders)
 		if err != nil {
-			return nil, nil, "", fmt.Errorf("secret_tool.%s: %w", name, err)
+			return nil, nil, "", nil, fmt.Errorf("secret_tool.%s: %w", name, err)
 		}
 		for _, p := range ps {
 			for _, h := range p.Hosts {
@@ -196,8 +206,48 @@ func (r Result) SecretTools() (tools map[string]SecretTool, access map[string]st
 				delete(access, name)
 				continue
 			}
-			return nil, nil, "", fmt.Errorf("tool_access: no secret tool is called %q; define [secret_tool.%s] in the global config", name, name)
+			delete(access, name)
+			warn = append(warn, fmt.Sprintf("the settings allow the tool %s, but nothing defines it: there is no %s and no [secret_tool.%s] in the global config", name, r.toolFile(name), name))
 		}
 	}
-	return tools, access, def, nil
+	slices.Sort(warn)
+	return tools, access, def, warn, nil
+}
+
+// over is l with the keys that u sets in place of its own.
+func over(l, u SecretToolLayer) SecretToolLayer {
+	if u.SecretEnv != nil {
+		l.SecretEnv = u.SecretEnv
+	}
+	for _, f := range []struct{ to, from *[]string }{{&l.Files, &u.Files}, {&l.EgressProviders, &u.EgressProviders}, {&l.EgressAllow, &u.EgressAllow}, {&l.Refuse, &u.Refuse}} {
+		if *f.from != nil {
+			*f.to = *f.from
+		}
+	}
+	for _, f := range []struct{ to, from **string }{{&l.Idle, &u.Idle}, {&l.Max, &u.Max}, {&l.Answer, &u.Answer}} {
+		if *f.from != nil {
+			*f.to = *f.from
+		}
+	}
+	if u.SSHAgent != nil {
+		l.SSHAgent = u.SSHAgent
+	}
+	return l
+}
+
+// ToolOff says whether the settings turn a tool off by name, also one that is not known.
+func (r Result) ToolOff(name string) bool { return slices.Contains(r.ToolsOff(), name) }
+
+// ToolsOff are the tools that the settings turn off.
+func (r Result) ToolsOff() (off []string) {
+	how := map[string]string{}
+	for _, t := range r.tiers {
+		maps.Copy(how, t.layer.ToolAccess)
+	}
+	for _, n := range slices.Sorted(maps.Keys(how)) {
+		if how[n] == ToolOff {
+			off = append(off, n)
+		}
+	}
+	return off
 }

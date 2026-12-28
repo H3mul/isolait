@@ -18,6 +18,23 @@
 - **`isolait request mount PATH [--rw]`**: the agent can ask for a file or folder of your machine, but not for hidden ones of your home.
   `isolait mount` takes a single file too, read-only.
 
+### Feature: the agent can ask for a tool
+
+- **`isolait request tool gh`**, for the agent, and `isolait request tool NAME 'KEY = VALUE' ...` to define a tool that isolait does not
+  know, or to change one. The question shows every setting; a yes writes them to `~/.config/isolait/tools/NAME`, for every project, and
+  allows the tool in this session (docs/secret-tools.md, "When the agent asks for a tool").
+- **`isolait allow tool NAME 'KEY = VALUE' ...`** does the same when you type it.
+- **Questions say what lasts:** what a yes changes for good is below `persistent`, with the file or folder, and what ends with the
+  session below `ephemeral`.
+- **`ask-always`** asks for each command of a tool: `--ask-always`, `tool_access` or `tool_rules.default`.
+- **Behaviour change: a yes for a tool holds until the session ends.** Before, it ended after 15 minutes without use or 8 hours. To keep
+  that, set `idle = "15m"` and `max = "8h"` in `[tool_rules]`.
+- **Behaviour change: `refuse` finds a word anywhere in the command** for a tool that you define or whose list you changed, also as the
+  value of an option.
+- **Behaviour change:** settings for a tool that has no definition bring a warning and no longer stop the session.
+- When a tool fails because its sandbox refused a host, the agent is told which one.
+- Agents find everything that they can ask for in `isolait request --help` and `/isolait/env/REQUESTS.md`.
+
 ### Sessions
 
 - **Fix: `claude` and the other agents start from `isolait start bash`** and any other command, also when they are installed as a

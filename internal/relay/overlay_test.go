@@ -204,7 +204,7 @@ func TestAQuestionWaitsForThePromptAndForRoom(t *testing.T) {
 // popup-controls 1.1, 1.2: the settings go first, then the hint; the command, the counts and the answers stay whole.
 func TestWhatTheBoxKeeps(t *testing.T) {
 	long := "isolait allow write /workspaces/api/" + strings.Repeat("deep/", 12) + "end"
-	p := &popup{q: attach.Question{Title: long + "\x1b[2J\u202e", Lines: []string{"12 files added 日本"}, Saved: []string{"+ guard_open = ['dist']"}}, since: time.Now()}
+	p := &popup{q: attach.Question{Title: long + "\x1b[2J\u202e", Keeps: &attach.Group{Where: "~/dev/api", Lines: []string{"12 files added 日本"}}, Ends: []string{"the agent can write there"}, Saved: []string{"+ guard_open = ['dist']"}, SavedIn: "~/saved"}, since: time.Now()}
 	now := p.since.Add(time.Minute)
 	flat := func(b []string) string {
 		return strings.NewReplacer("│", "", " ", "", "\n", "").Replace(ansi.Strip(strings.Join(b, "\n")))
@@ -218,10 +218,10 @@ func TestWhatTheBoxKeeps(t *testing.T) {
 				break
 			}
 			f := flat(b)
-			if !strings.Contains(f, strings.ReplaceAll(long, " ", "")) || !strings.Contains(f, "12filesadded日本") || !strings.Contains(f, "[Deny(n)][Allow(y)]") || strings.Contains(strings.Join(b, ""), "\x1b[2J") {
+			if !strings.Contains(f, strings.ReplaceAll(long, " ", "")) || !strings.Contains(f, "persistent·~/dev/api12filesadded日本ephemeral·thissessiontheagentcanwritethere") || !strings.Contains(f, "[Deny(n)][Allow(y)]") || strings.Contains(strings.Join(b, ""), "\x1b[2J") {
 				t.Errorf("%dx%d:\n%s", cols, rows, strings.Join(b, "\n"))
 			}
-			if !strings.Contains(b[0], "isolait session permission") {
+			if !strings.Contains(b[0], "isolait permission request") {
 				t.Errorf("no heading: %s", b[0])
 			}
 			for _, l := range b {
@@ -249,7 +249,7 @@ func TestWhatTheBoxKeeps(t *testing.T) {
 		}
 		return false
 	}
-	if b := p.box(80, 24, now); !faint(b, "Esc denies") || faint(b, "[ Deny") || faint(b, "[ Allow") || !faint(b, "with --save:") {
+	if b := p.box(80, 24, now); !faint(b, "Esc denies") || faint(b, "[ Deny") || faint(b, "[ Allow") || !faint(b, "only with --save · ~/saved") || !faint(b, "persistent · ") || !faint(b, "ephemeral · ") {
 		t.Errorf("%q", b)
 	}
 	if b := resultLines("one\ntwo", 60, 24); !strings.Contains(ansi.Strip(b[0]), "╭─ isolait ─") {
@@ -443,5 +443,47 @@ func TestAHugeCountLeavesTheCopy(t *testing.T) {
 	s.write([]byte("a\x1b[99999999999999999999b"))
 	if r := s.rows(); r == nil || !strings.Contains(r[0], "a") {
 		t.Errorf("no copy: %q", r)
+	}
+}
+
+// request-tools 1.1, 1.2: a definition of a usual size fits a usual terminal, and one from an older session is shown too.
+func TestTheBoxOfADefinition(t *testing.T) {
+	now := time.Now()
+	show := func(q attach.Question, cols, rows int) string {
+		p := &popup{q: q, since: now.Add(-time.Minute)}
+		return ansi.Strip(strings.Join(p.box(cols, rows, now), "\n"))
+	}
+	q := attach.Question{Title: "isolait allow tool acli", Keeps: &attach.Group{Scope: "every project", Where: "~/.config/isolait/tools/acli", Lines: []string{
+		"+ secret_env = {JIRA_TOKEN = 'pass show work/jira'}", "+ files = ['~/.config/acli/jira_config.yaml', '~/.config/acli/global.yaml']",
+		"+ egress_allow = ['example.atlassian.net', 'api.atlassian.com', 'auth.atlassian.com']", "+ refuse = ['auth', 'login', 'config', 'token']"}},
+		Ends:  []string{"the agent can use /usr/bin/acli", "runs on this machine: pass show work/jira"},
+		Saved: []string{"+ tool_access = {acli = 'ask'}"}, SavedIn: "~/.config/isolait/workspaces/api-0123456789/saved"}
+	b := show(q, 80, 24)
+	for _, want := range []string{"persistent, every project · ~/.config/isolait/tools/acli", "'auth.atlassian.com'", "'token']", "runs on this machine: pass show work/jira", "[ Allow (y) ]"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("no %q in\n%s", want, b)
+		}
+	}
+	if b := show(q, 200, 50); !strings.Contains(b, "only with --save · ~/.config/isolait/workspaces/api-0123456789/saved") {
+		t.Errorf("%s", b)
+	}
+	if b := show(attach.Question{Title: "isolait allow port 1", Ends: []string{"x"}}, 80, 24); strings.Contains(b, "persistent") || strings.Contains(b, "--save") {
+		t.Errorf("empty groups are shown:\n%s", b)
+	}
+	if b := show(attach.Question{Title: "isolait allow write x", Lines: []string{"3 files added"}}, 80, 24); !strings.Contains(b, "3 files added") {
+		t.Errorf("a question of an older session:\n%s", b)
+	}
+}
+
+// request-tools 1.2: without room the session is told at once.
+func TestAQuestionWithoutRoomIsGivenBack(t *testing.T) {
+	r := newTTYRelay(t, nil)
+	b := make([]string, 60)
+	for i := range b {
+		b[i] = "line"
+	}
+	r.d.conn.SendJSON(attach.Ask, attach.Question{ID: "big", Title: "isolait allow tool x", Ends: b})
+	if a := r.answer(t); a.ID != "big" || a.Yes || !a.Unshown {
+		t.Errorf("%+v", a)
 	}
 }

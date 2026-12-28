@@ -263,6 +263,7 @@ isolait request port 3000                   # a port of your machine
 isolait request host docs.example.com       # a host name
 isolait request write dist                  # a folder that is held in the sandbox, such as build output
 isolait request mount ~/dev/shared-lib      # a file or folder of your machine, read-only; --rw for a writable folder
+isolait request tool gh                     # a program that needs your login, without giving the login away
 ```
 
 The question appears at the bottom of the session's terminal, over the agent:
@@ -525,11 +526,12 @@ isolait deny port 3000-3010      # closes the open ones and ends their connectio
 isolait allow tool gh        # the agent can use gh; your token stays out of its sandbox
 isolait approve gh           # answer from another terminal, or unlock before the first use
 isolait deny tool gh
+isolait allow tool acli 'files = ["~/.config/acli/jira_config.yaml"]' 'egress_allow = ["example.atlassian.net"]'   # any other tool
 ```
 
 `gh`, `kubectl` and `ssh` (also for `git` over ssh) run in a second sandbox that has the credential, and only the output comes back.
-You are asked at the first use and again after 15 minutes without use, or 8 hours at the latest. When you do not answer, the agent is told to go on with other
-work. `--no-ask` leaves the question out; `--direct` gives the agent the tool and the credential itself. Commands are logged, except those
+You are asked at the first use, and your yes holds until the session ends. When you do not answer, the agent is told to go on with other
+work. `--ask-always` asks for each command, `--no-ask` leaves the question out; `--direct` gives the agent the tool and the credential itself. Commands are logged, except those
 with `--direct`.
 
 This keeps the credential from an agent that makes mistakes. It is no wall against one that attacks: use credentials with

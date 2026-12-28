@@ -21,7 +21,7 @@ type Writer struct {
 // /etc, and writes the texts.
 func NewWriter(dir, notes string) (*Writer, error) {
 	for f, text := range map[string]string{
-		dir + "/README": Readme, dir + "/AGENTS.md": Notes, notes + "/claude-code/CLAUDE.md": Notes, notes + "/opencode/opencode.json": opencodeJSON,
+		dir + "/README": Readme, dir + "/AGENTS.md": Notes, dir + "/REQUESTS.md": Requests, notes + "/claude-code/CLAUDE.md": Notes, notes + "/opencode/opencode.json": opencodeJSON,
 	} {
 		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
 			return nil, err

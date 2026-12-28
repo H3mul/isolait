@@ -502,7 +502,14 @@ func (t *terminals) pump(c *client, p *proc) {
 		case attach.Answer:
 			var a attach.AnswerMsg
 			if p.agent && json.Unmarshal(f.Payload, &a) == nil {
-				t.answer(a.ID, a.Yes)
+				got := No
+				switch {
+				case a.Unshown:
+					got = Unshown
+				case a.Yes:
+					got = Yes
+				}
+				t.answer(a.ID, got)
 			}
 		case attach.Detach:
 			return

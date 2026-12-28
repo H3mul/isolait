@@ -45,12 +45,12 @@ is read: never sub-directories, never directories added later with `isolait moun
 | `egress_allow_wildcards_ok` | list of entries | none | Wildcard entries under user-content platforms that the global config accepts (global config only) |
 | `egress_providers` | list of names | `[]` in a workspace or flags; `["anthropic", "openrouter"]` in a new profile | Named endpoint sets the session may reach at level `tool` (extends across tiers; `isolait egress providers` lists them) |
 | `egress_tool_providers` | table: command name to list of provider names | none | Overrides the command's provider mapping for that command name, e.g. `aider = ["openrouter"]` (not in a workspace config; replaces the shipped entry for that name) |
-| `tool_access` | table: tool name to `ask`, `no-ask`, `direct` or `off` | none | Which tools with a credential a session starts with (see [secret-tools.md](secret-tools.md)); in a workspace config only `off` |
-| `tool_rules.default` | string | `ask` | What `isolait allow tool NAME` means without an option: `ask`, `no-ask` or `direct` (global config only) |
-| `tool_rules.idle` | string | `"15m"` | A tool asks again after this time without use (global config only) |
-| `tool_rules.max` | string | `"8h"` | A tool asks again after this time at the latest (global config only) |
+| `tool_access` | table: tool name to `ask`, `ask-always`, `no-ask`, `direct` or `off` | none | Which tools with a credential a session starts with (see [secret-tools.md](secret-tools.md)); in a workspace config only `off` |
+| `tool_rules.default` | string | `ask` | What `isolait allow tool NAME` and a request of the agent for a known tool mean: `ask`, `ask-always`, `no-ask` or `direct` (global config only) |
+| `tool_rules.idle` | string | none | A tool asks again after this time without use, such as `"15m"` (global config only) |
+| `tool_rules.max` | string | none: a yes holds until the session ends | A tool asks again after this time at the latest, such as `"8h"` (global config only) |
 | `tool_rules.answer` | string | `"60s"` | How long a command waits for your answer, more than `5s` (global config only) |
-| `secret_tool` | table: tool name to its definition | `gh`, `kubectl` and `ssh` are known | Adds a tool that needs a credential, or changes a known one (global config only; keys in [secret-tools.md](secret-tools.md)) |
+| `secret_tool` | table: tool name to its definition | `gh`, `kubectl` and `ssh` are known | Adds a tool that needs a credential, or changes a known one (global config, or a file for each tool in `tools/` beside it; keys in [secret-tools.md](secret-tools.md)) |
 | `egress_provider` | table: provider name to `description` and `hosts` | none | Adds a provider, or extends a shipped one with more hosts (global config only; hosts follow the `egress_allow` grammar, no user-content platforms) |
 
 Example with every key:

@@ -1,15 +1,20 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/signal"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 
+	"github.com/H3mul/isolait/internal/attach"
 	"github.com/H3mul/isolait/internal/config"
 	"github.com/H3mul/isolait/internal/daemon"
 	"github.com/H3mul/isolait/internal/keeper"
@@ -21,18 +26,25 @@ import (
 
 // toolChangeCmd is `allow tool` or `deny tool`: another treatment for a tool that needs a secret.
 func toolChangeCmd(d deps, allow bool) *cobra.Command {
-	var noAsk, direct bool
+	var ask, always, noAsk, direct bool
 	c := &cobra.Command{
 		Use: "tool NAME", Short: "End the use of a tool that needs your credential, such as gh", Args: cobra.ExactArgs(1),
 	}
 	if allow {
-		c.Use, c.Short = "tool NAME [--no-ask|--direct]", "Let the agent use a tool that needs your credential, such as gh, without the credential itself"
-		c.Long = "The tool runs in a sandbox of its own, which has the credential; the agent's sandbox does not. You are asked before\n" +
-			"the first use and again after a time. --no-ask leaves the question out. --direct gives the agent's sandbox the tool\n" +
-			"and the credential itself. gh, kubectl and ssh are known; [secret_tool.NAME] in the global config adds others."
+		c.Args = cobra.MinimumNArgs(1)
+		c.Use, c.Short = "tool NAME ['KEY = VALUE' ...] [--ask|--ask-always|--no-ask|--direct]", "Let the agent use a tool that needs your credential, such as gh, without the credential itself"
+		c.Long = "The tool runs in a sandbox of its own, which has the credential; the agent's sandbox does not. You are asked at the\n" +
+			"first use in a session. --ask-always asks for each command, --no-ask leaves the question out. --direct gives the agent's\n" +
+			"sandbox the tool and the credential itself. tool_rules.default in the global config says which one holds without an option.\n\n" +
+			"gh, kubectl and ssh are known. KEY = VALUE defines another tool, or changes one, for every project: the keys of\n" +
+			"[secret_tool.NAME] (docs/secret-tools.md). They are written to the folder tools beside the global config."
+		c.Example = "  isolait allow tool gh\n  isolait allow tool kubectl 'egress_allow = [\"10.0.0.5\"]'\n" +
+			"  isolait allow tool glab 'secret_env = { GITLAB_TOKEN = \"pass show work/gitlab\" }' 'egress_allow = [\"gitlab.example.com\"]'"
+		c.Flags().BoolVar(&ask, "ask", false, "ask once in the session")
+		c.Flags().BoolVar(&always, "ask-always", false, "ask before each command")
 		c.Flags().BoolVar(&noAsk, "no-ask", false, "do not ask before the tool is used")
 		c.Flags().BoolVar(&direct, "direct", false, "put the tool and your credential into the agent's sandbox: no question, no log, nothing refused")
-		c.MarkFlagsMutuallyExclusive("no-ask", "direct")
+		c.MarkFlagsMutuallyExclusive("ask", "ask-always", "no-ask", "direct")
 	}
 	c.RunE = func(cmd *cobra.Command, args []string) error {
 		base, id, err := target(cmd, d, nil)
@@ -51,17 +63,29 @@ func toolChangeCmd(d deps, allow bool) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		tools, _, how, err := res.SecretTools()
+		now := ""
+		if i := slices.IndexFunc(st.Tools, func(x daemon.ToolStatus) bool { return x.Name == args[0] }); i >= 0 && len(args) > 1 {
+			now = st.Tools[i].How // another definition does not change how it asks
+		}
+		w, err := toolWish(res, args[0], args[1:], now)
 		if err != nil {
 			return err
 		}
-		t, ok := tools[args[0]]
-		if !ok {
-			return fmt.Errorf("no secret tool is called %q (there are: %s); define [secret_tool.%s] in the global config", args[0], strings.Join(slices.Sorted(maps.Keys(tools)), ", "), args[0])
+		if !w.Known && w.Draft == nil {
+			tools, _, _, err := res.SecretTools()
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf("no secret tool is called %q (there are: %s); define it with isolait allow tool %s 'KEY = VALUE' ..., or as [secret_tool.%s] in the global config", args[0], strings.Join(slices.Sorted(maps.Keys(tools)), ", "), args[0], args[0])
 		}
+		t, how := w.Tool, w.How
 		switch {
 		case !allow:
 			how = config.ToolOff
+		case ask:
+			how = config.ToolAsk
+		case always:
+			how = config.ToolAlways
 		case noAsk:
 			how = config.ToolNoAsk
 		case direct:
@@ -69,18 +93,91 @@ func toolChangeCmd(d deps, allow bool) *cobra.Command {
 		}
 		if how == config.ToolOff && !slices.ContainsFunc(st.Tools, func(x daemon.ToolStatus) bool { return x.Name == t.Name }) {
 			fmt.Fprintf(cmd.OutOrStdout(), "%s is not allowed\n", t.Name)
+			if err := keepOff(base, id, t); err != nil {
+				return err
+			}
 			return changed(cmd, d, base, id, nil, func(s *config.Saved, others config.Grants) { saveTool(s, others, t.Name, how) })
+		}
+		written := ""
+		if w.Draft != nil {
+			w.How = how
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
+			own := []string{p.GlobalDir, p.StateDir, base}
+			keeps, ends, err := keeper.ToolGroups(w, home, own)
+			if err == nil {
+				err = keeper.Try(t, home, own)
+			}
+			if err == nil {
+				_, err = keeper.Secret(t)
+			}
+			if err == nil {
+				err = w.Draft.Write()
+			}
+			if err != nil {
+				return fmt.Errorf("nothing was changed: %w", err)
+			}
+			printGroups(cmd.OutOrStdout(), keeps, ends)
+			written = "the definition was written to " + printable(w.Draft.File) + ", but the tool could not be allowed: "
 		}
 		lines, err := setTool(base, id, t, how)
 		for _, l := range lines {
 			fmt.Fprintln(cmd.OutOrStdout(), l)
 		}
 		if err != nil {
-			return err
+			return fmt.Errorf("%s%w", written, err)
 		}
 		return changed(cmd, d, base, id, nil, func(s *config.Saved, others config.Grants) { saveTool(s, others, t.Name, how) })
 	}
 	return withSave(c)
+}
+
+// toolWish looks a tool up in the settings of a project, with settings for its definition or without. how is the way in
+// which the session allows it now, which stays, or "".
+func toolWish(res config.Result, name string, settings []string, how string) (keeper.ToolWish, error) {
+	tools, _, def, err := res.SecretTools()
+	if err != nil {
+		return keeper.ToolWish{}, err
+	}
+	w := keeper.ToolWish{How: cmp.Or(how, def), Off: res.ToolOff(name)}
+	if len(settings) > 0 {
+		dr, err := res.DraftTool(name, settings)
+		if err != nil {
+			return w, keeper.Refusal(err)
+		}
+		if len(dr.Diff) > 0 || tools[name].Name == "" {
+			w.Draft, w.Tool, w.Lines = &dr, dr.Tool, dr.Lines
+			return w, nil
+		}
+	}
+	w.Tool, w.Known = tools[name]
+	w.Lines = res.ToolLines(name)
+	return w, nil
+}
+
+// keepOff notes in a session that asks for tools that the user does not want one.
+func keepOff(base, id string, t config.SecretTool) error {
+	if _, err := os.Stat(daemon.KeeperPath(base, id)); err != nil {
+		return nil // nobody would ask
+	}
+	_, err := keeper.Set(base, id, t, config.ToolOff)
+	return err
+}
+
+// printGroups prints the parts of a question for a command that the user typed.
+func printGroups(w io.Writer, keeps *attach.Group, ends []string) {
+	if keeps != nil {
+		fmt.Fprintf(w, "%s · %s\n", keeps.Name(), printable(keeps.Where))
+		for _, l := range keeps.Lines {
+			fmt.Fprintf(w, "  %s\n", printable(l))
+		}
+	}
+	fmt.Fprintln(w, attach.HeadEnds)
+	for _, l := range ends {
+		fmt.Fprintf(w, "  %s\n", printable(l))
+	}
 }
 
 // setTool changes a tool in a running session and returns what the user should know.
@@ -103,7 +200,22 @@ func setTool(base, id string, t config.SecretTool, how string) ([]string, error)
 	case config.ToolOff:
 		return append(lines, t.Name+" is no longer allowed"), nil
 	case config.ToolAsk:
-		lines = append(lines, fmt.Sprintf("the agent can use %s; you are asked at the first use, and again after %s without use or %s", t.Name, shortTime(t.Idle), shortTime(t.Max)))
+		again := ""
+		if t.Idle > 0 {
+			again = " after " + shortTime(t.Idle) + " without use"
+		}
+		if t.Max > 0 {
+			if again != "" {
+				again += " or"
+			}
+			again += " after " + shortTime(t.Max)
+		}
+		if again != "" {
+			again = ", and again" + again
+		}
+		lines = append(lines, fmt.Sprintf("the agent can use %s; you are asked at the first use%s", t.Name, again))
+	case config.ToolAlways:
+		lines = append(lines, fmt.Sprintf("the agent can use %s; you are asked for each command", t.Name))
 	case config.ToolNoAsk:
 		lines = append(lines, fmt.Sprintf("the agent can use %s without a question", t.Name))
 	case config.ToolDirect:
@@ -206,6 +318,26 @@ func keeperCmd(d deps) *cobra.Command {
 				}
 			}
 			h.Saved = func(kind, target string) []string { return wouldSave(p, base, args[0], savesRequest(kind, target)) }
+			if st, err := daemon.Query(base, args[0]); err == nil {
+				load := func() (config.Result, error) {
+					return config.Load(p, st.Workdir, config.Layer{}, trust.Open(p.StateDir))
+				}
+				if file, _, err := config.SavedPath(p.GlobalDir, st.Workdir); err == nil {
+					h.SavedIn = keeper.Tilde(file, home)
+				}
+				h.Tool = func(name string, settings []string, how string) (keeper.ToolWish, error) {
+					res, err := load()
+					if err != nil {
+						return keeper.ToolWish{}, err
+					}
+					w, err := toolWish(res, name, settings, how)
+					if err == nil {
+						w.Saved = savedDiff(p, st.Workdir, func(s *config.Saved, others config.Grants) { saveTool(s, others, name, w.How) })
+					}
+					return w, err
+				}
+				h.Known = knownTools(load)
+			}
 			h.SavedMount = func(m config.Mount) []string {
 				return wouldSave(p, base, args[0], func(string) saveFunc {
 					return func(s *config.Saved, others config.Grants) { saveMount(s, others, m, true) }
@@ -247,5 +379,29 @@ func standInCmd() *cobra.Command {
 			}
 			return nil
 		},
+	}
+}
+
+// knownTools says which tools have a definition and which are turned off. It is asked each second, so it looks only at times.
+func knownTools(load func() (config.Result, error)) func() (names, off []string) {
+	var mu sync.Mutex
+	var at time.Time
+	var names, off []string
+	return func() ([]string, []string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if time.Since(at) < 10*time.Second {
+			return names, slices.Clone(off)
+		}
+		res, err := load()
+		if err != nil {
+			return names, slices.Clone(off)
+		}
+		tools, _, _, err := res.SecretTools()
+		if err != nil {
+			return names, slices.Clone(off)
+		}
+		at, names, off = time.Now(), slices.Sorted(maps.Keys(tools)), res.ToolsOff()
+		return names, slices.Clone(off)
 	}
 }

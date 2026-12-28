@@ -37,6 +37,7 @@ const (
 // box is a tool's sandbox.
 type box interface {
 	run(r toolwire.Request, files []*os.File, sig <-chan os.Signal, stop <-chan struct{}) (toolwire.Result, error)
+	refusedHosts(since time.Time) []string // what its network refused
 	close()
 }
 
@@ -51,8 +52,12 @@ type host interface {
 	standIn(name string) error // puts the stand-in where the agent finds it
 	noStandIn(name string)
 	log(entry)
-	look(a toolwire.Ask) (*change, toolwire.Result) // nil: the result answers it
-	changed()                                       // a request was granted
+	look(a toolwire.Ask, how string) (*change, toolwire.Result) // how a tool is allowed now, or ""; nil: the result answers it
+	savedIn() string                                            // where --save writes
+	changed()                                                   // a request was granted
+	try(t config.SecretTool) error                              // whether the tool could start; it runs nothing
+	write(d *config.ToolDraft) error
+	known() (names, off []string) // the tools with a definition, and those that the settings turn off
 }
 
 type tool struct {
@@ -62,6 +67,8 @@ type tool struct {
 	granted     bool // the user said yes, and the time is not over
 	since, last time.Time
 	denied      bool // the user said no
+	noes        int  // with ask-always: in a row
+	small       bool // the last question did not fit the terminal
 	unanswered  int  // questions in a row
 	awayUntil   time.Time
 	asking      chan struct{} // closed when the open question has its answer; nil: none
@@ -100,10 +107,11 @@ type Keeper struct {
 	over    chan struct{} // closed when the session ends
 
 	requests requests
+	off      map[string]bool // tools that the user turned off in this session
 }
 
 func newKeeper(h host) *Keeper {
-	return &Keeper{h: h, tools: map[string]*tool{}, turn: make(chan struct{}, 1), over: make(chan struct{}), requests: requests{refused: map[string]bool{}}}
+	return &Keeper{h: h, tools: map[string]*tool{}, turn: make(chan struct{}, 1), over: make(chan struct{}), off: map[string]bool{}, requests: requests{refused: map[string]bool{}}}
 }
 
 // lock forgets the secret and ends what runs. The caller holds k.mu.
@@ -120,7 +128,7 @@ func (k *Keeper) lock(t *tool) {
 // unlocked applies the time limits. The caller holds k.mu.
 func (k *Keeper) unlocked(t *tool) bool {
 	now := k.h.now()
-	if t.granted && (now.Sub(t.since) >= t.def.Max || t.runs == 0 && now.Sub(t.last) >= t.def.Idle) {
+	if d := t.def; t.granted && (d.Max > 0 && now.Sub(t.since) >= d.Max || d.Idle > 0 && t.runs == 0 && now.Sub(t.last) >= d.Idle) {
 		k.lock(t)
 	}
 	return t.granted
@@ -166,6 +174,9 @@ func (k *Keeper) set(def config.SecretTool, how string) (notes []string, err err
 	} else {
 		k.mu.Unlock()
 	}
+	k.mu.Lock()
+	k.off[def.Name] = how == config.ToolOff
+	k.mu.Unlock()
 	if how == config.ToolOff {
 		return notes, nil
 	}
@@ -191,7 +202,9 @@ func (k *Keeper) approve(name string, ok bool) error {
 	switch {
 	case t == nil:
 		return fmt.Errorf("%s is not allowed in this session; `isolait allow tool %s` allows it", name, name)
-	case t.how != config.ToolAsk:
+	case t.how == config.ToolAlways && t.answered == nil && !(ok && t.denied):
+		return fmt.Errorf("%s asks for each command, and none is waiting", name)
+	case t.how != config.ToolAsk && t.how != config.ToolAlways:
 		return fmt.Errorf("%s is allowed without a question (%s)", name, t.how)
 	}
 	a := no
@@ -209,8 +222,17 @@ func (k *Keeper) approve(name string, ok bool) error {
 // answer applies what the user said. The caller holds k.mu.
 func (k *Keeper) answer(t *tool, a answer) {
 	now := k.h.now()
+	t.small = a == unshown
+	if t.how == config.ToolAlways && a == no { // it is about one command, until there are too many
+		if t.noes++; t.noes < maxNoes {
+			t.unanswered = 0
+			return
+		}
+	}
 	switch a {
+	case unshown:
 	case yes:
+		t.noes = 0
 		if !t.granted {
 			t.since = now
 		}
@@ -232,6 +254,12 @@ func (k *Keeper) permit(name, command string, gone <-chan struct{}) (t *tool, st
 	refuse := func(code int, format string, a ...any) (*tool, <-chan struct{}, *toolwire.Result) {
 		r := toolwire.Refused(code, format, a...)
 		return nil, nil, &r
+	}
+	k.mu.Lock()
+	always := k.tools[name] != nil && k.tools[name].how == config.ToolAlways
+	k.mu.Unlock()
+	if always {
+		return k.permitOne(name, command, gone, refuse)
 	}
 	var asked *tool // the question that this command waited for was about it
 	for {
@@ -258,6 +286,9 @@ func (k *Keeper) permit(name, command string, gone <-chan struct{}) (t *tool, st
 			left := t.awayUntil.Sub(k.h.now())
 			k.mu.Unlock()
 			return refuse(statusAway, "%s needs the user's yes, and the user did not answer. "+notBefore(left)+goOn+" The user can run: isolait approve %s", name, name)
+		case asked == t && t.small:
+			k.mu.Unlock()
+			return refuse(statusAway, "%s needs the user's yes, and their terminal is too small for the question. "+again+" The user can run: isolait approve %s", name, name)
 		case asked == t:
 			k.mu.Unlock()
 			return refuse(statusAway, "%s needs the user's yes, and the user did not answer. "+again+" The user can run: isolait approve %s", name, name)
@@ -274,6 +305,77 @@ func (k *Keeper) permit(name, command string, gone <-chan struct{}) (t *tool, st
 			return refuse(statusAway, "")
 		}
 	}
+}
+
+// permitOne is permit for a tool that asks for each command.
+func (k *Keeper) permitOne(name, command string, gone <-chan struct{}, refuse func(int, string, ...any) (*tool, <-chan struct{}, *toolwire.Result)) (*tool, <-chan struct{}, *toolwire.Result) {
+	select {
+	case k.turn <- struct{}{}:
+	case <-gone:
+		return refuse(statusAway, "")
+	case <-k.over:
+		return refuse(statusAway, "the session is ending")
+	}
+	defer func() { <-k.turn }()
+	k.mu.Lock()
+	t := k.tools[name]
+	switch {
+	case t == nil || k.ended || t.how != config.ToolAlways:
+		k.mu.Unlock()
+		return refuse(statusAway, "%s changed while the command waited; try again", name)
+	case t.denied:
+		k.mu.Unlock()
+		return refuse(statusRefused, "the user refused %s %d times. Do not try again; go on without it, or ask the user to run: isolait approve %s", name, maxNoes, name)
+	case k.h.now().Before(t.awayUntil):
+		left := t.awayUntil.Sub(k.h.now())
+		k.mu.Unlock()
+		return refuse(statusAway, "%s needs the user's yes, and the user did not answer. "+notBefore(left)+goOn, name)
+	}
+	got, stop := make(chan answer, 1), t.stop
+	t.asking = make(chan struct{})
+	t.answered = func(a answer) {
+		select {
+		case got <- a:
+		default:
+		}
+	}
+	k.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), t.def.Answer)
+	defer cancel()
+	shown := make(chan answer, 1)
+	go func() {
+		shown <- k.shown(ctx, attach.Question{Title: "isolait approve " + name, Lines: []string{command}, Ends: []string{"the agent can use " + name + " for this command only"}})
+	}()
+	a := unanswered
+	select {
+	case a = <-got:
+	case a = <-shown:
+	case <-gone:
+	case <-stop:
+	case <-ctx.Done():
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	close(t.asking)
+	t.asking, t.answered = nil, nil
+	select {
+	case <-stop: // changed or turned off meanwhile
+		return refuse(statusRefused, "the user ended the access to %s", name)
+	default:
+	}
+	k.answer(t, a)
+	switch a {
+	case yes:
+		t.granted = false
+		t.runs++
+		k.runs++
+		return t, stop, nil
+	case no:
+		return refuse(statusRefused, "the user refused this command. Do not run it again; go on without it")
+	case unshown:
+		return refuse(statusAway, "%s needs the user's yes, and their terminal is too small for the question. "+again, name)
+	}
+	return refuse(statusAway, "%s needs the user's yes, and the user did not answer. "+again, name)
 }
 
 // question puts one question to the user in the background. The caller holds k.mu.
@@ -293,7 +395,7 @@ func (k *Keeper) question(t *tool, command string) {
 			ctx, cancel := context.WithTimeout(context.Background(), t.def.Answer)
 			shown := make(chan answer, 1)
 			go func() {
-				shown <- k.shown(ctx, attach.Question{Title: "isolait approve " + t.def.Name, Lines: []string{command}})
+				shown <- k.shown(ctx, attach.Question{Title: "isolait approve " + t.def.Name, Lines: []string{command}, Ends: useLines(t.def, t.how, t.def.Name)})
 			}()
 			select {
 			case a = <-got:
@@ -419,7 +521,7 @@ func (k *Keeper) command(r toolwire.Request, files []*os.File, sig <-chan os.Sig
 		k.h.log(e)
 		return res
 	}
-	if w := refused(t.def.Refuse, r.Args); w != "" {
+	if w := refused(t.def.Refuse, r.Args, t.def.Deep); w != "" {
 		return finish("refused", toolwire.Refused(statusRefused, "%s %s is refused in the sandbox, because it can show or change the credential. This is not an error to work around", r.Tool, w))
 	}
 	t, stop, no := k.permit(r.Tool, clean(r.Tool+" "+strings.Join(r.Args, " "), 200), gone)
@@ -454,8 +556,12 @@ func (k *Keeper) command(r toolwire.Request, files []*os.File, sig <-chan os.Sig
 		case <-over:
 		}
 	}()
+	began := k.h.now()
 	res, err := b.run(r, files, sig, end)
 	close(over)
+	if err == nil && (res.Code != 0 || res.Signal != 0) {
+		res.Text += k.missedHosts(t.def, b.refusedHosts(began))
+	}
 	k.mu.Lock()
 	if b.runs--; b.old && b.runs == 0 {
 		go b.close()
@@ -486,7 +592,11 @@ func (k *Keeper) status() daemon.KeeperStatus {
 		t := k.tools[name]
 		s := daemon.ToolStatus{Name: name, How: t.how, Last: t.problem}
 		switch {
-		case t.how != config.ToolAsk || k.unlocked(t):
+		case t.denied && t.how == config.ToolAlways:
+			s.State = "refused by the user"
+		case t.how == config.ToolAlways && t.asking == nil:
+			s.State = "asks for each command"
+		case t.how != config.ToolAsk && t.how != config.ToolAlways || k.unlocked(t):
 			s.State = "unlocked"
 		case t.asking != nil:
 			s.State = "waiting for the user"
@@ -504,7 +614,13 @@ func (k *Keeper) status() daemon.KeeperStatus {
 	case k.requests.noes >= maxNoes:
 		asks = fmt.Sprintf("off: you refused %d", k.requests.noes)
 	}
-	return daemon.KeeperStatus{Tools: out, Requests: asks}
+	known, off := k.h.known()
+	for n, is := range k.off {
+		if is && !slices.Contains(off, n) {
+			off = append(off, n)
+		}
+	}
+	return daemon.KeeperStatus{Tools: out, Requests: asks, Known: known, Off: off}
 }
 
 // end locks everything for good.

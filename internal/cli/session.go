@@ -833,7 +833,9 @@ func writeCmd(d deps, allow bool) *cobra.Command {
 		c, err := daemon.SetWrite(base, id, allow, args[0], "", force)
 		if err == nil && c.Ask != nil {
 			a := c.Ask
-			fmt.Fprintf(w, "%s on the host: %d files added, %d replaced, %d deleted\n", printable(c.Path), a.Added, a.Replaced, a.Deleted)
+			home, _ := os.UserHomeDir()
+			keeps, ends := keeper.WriteGroups(keeper.HostPath(before.Mounts, c.Path, home), a.Added, a.Replaced, a.Deleted)
+			printGroups(w, keeps, ends)
 			for _, x := range a.Sample {
 				fmt.Fprintf(w, "  %s\n", printable(x))
 			}
@@ -844,7 +846,7 @@ func writeCmd(d deps, allow bool) *cobra.Command {
 				fmt.Fprintf(w, "%d pipes, sockets or devices are not copied\n", a.Skipped)
 			}
 			if !yes {
-				if yes, err = ask(cmd, "copy this to the host and let later writes reach it directly?"); err != nil {
+				if yes, err = ask(cmd, "allow this?"); err != nil {
 					return err
 				}
 			}

@@ -67,7 +67,7 @@ func TestSecretToolsFromConfig(t *testing.T) {
 		t.Errorf("order of global, workspace, policy: %v (default %s)", access, def)
 	}
 	k := tools["kubectl"]
-	if k.Idle != 5*time.Minute || k.Max != 8*time.Hour || k.Answer != time.Minute || !slices.Contains(k.Refuse, "--kubeconfig") || !slices.Equal(k.Allow, []string{"cluster.example"}) || !slices.Equal(k.Files, []string{".kube/config"}) {
+	if k.Idle != 5*time.Minute || k.Max != 0 || k.Answer != time.Minute || !slices.Contains(k.Refuse, "--kubeconfig") || !slices.Equal(k.Allow, []string{"cluster.example"}) || !slices.Equal(k.Files, []string{".kube/config"}) {
 		t.Errorf("a change to a shipped tool: %+v", k)
 	}
 	if m := tools["mytool"]; m.Idle != 10*time.Minute || !slices.Contains(m.Hosts, "api.github.com") || m.SecretEnv["MY_TOKEN"] != "pass show mytool" {
@@ -82,13 +82,13 @@ func TestSecretToolsFromConfig(t *testing.T) {
 }
 
 func TestAnUnknownToolCanBeTurnedOff(t *testing.T) {
-	for how, ok := range map[string]bool{"off": true, "ask": false} {
+	for _, how := range []string{"off", "ask"} {
 		r := Result{tiers: []tier{{"x", "x", Layer{ToolAccess: map[string]string{"nope": how}}}}}
 		var err error
 		if r.catalog, err = catalogOf(nil, ""); err != nil {
 			t.Fatal(err)
 		}
-		if _, access, _, err := r.SecretTools(); (err == nil) != ok || len(access) != 0 {
+		if _, access, _, err := r.SecretTools(); err != nil || len(access) != 0 || r.ToolOff("nope") != (how == "off") {
 			t.Errorf("%s: %v %v", how, access, err)
 		}
 	}
@@ -131,7 +131,7 @@ func TestSecretToolMistakesAreNamed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := res.SecretTools(); err == nil || !strings.Contains(err.Error(), "nope") {
-		t.Errorf("access to a tool that does not exist: %v", err)
+	if _, access, _, err := res.SecretTools(); err != nil || len(access) != 0 || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "nope") {
+		t.Errorf("access to a tool that does not exist: %v, %v, %q", access, err, res.Warnings)
 	}
 }

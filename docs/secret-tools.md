@@ -9,8 +9,22 @@ isolait allow tool gh
 the agent can run `gh` in its sandbox, but the token never gets there. The command goes to a second sandbox, which has the
 token, the same project directories and only the tool's own hosts. Its output comes back.
 
-At the first use you are asked. Your yes holds until the tool is unused for 15 minutes, or for 8 hours at most. After that
-the second sandbox ends and the token is forgotten.
+At the first use you are asked. Your yes holds until the session ends; then the second sandbox ends and the token is forgotten.
+
+## How often a tool asks
+
+| Setting | Meaning |
+|---|---|
+| `ask` | once in a session (the default) |
+| `ask-always` | for each command, which the question shows. A no refuses this command; three in a row refuse the tool |
+| `no-ask` | never |
+
+- **For one tool:** `isolait allow tool gh --ask-always`, with `--save` for the project, or `tool_access = { gh = "ask-always" }` in the
+  global config.
+- **For all tools:** `default` in `[tool_rules]`, in the global config. With `no-ask` or `ask-always` the agent gets a known tool that it
+  requests without a question. A new or changed definition always asks.
+- **Until a time:** `idle = "15m"` ends a yes when the tool is not used for that long, `max = "8h"` in any case. They go into `[tool_rules]` or
+  into the definition of a tool.
 
 ## Answering
 
@@ -25,11 +39,29 @@ the second sandbox ends and the token is forgotten.
 isolait only ever asks for a yes. **Never type a password into the session's own terminal:** the agent draws that screen. If
 the token is in a store with a password, such as `pass` or KeePassXC, that store asks in its own window.
 
-## Four treatments
+## When the agent asks for a tool
+
+The agent can request a tool that it needs: `isolait request tool gh`, or with settings for one that isolait does not know. You see the
+whole definition, where it is kept, and the program. A yes writes it to `~/.config/isolait/tools/NAME`, for every project, and allows the
+tool in this session. A no writes nothing.
+
+The question is the only gate: isolait shows what a definition says and does not judge it. Before a yes, look at:
+
+- **The program.** One that runs whatever it is told, such as a shell or `curl`, gives the agent its login.
+- **The hosts.** Each of them can receive the login and what the tool reads in the project. They should belong to the service.
+- **Lines with `runs on this machine`.** These commands run outside of every sandbox, with your rights, now and in later sessions.
+- **The files.** The tool gets copies. If the service replaces the login when the tool renews it, the login on your machine ends; then use a
+  token of its own.
+- **`refuse`.** The commands that print the login should be there.
+
+To take a definition back, delete the file. To turn requests off, set `agent_requests = false`; to keep one tool from being asked for, turn it `off`.
+
+## The treatments
 
 | Treatment | Who has the credential | You are asked | Logged, `refuse` applies |
 |---|---|---|---|
-| `isolait allow tool gh` (`ask`) | the tool's own sandbox | yes | yes |
+| `isolait allow tool gh` (`ask`) | the tool's own sandbox | once | yes |
+| `isolait allow tool gh --ask-always` | the tool's own sandbox | for each command | yes |
 | `isolait allow tool gh --no-ask` | the tool's own sandbox | no | yes |
 | `isolait allow tool gh --direct` | **the agent** | no | no |
 | `isolait deny tool gh` (`off`) | nobody | | |
@@ -48,7 +80,13 @@ The project overrides the global config, and a command overrides both. A reposit
 
 ## Adding a tool
 
-A table in the global config is enough:
+One command is enough. It tries the definition, writes it to `~/.config/isolait/tools/glab` and allows the tool in this session:
+
+```
+isolait allow tool glab 'secret_env = { GITLAB_TOKEN = "pass show work/gitlab" }' 'egress_allow = ["gitlab.example.com"]' 'refuse = ["auth", "config"]'
+```
+
+A key that you name replaces its value; the others stay. You can write the same as a table in the global config, whose keys win:
 
 ```toml
 [secret_tool.glab]
@@ -63,14 +101,14 @@ refuse = ["auth", "config"]
 | `files` | single files below your home that the tool needs, such as `"~/.kube/config"`. They are copied, so changes are lost |
 | `ssh_agent` | `true` gives the tool, and no other, your SSH agent |
 | `egress_allow`, `egress_providers` | what the tool may reach, with the same entries as the keys of that name in [config.md](config.md) |
-| `refuse` | words the tool refuses: a subcommand such as `auth`, or an option such as `--kubeconfig` |
+| `refuse` | words the tool refuses: a subcommand such as `auth`, or an option such as `--kubeconfig`. In your own list a word counts wherever it stands, so `auth` also stops `issue list --label auth` |
 | `idle`, `max`, `answer` | other times for this tool than in `tool_rules` |
 
 A key that you set for `gh`, `kubectl` or `ssh` replaces the shipped value; the others stay. Shipped are:
 
 - `gh`: the token from `gh auth token`; hosts of GitHub; refuses `auth`, `alias`, `extension` and `config`.
 - `kubectl`: a copy of `~/.kube/config`; refuses `config`, `proxy` and `--kubeconfig`. It reaches nothing until you name your
-  cluster: `[secret_tool.kubectl]` with `egress_allow = ["10.0.0.5"]`. A `~/.kube/config` that starts a helper program needs
+  cluster: `isolait allow tool kubectl 'egress_allow = ["10.0.0.5"]'`. A `~/.kube/config` that starts a helper program needs
   that program under `/usr`.
 - `ssh`: your SSH agent and `~/.ssh/known_hosts`; reaches `github.com`. `git` uses it, so `git push` over ssh works. Your
   `~/.ssh/config` is not copied.

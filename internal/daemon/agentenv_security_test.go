@@ -18,7 +18,7 @@ func TestAgentEnvironmentInASession(t *testing.T) {
 echo "claude=$(cat /etc/claude-code/CLAUDE.md | head -1)"; echo "open=$(cat /etc/opencode/opencode.json)"; echo "home=$(find ~ -newer /proc/1 -name '*.md' | wc -l)"
 for f in /isolait/env/policy.json /isolait/env/new /etc/claude-code/CLAUDE.md /etc/claude-code/managed-settings.json /etc/opencode/opencode.json /etc/opencode/new; do ( : > $f ) 2>/dev/null && echo "wrote $f"; done
 rm -f /isolait/env/README 2>/dev/null && echo "wrote README"; mv /isolait/env /isolait/x 2>/dev/null && echo "wrote dir"; mv /etc/claude-code /etc/x 2>/dev/null && echo "wrote notes"; true`)
-	for key, want := range map[string]string{"vars": "1 " + spec.ID + " /isolait/env", "files": "AGENTS.md README denied.json policy.json", "which": "/isolait/bin/isolait",
+	for key, want := range map[string]string{"vars": "1 " + spec.ID + " /isolait/env", "files": "AGENTS.md README REQUESTS.md denied.json policy.json", "which": "/isolait/bin/isolait",
 		"claude": "# You are in an isolait sandbox", "home": "0"} {
 		if got := strings.TrimSpace(line(out, key)); got != want {
 			t.Errorf("%s = %q, want %q", key, got, want)
@@ -65,7 +65,7 @@ rm -f /isolait/env/README 2>/dev/null && echo "wrote README"; mv /isolait/env /i
 
 func TestAgentNotesOff(t *testing.T) {
 	_, _, run := hotSession(t, func(s *Spec) { s.NoAgentNotes = true })
-	if out := run(`ls -d /etc/claude-code /etc/opencode 2>/dev/null; echo "env=$(ls /isolait/env | wc -l)"`); strings.Contains(out, "/etc/") || line(out, "env") != "4" {
+	if out := run(`ls -d /etc/claude-code /etc/opencode 2>/dev/null; echo "env=$(ls /isolait/env | wc -l)"`); strings.Contains(out, "/etc/") || line(out, "env") != "5" {
 		t.Errorf("%s", out)
 	}
 }

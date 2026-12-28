@@ -37,7 +37,10 @@ type Hooks struct {
 	Changed    func()                             // a request was granted
 	Saved      func(kind, target string) []string // how the saved settings would differ with --save
 	SavedMount func(config.Mount) []string
+	SavedIn    string // the file of the saved settings
 	Mount      func(m config.Mount, same string) (daemon.MountInfo, error)
+	Tool       func(name string, settings []string, how string) (ToolWish, error) // how it is allowed now, or ""
+	Known      func() (names, off []string)                                       // the tools with a definition, and those that the settings turn off
 }
 
 // machine is the real host.
@@ -54,7 +57,10 @@ func (m *machine) changed() { m.hooks.Changed() }
 
 func (m *machine) now() time.Time { return time.Now().Round(0) } // the wall clock: a night asleep counts
 
-func (m *machine) secret(t config.SecretTool) ([]string, error) {
+func (m *machine) secret(t config.SecretTool) ([]string, error) { return Secret(t) }
+
+// Secret runs the commands that print a tool's secrets.
+func Secret(t config.SecretTool) ([]string, error) {
 	env := []string{}
 	for _, v := range slices.Sorted(maps.Keys(t.SecretEnv)) {
 		argv := strings.Fields(t.SecretEnv[v])
