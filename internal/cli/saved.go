@@ -50,7 +50,7 @@ func openedNow(st daemon.Status) opened {
 	o := opened{Level: st.Egress.Level, Deny: st.Egress.Deny, Ports: st.Ports, Open: st.Guard.Opened, Tools: map[string]string{}}
 	o.Allow = without(st.Egress.Allow, st.Egress.Lent)
 	for _, m := range st.Mounts {
-		if m.Src == st.Workdir {
+		if m.Path == "/workspaces/"+mounts.NameFor(st.Workdir) {
 			continue
 		}
 		c := config.Mount{Path: m.Src, RO: m.Mode == "ro"}

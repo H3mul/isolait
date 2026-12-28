@@ -42,6 +42,11 @@ func TestList(t *testing.T) {
 		t.Error("drawn where it does not fit")
 	}
 	key := func(s string) bool { return l.feed([]byte(s), time.Now()) }
+	l.since = time.Now()
+	if key("\r") || l.chosen != -1 {
+		t.Error("Enter from before chose a session")
+	}
+	l.since = time.Time{}
 	if key("\x1b[B") || key("\r") || l.chosen != -1 {
 		t.Error("a session that cannot be started was chosen")
 	}

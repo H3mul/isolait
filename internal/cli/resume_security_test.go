@@ -106,6 +106,7 @@ func TestResumeBringsBackWhatChanged(t *testing.T) {
 	user := e.onPTY("resume", "sh")
 	user.waitFor("> " + sid)
 	user.waitFor("egress internet, - egress no.example")
+	time.Sleep(700 * time.Millisecond) // sooner, Enter is taken for one from before
 	user.type_("\r")
 	user.waitFor("+ tool mytool: no-ask")
 	for _, w := range []string{"+ egress internet", "- egress no.example", "+ port 40100", "+ mount ", "+ write build", "- write run.sh", "- write /workspaces/lib/run.sh"} {
@@ -231,6 +232,26 @@ func TestResumeWithOtherSettings(t *testing.T) {
 	}
 	if st := e.status(sid); len(st.Ports) != 1 || st.Ports[0] != 40102 {
 		t.Errorf("ports %v, want what the settings say now without what the session closed", st.Ports)
+	}
+	e.must("stop", sid)
+
+	// a folder that the settings name by a symlink stays closed too
+	os.Mkdir(e.at("lib"), 0o755)
+	os.Symlink(e.at("lib"), e.at("lib-link"))
+	b, _ = os.ReadFile(cfg)
+	os.WriteFile(cfg, append([]byte("mounts = [{ path = \""+e.at("lib-link")+"\" }]\n"), b...), 0o600)
+	sid = start()
+	if n := len(e.status(sid).Mounts); n != 2 {
+		t.Fatalf("%d mounts", n)
+	}
+	e.must("stop", sid)
+	if out := e.must("resume", "--sid", sid, "-d", "sh"); strings.Contains(out, "differs from") {
+		t.Errorf("nothing was changed: %s", out)
+	}
+	e.must("unmount", "lib-link", "--sid", sid)
+	e.must("stop", sid)
+	if out := e.must("resume", "--sid", sid, "-d", "sh"); !strings.Contains(out, "- mount ") || len(e.status(sid).Mounts) != 1 {
+		t.Errorf("a closed folder came back: %s", out)
 	}
 	e.must("stop", sid)
 

@@ -66,6 +66,24 @@ func TestChangesComeBackAtEachResume(t *testing.T) {
 	}
 }
 
+// A folder that the settings name by a symlink, or with its own name, is the one that the session has.
+func TestMountsAreComparedAsTheyAreMounted(t *testing.T) {
+	dir := t.TempDir()
+	lib, link, file := dir+"/lib", dir+"/link", dir+"/file"
+	os.Mkdir(lib, 0o755)
+	os.Symlink(lib, link)
+	os.WriteFile(file, nil, 0o644)
+	o := openedBy(config.Config{Mounts: []config.Mount{{Path: link}, {Path: lib, As: "lib"}, {Path: file}, {Path: dir + "/gone", As: "x"}}}, config.EgressConfig{}, nil, "/x/api")
+	want := []config.Mount{{Path: lib, As: "link"}, {Path: lib}, {Path: file, RO: true}, {Path: dir + "/gone", As: "x"}}
+	if !slices.Equal(o.Mounts, want) {
+		t.Errorf("%+v", o.Mounts)
+	}
+	closed := again(opened{Mounts: want[:1]}, opened{}, opened{Mounts: want[:1]})
+	if len(closed.Mounts) != 0 {
+		t.Errorf("came back: %+v", closed.Mounts)
+	}
+}
+
 func TestLevelOfAResumedSession(t *testing.T) {
 	for _, c := range [][4]string{ // at the start, at the end, in the settings now, wanted
 		{"tool", "internet", "tool", "internet"}, {"safe", "internet", "tool", "internet"}, {"tool", "safe", "internet", "internet"},

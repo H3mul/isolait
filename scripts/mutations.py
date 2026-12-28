@@ -686,6 +686,8 @@ M = [
      './internal/cli', 'TestResumeAfterACrash', True, 180),
     ('M334', 'internal/cli/resume.go', 'h.Guard, h.Open, h.Shut = in(now.Guard)', 'h.Guard, h.Open, h.Shut = in(nil)',
      './internal/cli', 'TestResumeBringsBackWhatChanged', True, 180),
+    ('M336', 'internal/cli/resume.go', 'm.Path = real\n', '_ = real\n',
+     './internal/cli', 'TestMountsAreComparedAsTheyAreMounted', False, 60),
     ('M335', 'internal/cli/resume.go', 'return nothingStarted(cmd)\n\t\t}\n\t\tif err != nil {', 'return nil\n\t\t}\n\t\tif err != nil {',
      './internal/cli', 'TestResumeBringsBackWhatChanged', True, 180),
 ]

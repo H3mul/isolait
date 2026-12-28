@@ -231,7 +231,10 @@ func ago(d time.Duration) string {
 
 // openedBy is what settings open, in the form of openedNow.
 func openedBy(c config.Config, eg config.EgressConfig, access map[string]string, workdir string) opened {
-	o := opened{Level: cmp.Or(eg.Level, string(netd.DefaultLevel)), Allow: eg.Allow, Deny: eg.Deny, Ports: c.Ports, Mounts: c.Mounts, Tools: map[string]string{}}
+	o := opened{Level: cmp.Or(eg.Level, string(netd.DefaultLevel)), Allow: eg.Allow, Deny: eg.Deny, Ports: c.Ports, Tools: map[string]string{}}
+	for _, m := range c.Mounts {
+		o.Mounts = append(o.Mounts, asMounted(m))
+	}
 	for _, g := range c.GuardOpen {
 		o.Open = append(o.Open, path.Join("/workspaces", mounts.NameFor(workdir), g))
 	}
@@ -241,6 +244,21 @@ func openedBy(c config.Config, eg config.EgressConfig, access map[string]string,
 		}
 	}
 	return o
+}
+
+// asMounted is m as a session has it: by its real path, with the name that this one does not give, and a file read-only.
+func asMounted(m config.Mount) config.Mount {
+	name := cmp.Or(m.As, mounts.NameFor(m.Path))
+	if real, err := filepath.EvalSymlinks(m.Path); err == nil {
+		m.Path = real
+	}
+	if m.As = name; name == mounts.NameFor(m.Path) {
+		m.As = ""
+	}
+	if fi, err := os.Stat(m.Path); err == nil && !fi.IsDir() {
+		m.RO = true
+	}
+	return m
 }
 
 // again puts what changed between from and to on top of base. What base denies stays denied.

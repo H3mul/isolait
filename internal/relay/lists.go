@@ -28,7 +28,7 @@ type notice struct {
 	most  int // the last top that makes sense
 }
 
-// noticeGuard is how long a notice ignores keys: they were typed before it appeared.
+// noticeGuard is how long a notice ignores keys, and a list Enter: they were typed before it appeared.
 const noticeGuard = 500 * time.Millisecond
 
 func (n *notice) box(cols, rows int) []string {
@@ -93,6 +93,7 @@ type list struct {
 	names  []string // of the columns
 	rows   []Row
 	filter string
+	since  time.Time
 	at     int // of the rows that match
 	chosen int // of all rows; -1: none
 	quit   bool
@@ -163,7 +164,7 @@ func (l *list) box(cols, rows int) []string {
 	return boxLines(l.head, text+"\n\n"+dimStyle.Render(ansi.Truncate(hint, inner, "…")), cols)
 }
 
-func (l *list) feed(b []byte, _ time.Time) (done bool) {
+func (l *list) feed(b []byte, now time.Time) (done bool) {
 	for len(b) > 0 {
 		k, size := nextKey(b)
 		switch {
@@ -176,6 +177,7 @@ func (l *list) feed(b []byte, _ time.Time) (done bool) {
 		case k == keyEscape:
 			l.quit = true
 			return true
+		case k == keyEnter && now.Sub(l.since) < noticeGuard:
 		case k == keyEnter:
 			if m := l.match(); l.at < len(m) && !l.rows[m[l.at]].Off {
 				l.chosen = m[l.at]
@@ -198,7 +200,8 @@ func (l *list) feed(b []byte, _ time.Time) (done bool) {
 
 // PickHere lets the user choose one of rows and returns its index. Escape and Ctrl-C give ErrNoAnswer.
 func PickHere(tty *os.File, head string, names []string, rows []Row) (int, error) {
-	l := &list{head: head, names: names, rows: rows, chosen: -1}
+	unix.IoctlSetInt(int(tty.Fd()), unix.TCFLSH, unix.TCIFLUSH) // what was typed before it appeared
+	l := &list{head: head, names: names, rows: rows, chosen: -1, since: time.Now()}
 	err := onScreen(tty, func(cols, rows int) ([]string, error) {
 		b := l.box(cols, rows)
 		if b == nil {
