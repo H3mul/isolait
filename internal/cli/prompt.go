@@ -55,6 +55,9 @@ func historyFile(file string) string { return strings.TrimSuffix(file, ".json") 
 
 // promptHistory returns the commands of the leader prompt in the session of the record, the last one at the end.
 func promptHistory(record string) (out []string) {
+	if record == "" { // the name would be one in the current directory, where the agent can write
+		return nil
+	}
 	b, _ := os.ReadFile(historyFile(record))
 	for _, l := range strings.Split(string(b), "\n") {
 		if l != "" && (len(out) == 0 || out[len(out)-1] != l) {
@@ -72,6 +75,9 @@ func remembering(record string, run func(string) string) func(string) string {
 			if f, err := os.OpenFile(historyFile(record), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
 				f.WriteString(strings.TrimSpace(line) + "\n")
 				f.Close()
+			}
+			if _, err := os.Stat(record); err != nil { // the session ended in between
+				os.Remove(historyFile(record))
 			}
 		}
 		return run(line)

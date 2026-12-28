@@ -708,6 +708,8 @@ M = [
      './internal/cli', 'TestTheHistoryOfThePrompt', False, 60),
     ('M346', 'internal/cli/prompt.go', 'if _, err := os.Stat(record); err == nil {', 'if true {',
      './internal/cli', 'TestTheHistoryOfThePrompt', False, 60),
+    ('M347', 'internal/cli/prompt.go', 'if record == "" {', 'if false {',
+     './internal/cli', 'TestTheHistoryOfThePrompt', False, 60),
     ('M335', 'internal/cli/resume.go', 'return nothingStarted(cmd)\n\t\t}\n\t\tif err != nil {', 'return nil\n\t\t}\n\t\tif err != nil {',
      './internal/cli', 'TestResumeBringsBackWhatChanged', True, 180),
 ]

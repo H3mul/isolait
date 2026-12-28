@@ -282,7 +282,18 @@ func TestTheHistoryOfThePrompt(t *testing.T) {
 	gone("a throwaway session", c)
 	say(c, "late")
 	gone("a command after the end", c)
+	e := note("a-0004", changes{})
+	say(e, "list")
+	if out, err := run(t, d, "workspace", "forget", wd, "--yes"); err != nil {
+		t.Error(out, err)
+	}
+	gone("a forgotten project", e)
+	t.Chdir(t.TempDir())
+	os.WriteFile(".history", []byte("from the agent\n"), 0o600)
 	say("", "status") // a session without a record
+	if b, _ := os.ReadFile(".history"); string(b) != "from the agent\n" {
+		t.Errorf("a file of the project was changed: %q", b)
+	}
 	if got := promptHistory(""); got != nil {
 		t.Errorf("%q", got)
 	}

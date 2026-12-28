@@ -57,6 +57,7 @@ func newEditor(past ...string) editor {
 	in.KeyMap.NextSuggestion = bind.NewBinding(bind.WithKeys("up", "ctrl+p"))   // the first one is the lowest in the list
 	in.KeyMap.PrevSuggestion = bind.NewBinding(bind.WithKeys("down", "ctrl+n")) //
 	in.Focus()
+	past = slices.DeleteFunc(slices.Clone(past), func(l string) bool { return plain(l) != l })
 	return editor{in: in, past: past, at: len(past)}
 }
 

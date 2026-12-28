@@ -271,9 +271,9 @@ func TestPastCommands(t *testing.T) {
 	for keys, want := range map[string]string{
 		up: "status", up + up: "list", up + up + up + up: "allow port 1", up + up + down: "status", up + down: "", down: "", up + down + up: "status",
 		"  " + up: "status", "st" + up: "st", up + "x": "statusx", up + "\x7f" + up: "statu", up + "\x15" + up: "status", up + "\x1b[D" + up: "list",
-		up + up + "\x1bOB": "status", up + "\t": "status",
+		up + up + "\x1bOB": "status", up + "\t": "status", up + "\x10": "list", up + up + "\x0e": "status", up + "\x1b[200~ x\x1b[201~" + up: "status x",
 	} {
-		e := newEditor("allow port 1", "list", "status")
+		e := newEditor("allow port 1", "list", "bad\x1b[2J", "status")
 		e.feed([]byte(keys))
 		if e.text() != want {
 			t.Errorf("%q: %q, want %q", keys, e.text(), want)
