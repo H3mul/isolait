@@ -5,6 +5,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/H3mul/isolait/internal/agentenv"
 	"github.com/H3mul/isolait/internal/daemon"
@@ -15,7 +16,7 @@ import (
 const maxHosts = 64
 
 // lookHosts is look for host names: all that `isolait allow egress host:` takes, in one question.
-func (m *machine) lookHosts(p agentenv.Policy, names []string) (*change, toolwire.Result) {
+func (m *machine) lookHosts(p agentenv.Policy, names []string, d time.Duration) (*change, toolwire.Result) {
 	base, err := m.workspaces()
 	if err != nil {
 		return nil, toolwire.Refused(1, "the session did not answer; try again")
@@ -38,7 +39,11 @@ func (m *machine) lookHosts(p agentenv.Policy, names []string) (*change, toolwir
 			return *late
 		}
 		if err := openAll(func(verb, name string) error {
-			_, err := daemon.EgressChange(m.base, m.id, verb, "host:"+name)
+			var limit time.Duration
+			if verb == "allow" {
+				limit = d
+			}
+			_, err := daemon.EgressFor(m.base, m.id, verb, "host:"+name, limit)
 			return err
 		}, now.Allowed, open); err != nil {
 			return m.failed(c, err)
@@ -72,7 +77,7 @@ func (m *machine) networkSince(then agentenv.Egress) (agentenv.Egress, *toolwire
 }
 
 func changedSince(then, now agentenv.Egress) bool {
-	return then.Level != now.Level || !slices.Equal(then.Denied, now.Denied)
+	return then.Edits != now.Edits // not the level: the end of a time is no change by the user
 }
 
 // hostsToOpen are the names that are not open yet, or nil and the answer when there is nothing to ask.
@@ -81,6 +86,7 @@ func hostsToOpen(p agentenv.Policy, wildOK, names []string) ([]string, toolwire.
 		return nil, toolwire.Refused(1, "at most %d hosts at once; for more, ask for egress internet", maxHosts)
 	}
 	var open []string
+	why := "the network policy allows it"
 	for _, n := range names {
 		if n != clean(n, 1000) {
 			return nil, toolwire.Refused(1, "that is not a name that can be shown to the user")
@@ -102,6 +108,9 @@ func hostsToOpen(p agentenv.Policy, wildOK, names []string) ([]string, toolwire.
 		case err != nil:
 			return nil, toolwire.Refused(1, "%v", err)
 		case a.Granted:
+			if strings.Contains(a.Why, "until") {
+				why = a.Why
+			}
 		case a.Fix == "":
 			return nil, toolwire.Refused(1, "%s cannot be requested: %s. No command would grant it", a.Target, a.Why)
 		case !isName:
@@ -111,7 +120,7 @@ func hostsToOpen(p agentenv.Policy, wildOK, names []string) ([]string, toolwire.
 		}
 	}
 	if len(open) == 0 {
-		return nil, toolwire.Result{Text: "granted already: the network policy allows it"}
+		return nil, toolwire.Result{Text: "granted already: " + why}
 	}
 	return open, toolwire.Result{}
 }
@@ -138,15 +147,27 @@ func openAll(change func(verb, name string) error, already, names []string) erro
 	for _, n := range names {
 		if err := change("allow", n); err != nil { // it is open all the same, and closes with the session
 			fmt.Fprintf(os.Stderr, "%s is open, and not noted as allowed: %v\n", n, err)
+			mine = slices.DeleteFunc(slices.Clone(mine), func(m string) bool { return m == n })
+		}
+	}
+	for _, n := range mine { // allowed for a time, a host would else stay lent after it
+		if err := change("revoke", n); err != nil {
+			fmt.Fprintf(os.Stderr, "%s stays open until the session ends: %v\n", n, err)
 		}
 	}
 	return nil
 }
 
 // lookLevel is look for a wider network.
-func (m *machine) lookLevel(egress agentenv.Egress, want string) (*change, toolwire.Result) {
+func (m *machine) lookLevel(p agentenv.Policy, want string, d time.Duration) (*change, toolwire.Result) {
+	egress := p.Egress
 	c, r := levelChange(egress.Level, want)
 	if c == nil {
+		for _, t := range p.Timed {
+			if t.Kind == "egress" && r.Code == 0 {
+				r.Text += ", " + t.When(m.now())
+			}
+		}
 		return nil, r
 	}
 	c.saved = m.hooks.Saved("egress", want)
@@ -154,7 +175,7 @@ func (m *machine) lookLevel(egress agentenv.Egress, want string) (*change, toolw
 		if _, late := m.networkSince(egress); late != nil {
 			return *late
 		}
-		if _, err := daemon.EgressChange(m.base, m.id, "allow", want); err != nil {
+		if _, err := daemon.EgressFor(m.base, m.id, "allow", want, d); err != nil {
 			return m.failed(c, err)
 		}
 		return toolwire.Result{Text: "granted: the network level is " + want + " now"}

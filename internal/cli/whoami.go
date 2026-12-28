@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/H3mul/isolait/internal/agentenv"
 	"github.com/H3mul/isolait/internal/daemon"
@@ -81,6 +82,9 @@ func whoamiCmd(d deps) *cobra.Command {
 			row("network", "level "+p.Egress.Level)
 			row("  allowed", orNone(p.Egress.Allowed))
 			row("  denied", orNone(p.Egress.Denied))
+			for _, t := range p.Timed {
+				row("for a time", timedLine(t, time.Now()))
+			}
 			for _, t := range p.Tools {
 				row("tool", t.Name+" ("+t.How+", "+t.State+")")
 			}

@@ -63,6 +63,7 @@ type sessionState struct {
 	envNames []string
 	egress   EgressStatus                      // the policy as the engine was last told, and the changes since start
 	refusals func(count string) []netd.Refusal // "" is as many as a status shows
+	limits   limits
 }
 
 func (s *sessionState) status() Status {
@@ -81,6 +82,7 @@ func (s *sessionState) status() Status {
 	st.Egress.Allow = append([]string{}, s.egress.Allow...)
 	st.Egress.Deny = append([]string{}, s.egress.Deny...)
 	st.Ports = s.ports()
+	st.Timed = append(slices.Clone(s.limits.on), keeper.Timed...)
 	st.NetPID = s.netPID()
 	if s.spec.LimitsNote != "" {
 		st.Limits = LimitsStatus{Reason: s.spec.LimitsNote}
@@ -318,6 +320,8 @@ func Run(spec Spec) error {
 	hm.box = box
 	changed, stopAbout := st.describe(about)
 	defer stopAbout()
+	stopTime := sync.OnceFunc(st.keepTime(engine.command, hm, changed))
+	defer stopTime()
 	if spec.RogueMount {
 		hm.beforeVerify = func() {
 			os.Mkdir(filepath.Join(stage, "rogue"), 0o755)
@@ -386,34 +390,56 @@ func Run(spec Spec) error {
 			}
 			st.mu.Lock()
 			defer st.mu.Unlock()
-			return "unmounted", hm.Remove(r.Args[0], r.Args[1] == "force")
+			err := hm.Remove(r.Args[0], r.Args[1] == "force")
+			if err == nil { // nothing is left to close
+				st.limits.on = slices.DeleteFunc(st.limits.on, func(t agentenv.Timed) bool {
+					return t.Kind == "write" && strings.HasPrefix(t.Target, sandbox.Workspaces+"/"+r.Args[0]+"/")
+				})
+			}
+			return "unmounted", err
 		case "allow-write", "deny-write": // args: a path in the sandbox, or relative to the starting directory
-			// and, for a held folder, the plan the user agreed to and "force"
-			if len(r.Args) != 3 {
-				return nil, fmt.Errorf("%s needs a path, a plan and a mode", r.Op)
+			// and, for a held folder, the plan the user agreed to and "force"; then how long
+			if len(r.Args) != 4 {
+				return nil, fmt.Errorf("%s needs a path, a plan, a mode and a time", r.Op)
+			}
+			d, err := time.ParseDuration(r.Args[3])
+			if err != nil {
+				return nil, err
 			}
 			st.mu.Lock()
 			defer st.mu.Unlock()
 			if r.Op == "allow-write" {
-				return hm.OpenWrite(r.Args[0], r.Args[1], r.Args[2] == "force")
+				return st.openWriteFor(hm, r.Args[0], r.Args[1], r.Args[2] == "force", d)
 			}
-			return hm.CloseWrite(r.Args[0], r.Args[2] == "force")
+			c, err := hm.CloseWrite(r.Args[0], r.Args[2] == "force")
+			if err == nil {
+				st.limits.drop("write", c.Path)
+			}
+			return c, err
 		case "egress-learn": // the learn-mode recording
 			return engine.learned()
-		case "egress": // args: "allow" or "deny", then a level, host:NAME or cidr:RANGE
+		case "egress": // args: "allow" or "deny", then a level, host:NAME or cidr:RANGE, then how long
+			if len(r.Args) != 3 {
+				return nil, fmt.Errorf("egress needs allow or deny, an argument and a time")
+			}
+			d, err := time.ParseDuration(r.Args[2])
+			if err != nil {
+				return nil, err
+			}
+			st.mu.Lock()
+			defer st.mu.Unlock()
+			return st.egressFor(engine.command, spec.ID, r.Args[0], r.Args[1], d)
+		case "allow-ports", "deny-ports": // args: the port or range, then how long
 			if len(r.Args) != 2 {
-				return nil, fmt.Errorf("egress needs allow or deny and an argument")
+				return nil, fmt.Errorf("%s needs a port or range and a time", r.Op)
+			}
+			d, err := time.ParseDuration(r.Args[1])
+			if err != nil {
+				return nil, err
 			}
 			st.mu.Lock()
 			defer st.mu.Unlock()
-			return st.changeEgress(engine.command, spec.ID, r.Args[0], r.Args[1])
-		case "allow-ports", "deny-ports": // args: the port or range
-			if len(r.Args) != 1 {
-				return nil, fmt.Errorf("%s needs a port or range", r.Op)
-			}
-			st.mu.Lock()
-			defer st.mu.Unlock()
-			return portOp(engine, r.Op == "allow-ports", r.Args[0])
+			return st.portsFor(engine, r.Op == "allow-ports", r.Args[0], d)
 		case "ask", "ask-end", "ask-open", "ask-answer":
 			return tm.questionOp(r)
 		case "wait-startup":
@@ -450,6 +476,7 @@ func Run(spec Spec) error {
 		ctl.Call(KeeperPath(spec.RuntimeBase, spec.ID), ctl.Request{Op: "stop"})
 	}
 	srv.Close()
+	stopTime()
 	stopAbout()
 	hm.close()
 	syscall.Unmount(stage, syscall.MNT_DETACH) // lazy: takes the workspace and mask mounts below it along

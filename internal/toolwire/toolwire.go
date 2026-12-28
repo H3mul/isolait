@@ -33,6 +33,8 @@ type Ask struct {
 	Target string `json:"target"`
 	RW     bool   `json:"rw,omitempty"` // mount: writable
 
+	For time.Duration `json:"for,omitempty"` // how long; 0: not said
+
 	Settings []string `json:"settings,omitempty"` // tool: KEY = VALUE each, for its definition; host: further names
 }
 

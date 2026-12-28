@@ -43,6 +43,14 @@
   anyone can publish, such as `someone.github.io`; the question says so.
 - Agents are told that a web search or web fetch that fails is most likely stopped by the network policy, and what to ask for.
 
+### Feature: allow something for a time
+
+- **`isolait allow egress|port|write|tool ... --for 15m`** ends by itself, and what held before holds again (README, "Changing a running
+  session"). Without `--for` nothing changes: a grant holds until the session ends.
+- **Behaviour change: a wider network that the agent asks for ends after 15 minutes,** or after the time that it names with
+  `isolait request egress internet --for 1h`. The question shows the time. `--for` works for the other requests too, except mounts.
+- `isolait status`, `whoami` and `whoami check` show the time that is left; the agent is told when a time is over.
+
 ### Feature: resume a session
 
 - **`isolait resume [agent [args...]]`** starts an ended session again, in its own directory and with the settings it had: choose from the

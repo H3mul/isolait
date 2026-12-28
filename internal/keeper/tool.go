@@ -216,6 +216,9 @@ func (k *Keeper) toolAlready(c *change) *toolwire.Result {
 		r = toolwire.Refused(statusRefused, "the user refused %s. Do not ask again; go on without it", name)
 	case t != nil && c.tool.Draft == nil:
 		r = toolwire.Result{Text: "granted already: run " + name + " as usual; the user may be asked first"}
+		if !t.limit.until.IsZero() {
+			r.Text += ". It is allowed " + agentenv.Timed{Until: t.limit.until}.When(k.h.now())
+		}
 	default:
 		return nil
 	}
@@ -252,7 +255,7 @@ func (k *Keeper) grantTool(c *change) toolwire.Result {
 			return fail("its definition could not be written", err)
 		}
 	}
-	if _, err := k.setIf(w.Tool, w.How, c.round); errors.Is(err, errChanged) && w.Draft == nil {
+	if _, err := k.allowFor(w.Tool, w.How, c.limit, c.round); errors.Is(err, errChanged) && w.Draft == nil {
 		return changed
 	} else if err != nil {
 		fmt.Fprintf(os.Stderr, "%s was approved and failed: %v\n", c.name, err)

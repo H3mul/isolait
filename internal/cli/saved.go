@@ -48,7 +48,9 @@ type changes struct {
 
 func openedNow(st daemon.Status) opened {
 	o := opened{Level: st.Egress.Level, Deny: st.Egress.Deny, Ports: st.Ports, Open: st.Guard.Opened, Tools: map[string]string{}}
-	o.Allow = without(st.Egress.Allow, st.Egress.Lent)
+	o.Allow = without(st.Egress.Allow, st.Egress.Lent, timedTargets(st, "host"))
+	o.Open = without(o.Open, timedTargets(st, "write"))
+	o.Ports = slices.DeleteFunc(slices.Clone(o.Ports), func(p int) bool { return slices.Contains(timedTargets(st, "port"), fmt.Sprint(p)) })
 	for _, m := range st.Mounts {
 		if m.Path == "/workspaces/"+mounts.NameFor(st.Workdir) {
 			continue
@@ -61,6 +63,16 @@ func openedNow(st daemon.Status) opened {
 	}
 	for _, t := range st.Tools {
 		o.Tools[t.Name] = t.How
+	}
+	for _, t := range st.Timed { // what held before: a grant for a time is not kept
+		switch {
+		case t.Kind == "egress":
+			o.Level = t.Was
+		case t.Kind == "tool" && t.Was == "":
+			delete(o.Tools, t.Target)
+		case t.Kind == "tool":
+			o.Tools[t.Target] = t.Was
+		}
 	}
 	return o
 }

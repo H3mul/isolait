@@ -62,13 +62,13 @@ func TestOpenAllOrNone(t *testing.T) {
 	if err := openAll(change("lend c"), nil, []string{"a", "b", "c"}); err == nil || !slices.Equal(sent, []string{"lend a", "lend b", "lend c", "revoke a", "revoke b"}) {
 		t.Errorf("%v %q", err, sent)
 	}
-	if err := openAll(change(""), nil, []string{"a", "b"}); err != nil || !slices.Equal(sent, []string{"lend a", "lend b", "allow a", "allow b"}) {
+	if err := openAll(change(""), nil, []string{"a", "b"}); err != nil || !slices.Equal(sent, []string{"lend a", "lend b", "allow a", "allow b", "revoke a", "revoke b"}) {
 		t.Errorf("%v %q", err, sent)
 	}
 	if err := openAll(change("lend c"), []string{"a"}, []string{"a", "b", "c"}); err == nil || !slices.Equal(sent, []string{"lend b", "lend c", "revoke b"}) {
 		t.Errorf("a host that a tool opened: %v %q", err, sent)
 	}
-	if err := openAll(change(""), []string{"a"}, []string{"a", "b"}); err != nil || !slices.Equal(sent, []string{"lend b", "allow a", "allow b"}) {
+	if err := openAll(change(""), []string{"a"}, []string{"a", "b"}); err != nil || !slices.Equal(sent, []string{"lend b", "allow a", "allow b", "revoke b"}) {
 		t.Errorf("%v %q", err, sent)
 	}
 }

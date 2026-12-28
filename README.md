@@ -159,7 +159,13 @@ isolait allow port 3000 --save
 isolait workspace saved              # what is saved for this project; --clear drops it
 ```
 
-What you changed without `--save` is listed when the session ends, as lines for `isolait workspace edit`. More:
+With `--for` an `allow` ends by itself:
+
+```sh
+isolait allow egress internet --for 15m   # then the level from before holds again
+```
+
+What you changed without `--save` or `--for` is listed when the session ends, as lines for `isolait workspace edit`. More:
 [docs/config.md](docs/config.md#saving-a-change-of-a-running-session).
 
 ### Resuming a session
@@ -314,7 +320,7 @@ The agent can ask you directly for these things, and its command waits for your 
 ```
 isolait request port 3000                   # a port of your machine
 isolait request host docs.example.com       # a host name or web address; several are one question
-isolait request egress internet             # every public address, for research on the web; or safe
+isolait request egress internet             # every public address, for 15 minutes; or safe; --for 1h for another time
 isolait request write dist                  # a folder that is held in the sandbox, such as build output
 isolait request mount ~/dev/shared-lib      # a file or folder of your machine, read-only; --rw for a writable folder
 isolait request tool gh                     # a program that needs your login, without giving the login away
@@ -343,6 +349,9 @@ agent's control, as if you had typed the command. What is below `ephemeral` ends
 files that are let out, or the definition of a tool. The lines below `only with --save` are not applied: they show what would keep
 the change for later sessions.
 
+A request for a network level always ends by itself, after 15 minutes when the agent does not say how long; the question shows the
+time. The agent can also ask for a port, hosts, a held folder or a tool with `--for`, but not for a mount.
+
 **For the first 5 seconds the question ignores every key**, and what you type goes nowhere. Then `n`, `1` or Escape denies and `y`
 or `2` allows, when nothing else is typed for half a second before and after it. The arrow keys with Enter work too. Without
 an attached terminal, `isolait approve request` shows the question in another one (`--no` denies).
@@ -355,7 +364,7 @@ an attached terminal, `isolait approve request` shows the question in another on
 | Allow, but it failed | 1 | that it failed |
 
 What an allowed port, host or folder gives: a port lets the agent use whatever answers there, as you can. A host can receive data,
-and at `egress internet` that is every public address, until the session ends or you type `isolait deny egress internet`. On some hosts
+and at `egress internet` that is every public address, until the time is over or you type `isolait deny egress internet`. On some hosts
 anyone can publish, such as `someone.github.io`; the question says so.
 A folder that is let out (`write`) is on your disk at once, and your own tools may run what is in it.
 
@@ -728,6 +737,21 @@ A change applies to the next connection and the next DNS answer. A narrowing als
 policy no longer permits. Each change is logged with the session, and `isolait status` lists the current policy and the
 changes since the session started. The agent inside the sandbox cannot run these commands: the control channel is
 outside it.
+
+**For a time.** `--for` takes a time from `1s` to `168h` (7 days) and works on `allow egress`, `port`, `write` and `tool`, not
+together with `--save`:
+
+```sh
+isolait allow egress internet --for 15m
+isolait allow port 3000 --for 1h
+isolait allow tool gh --no-ask --for 30m
+```
+
+At the end what held before holds again: the level, the closed port, the folder held in the sandbox, the tool as it was. Open
+connections that are then not allowed are closed; those of the agent to its provider go on. The same command again sets a new end,
+without `--for` it removes the limit, and `deny` ends it now. What is open without a limit stays so. `isolait status` shows what is
+left. A session that you resume does not have such grants. A program that worked in a held folder at the end can go on writing to your
+disk until it ends; programs that start later cannot.
 
 **Denials are visible.** When the policy refuses a name or an address, `isolait status` shows the most recent with
 the command that would allow it:

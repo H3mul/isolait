@@ -74,6 +74,7 @@ type fake struct {
 	missing   []string // hosts that the tool's network refused
 	hows      []string // what the questions say about how long
 	changes   int
+	asked     []attach.Question
 }
 
 type fakeBox struct {
@@ -104,6 +105,7 @@ func (f *fake) pass(d time.Duration) {
 func (f *fake) ask(ctx context.Context, q attach.Question) answer {
 	f.mu.Lock()
 	f.hows = append(f.hows, strings.Join(q.Ends, "\n"))
+	f.asked = append(f.asked, q)
 	f.mu.Unlock()
 	f.questions <- strings.Join(append([]string{q.Title}, q.Lines...), "\n")
 	select {
@@ -157,10 +159,10 @@ func (f *fake) look(a toolwire.Ask, _ string) (*change, toolwire.Result) {
 		return &change{name: "tool " + target + strings.Join(a.Settings, " "), fix: "allow tool " + target, title: "allow tool " + target, tool: &w,
 			free: w.Draft == nil && w.How != config.ToolAsk && w.How != config.ToolDirect}, toolwire.Result{}
 	}
-	if kind != "port" {
+	if kind != "port" && kind != "egress" {
 		return nil, toolwire.Refused(1, "type it")
 	}
-	return &change{name: "port " + target, fix: "allow port " + target,
+	return &change{name: kind + " " + target, fix: "allow " + kind + " " + target, saved: []string{"+ it"},
 		do: func() toolwire.Result { return f.do }}, toolwire.Result{}
 }
 func (f *fake) changed()                     { f.changes++ }

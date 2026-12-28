@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/H3mul/isolait/internal/agentenv"
 	"github.com/H3mul/isolait/internal/attach"
 	"github.com/H3mul/isolait/internal/config"
 	"github.com/H3mul/isolait/internal/daemon"
@@ -48,6 +49,10 @@ func toolChangeCmd(d deps, allow bool) *cobra.Command {
 	}
 	c.RunE = func(cmd *cobra.Command, args []string) error {
 		base, id, err := target(cmd, d, nil)
+		if err != nil {
+			return err
+		}
+		limit, err := limitOf(cmd)
 		if err != nil {
 			return err
 		}
@@ -120,19 +125,25 @@ func toolChangeCmd(d deps, allow bool) *cobra.Command {
 				return fmt.Errorf("nothing was changed: %w", err)
 			}
 			st, _ := daemon.Query(base, id)
-			printGroups(cmd.OutOrStdout(), keeps, ends, st.Ephemeral)
+			printGroups(cmd.OutOrStdout(), keeps, ends, st.Ephemeral, limit)
 			written = "the definition was written to " + printable(w.Draft.File) + ", but the tool could not be allowed: "
 		}
-		lines, err := setTool(base, id, t, how)
+		lines, err := setTool(base, id, t, how, limit)
 		for _, l := range lines {
 			fmt.Fprintln(cmd.OutOrStdout(), l)
 		}
 		if err != nil {
 			return fmt.Errorf("%s%w", written, err)
 		}
+		if limit > 0 {
+			sayLimits(cmd.OutOrStdout(), base, id, "tool", t.Name)
+		}
 		return changed(cmd, d, base, id, nil, func(s *config.Saved, others config.Grants) { saveTool(s, others, t.Name, how) })
 	}
-	return withSave(c)
+	if withSave(c); allow {
+		withFor(c)
+	}
+	return c
 }
 
 // toolWish looks a tool up in the settings of a project, with settings for its definition or without. how is the way in
@@ -166,30 +177,30 @@ func keepOff(base, id string, t config.SecretTool) error {
 	if _, err := os.Stat(daemon.KeeperPath(base, id)); err != nil {
 		return nil // nobody would ask
 	}
-	_, err := keeper.Set(base, id, t, config.ToolOff)
+	_, err := keeper.Set(base, id, t, config.ToolOff, 0)
 	return err
 }
 
 // printGroups prints the parts of a question for a command that the user typed.
-func printGroups(w io.Writer, keeps *attach.Group, ends []string, throwaway bool) {
+func printGroups(w io.Writer, keeps *attach.Group, ends []string, throwaway bool, limit time.Duration) {
 	if keeps != nil {
 		fmt.Fprintf(w, "%s · %s\n", keeps.Name(), printable(keeps.Where))
 		for _, l := range keeps.Lines {
 			fmt.Fprintf(w, "  %s\n", printable(l))
 		}
 	}
-	if throwaway {
-		fmt.Fprintln(w, attach.HeadEnds)
-	} else {
-		fmt.Fprintln(w, attach.HeadBack)
+	q := attach.Question{Back: !throwaway}
+	if limit > 0 {
+		q.For = agentenv.Span(limit)
 	}
+	fmt.Fprintln(w, q.EndsName())
 	for _, l := range ends {
 		fmt.Fprintf(w, "  %s\n", printable(l))
 	}
 }
 
 // setTool changes a tool in a running session and returns what the user should know.
-func setTool(base, id string, t config.SecretTool, how string) ([]string, error) {
+func setTool(base, id string, t config.SecretTool, how string, d time.Duration) ([]string, error) {
 	exe, err := selfExe()
 	if err != nil {
 		return nil, err
@@ -197,7 +208,7 @@ func setTool(base, id string, t config.SecretTool, how string) ([]string, error)
 	if err := keeper.Start(base, id, exe); err != nil {
 		return nil, err
 	}
-	lines, err := keeper.Set(base, id, t, how)
+	lines, err := keeper.Set(base, id, t, how, d)
 	for i := range lines {
 		lines[i] = "warning: " + lines[i]
 	}
@@ -254,7 +265,7 @@ func startTools(base, id string, tools map[string]config.SecretTool, access map[
 		if how == config.ToolOff {
 			continue
 		}
-		if _, err := setTool(base, id, tools[name], how); err != nil {
+		if _, err := setTool(base, id, tools[name], how, 0); err != nil {
 			say(fmt.Sprintf("warning: the tool %s is not there: %v", name, err))
 			missing = append(missing, name)
 			continue

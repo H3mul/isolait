@@ -8,9 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/H3mul/isolait/internal/agentenv"
 	"github.com/H3mul/isolait/internal/attach"
+	"github.com/H3mul/isolait/internal/config"
 	"github.com/H3mul/isolait/internal/daemon"
 	"github.com/H3mul/isolait/internal/keeper"
 	"github.com/H3mul/isolait/internal/relay"
@@ -22,10 +24,11 @@ import (
 // requestCmd is for the agent: it asks the user for one change of the session and waits for the answer.
 func requestCmd() *cobra.Command {
 	var rw bool
+	var forText string
 	c := &cobra.Command{
 		Use: "request port|host|egress|write|mount|tool TARGET", Short: "Inside a session: ask the user for a port, hosts, web access, a held folder, a file or folder of the machine, or a tool", Args: cobra.MinimumNArgs(2),
 		Long:    agentenv.Requests,
-		Example: "  isolait request port 3000\n  isolait request host docs.example.com\n  isolait request egress internet\n  isolait request write dist\n  isolait request mount ~/dev/shared-lib\n  isolait request tool gh",
+		Example: "  isolait request port 3000\n  isolait request host docs.example.com\n  isolait request egress internet --for 5m\n  isolait request write dist\n  isolait request mount ~/dev/shared-lib\n  isolait request tool gh",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dir := os.Getenv("ISOLAIT_ENV")
 			if dir == "" {
@@ -38,6 +41,17 @@ func requestCmd() *cobra.Command {
 			kind, target := args[0], args[1]
 			if rw && kind != "mount" {
 				return errors.New("--rw is for mount")
+			}
+			var limit time.Duration
+			if cmd.Flags().Changed("for") {
+				if limit, err = config.ParseTime(forText); err != nil {
+					return fmt.Errorf("--for: %w", err)
+				}
+				if kind == "mount" {
+					return errors.New("a mount cannot be requested for a time; ask without --for")
+				}
+			} else if kind == "egress" {
+				limit = keeper.WebTime
 			}
 			if len(args) > 2 && kind != "tool" && kind != "host" {
 				return errors.New("one thing at a time: only host and tool take more than one word")
@@ -102,13 +116,16 @@ func requestCmd() *cobra.Command {
 				case a.Fix == "":
 					return say(1, "requests are off in this session, and no command would grant it: "+a.Why)
 				}
+				if limit > 0 {
+					a.Fix += " --for " + shortTime(limit)
+				}
 				return say(1, "requests are off in this session. Tell the user what you need and why; they can type: isolait "+a.Fix)
 			}
 			sig := make(chan os.Signal, 1)
 			signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 			stop := make(chan struct{})
 			go func() { <-sig; close(stop) }()
-			res, err := toolwire.Run(sandbox.StandInDir+"/.sock", toolwire.Request{Ask: &toolwire.Ask{Kind: kind, Target: target, RW: rw, Settings: args[2:]}},
+			res, err := toolwire.Run(sandbox.StandInDir+"/.sock", toolwire.Request{Ask: &toolwire.Ask{Kind: kind, Target: target, RW: rw, For: limit, Settings: args[2:]}},
 				[]*os.File{os.Stdin, os.Stdout, os.Stderr}, nil, stop)
 			if err != nil {
 				return fmt.Errorf("the user could not be asked: %w", err)
@@ -117,6 +134,7 @@ func requestCmd() *cobra.Command {
 		},
 	}
 	c.Flags().BoolVar(&rw, "rw", false, "mount: ask for a writable folder")
+	c.Flags().StringVar(&forText, "for", "", "ask for it for a time such as 5m or 1h; for egress 15m when it is not said")
 	return c
 }
 

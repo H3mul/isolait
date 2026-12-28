@@ -28,6 +28,7 @@ type EgressStatus struct {
 	Deny      []string             `json:"deny"`
 	Lent      []string             `json:"lent,omitempty"` // of Allow: opened for a secret tool with `direct`, until that ends
 	Changes   []string             `json:"changes,omitempty"`
+	Edits     int                  `json:"edits,omitempty"` // how often a command changed the level or denied something; an end of a time does not count
 }
 
 // newEgressStatus is the policy a session starts with.
@@ -61,11 +62,18 @@ func (s *sessionState) changeEgress(send func(line string) (string, error), id, 
 			return s.egress, nil
 		}
 		next.Lent = slices.DeleteFunc(next.Lent, func(a string) bool { return a == entry })
+		if s.limits.at("host", entry) != nil { // its time is not over
+			s.egress = next
+			return s.egress, nil
+		}
 		cmd, what = "egress-revoke "+entry, "revoke "+arg
 		next.Allow = slices.DeleteFunc(next.Allow, func(a string) bool { return a == entry })
 	case verb == "lend" && strings.HasPrefix(arg, "host:"): // the keeper opens it for a tool, unless it is open
 		entry := strings.TrimPrefix(arg, "host:")
 		if slices.Contains(next.Allow, entry) {
+			if s.limits.at("host", entry) != nil && !slices.Contains(next.Lent, entry) { // it stays open for the tool when its time is over
+				s.egress.Lent = append(next.Lent, entry)
+			}
 			return s.egress, nil
 		}
 		cmd, what = "egress-allow "+entry, "allow "+arg
@@ -99,6 +107,9 @@ func (s *sessionState) changeEgress(send func(line string) (string, error), id, 
 			cmd = "egress-allow " + entry
 			next.Allow = appendUnique(next.Allow, entry)
 			next.Lent = slices.DeleteFunc(next.Lent, func(a string) bool { return a == entry })
+			if slices.Contains(s.egress.Allow, entry) { // a revoke removes every entry of that name, so there must be one
+				cmd = ""
+			}
 		} else {
 			cmd = "egress-deny " + entry
 			next.Deny = appendUnique(next.Deny, entry)
@@ -107,12 +118,14 @@ func (s *sessionState) changeEgress(send func(line string) (string, error), id, 
 	default:
 		return s.egress, fmt.Errorf("%q is not an egress level (tool, safe, internet or lan), a provider name, host:NAME or cidr:RANGE", arg)
 	}
-	if _, err := send(cmd); err != nil {
-		return s.egress, err
+	if cmd != "" {
+		if _, err := send(cmd); err != nil {
+			return s.egress, err
+		}
 	}
-	next.Changes = append(next.Changes, time.Now().Format("15:04:05")+" "+verb+" egress "+arg)
-	if len(next.Changes) > maxChanges {
-		next.Changes = next.Changes[len(next.Changes)-maxChanges:]
+	next.note(time.Now(), verb+" egress", arg)
+	if verb == "deny" || isLevelName(arg) {
+		next.Edits++
 	}
 	s.egress = next
 	fmt.Fprintf(os.Stderr, "egress: session %s: %s: now %s, %d allowed, %d denied\n", id, what, s.egress.Level, len(s.egress.Allow), len(s.egress.Deny))
@@ -135,7 +148,12 @@ func appendUnique(list []string, v string) []string {
 
 // EgressChange asks the running session's daemon to apply an `allow egress` or `deny egress` argument.
 func EgressChange(base, id, verb, arg string) (EgressStatus, error) {
-	resp, err := ctl.Call(session.SocketPath(base, id), ctl.Request{Op: "egress", Args: []string{verb, arg}})
+	return EgressFor(base, id, verb, arg, 0)
+}
+
+// EgressFor is EgressChange for an allow that ends after d; with 0 it has no limit.
+func EgressFor(base, id, verb, arg string, d time.Duration) (EgressStatus, error) {
+	resp, err := ctl.Call(session.SocketPath(base, id), ctl.Request{Op: "egress", Args: []string{verb, arg, d.String()}})
 	if err != nil {
 		return EgressStatus{}, err
 	}

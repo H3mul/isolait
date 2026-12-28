@@ -249,11 +249,7 @@ func (p *popup) box(cols, rows int, now time.Time) []string {
 	if g := p.q.Keeps; g != nil {
 		head += part(g.Name(), g.Where, g.Lines)
 	}
-	ends := attach.HeadEnds
-	if p.q.Back {
-		ends = attach.HeadBack
-	}
-	head += part(ends, "", p.q.Ends)
+	head += part(p.q.EndsName(), "", p.q.Ends)
 	saved := part(attach.HeadSaved, p.q.SavedIn, p.q.Saved)
 	answers := "\n\n" + denyB + "  " + allowB
 	hint = "\n" + dimStyle.Render(hint)

@@ -71,6 +71,10 @@ You can change it at any time in a running session; a command that runs is ended
 into the agent's sandbox and opens the tool's hosts for everything in it. It is the way out when a tool does not work from a
 sandbox of its own. The agent may keep the credential, so after `--direct` only a new credential takes it back.
 
+`--for 1h` allows a tool for a time; after it the treatment from before holds again. If that needs a credential that cannot be read then,
+the tool is off, `isolait status` says why, and isolait tries again each minute. `idle` and `max` are something else: they end your
+yes, and you are asked again.
+
 To start sessions with a tool, add `--save` to the command, or set it in the global config or, for one project, in `isolait workspace edit`:
 
 ```toml

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -73,6 +74,23 @@ func ValidToolName(name string) bool {
 	return toolRe.MatchString(name) && name != "isolait" && name != "request"
 }
 
+// ParseTime reads how long something may last, such as "15m".
+func ParseTime(s string) (time.Duration, error) {
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 0, fmt.Errorf("%q is not a time such as 15m or 1h30m", s)
+	}
+	return d, CheckTime(d)
+}
+
+// CheckTime says whether something may last that long.
+func CheckTime(d time.Duration) error {
+	if d < time.Second || d > 7*24*time.Hour {
+		return errors.New("a time has to be between 1 second and 7 days (168h)")
+	}
+	return nil
+}
+
 func validTreatment(t string) bool {
 	return slices.Contains([]string{ToolAsk, ToolAlways, ToolNoAsk, ToolDirect, ToolOff}, t)
 }
@@ -85,7 +103,7 @@ func (l Layer) validateTools(src string) error {
 			if t == nil {
 				continue
 			}
-			if d, err := time.ParseDuration(*t); err != nil || d < time.Second || d > 7*24*time.Hour {
+			if d, err := ParseTime(*t); err != nil {
 				return bad(key+"."+[]string{"idle", "max", "answer"}[i], `must be a time such as "15m"`)
 			} else if i == 2 && d <= 5*time.Second {
 				return bad(key+".answer", "must be more than 5s: a question takes no answer before that")
