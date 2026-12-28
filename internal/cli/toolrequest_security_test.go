@@ -100,8 +100,8 @@ func TestRequestAToolInARealSession(t *testing.T) {
 		}
 		user.answer("isolait allow tool acmecli", allowKey)
 		ends(p, 1, "nothing was changed")
+		os.Remove(e.at("home/ran"))
 	}
-	os.Remove(e.at("home/ran"))
 	p := run(sid, "isolait request tool acmecli "+files)
 	user.answer("isolait allow tool acmecli", denyKey)
 	ends(p, 77, "Do not ask again")
