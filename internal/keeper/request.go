@@ -37,7 +37,7 @@ type change struct {
 	title string   // what the question shows of it, when that is less
 	do    func() toolwire.Result
 	tool  *ToolWish // for a tool, instead of do
-	round int  // of the tool, when it was looked up
+	round int       // of the tool, when it was looked up
 	free  bool      // the user's settings allow it without a question
 }
 
