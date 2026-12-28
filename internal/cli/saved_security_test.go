@@ -85,7 +85,7 @@ func TestSavedChangesInRealSessions(t *testing.T) {
 	file := filepath.Join(filepath.Dir(saved), "config")
 	os.WriteFile(file, []byte(config.Line("path", e.proj)+"\nmounts = [{ path = \""+gone+"\" }, { path = \""+e.at("cfg")+"\" }]\n"), 0o644)
 	id, out = start()
-	if !strings.Contains(out, "session "+last) || !strings.Contains(out, "40300") {
+	if !strings.Contains(out, "resume --sid "+last) || !strings.Contains(out, "40300") {
 		t.Errorf("the start does not list what the last session lost: %s", out)
 	}
 	if !strings.Contains(out, "gone is not mounted") || !strings.Contains(out, "cfg is not mounted") {
@@ -128,9 +128,9 @@ func TestSavedChangesInRealSessions(t *testing.T) {
 	p.waitFor("host:mine.example")
 	p.waitFor("saved for")
 	p.type_("\x1c:stop\r")
-	p.waitFor("not saved, gone with this session")
+	p.waitFor("not saved; `isolait resume --sid")
 	p.waitFor("isolait workspace edit")
-	if out := p.shown.String(); strings.Count(out, "not saved, gone") != 1 || strings.Contains(out[strings.LastIndex(out, "not saved, gone"):], "mine.example") {
+	if out := p.shown.String(); strings.Count(out, "not saved; `isolait resume") != 1 || strings.Contains(out[strings.LastIndex(out, "not saved; `isolait resume"):], "mine.example") {
 		t.Errorf("the prompt's stop: %q", out)
 	}
 
