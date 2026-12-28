@@ -60,6 +60,7 @@
 
 - **The leader prompt is a box** with the heading `isolait command`, like the questions, with **suggestions while you type**: Tab takes
   one, ↑ and ↓ choose. The arrows, Home and End move in the line, and `~` works: `mount ~/shared`.
+  ↑ on an empty line brings back earlier commands of the session, also after `isolait resume`.
 - **`isolait completion bash|zsh|fish`** suggests names too: sessions, mounts, open ports, tools, profiles, network entries (README,
   "Exploring the commands").
 - Fixed: after a prompt or a question, lines that the agent had drawn, such as those around the input of Claude Code, could turn into a

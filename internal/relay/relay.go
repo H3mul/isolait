@@ -38,6 +38,8 @@ type Options struct {
 	// Prompt runs a command line typed in the leader prompt for the current session and returns the text to
 	// show. Nil disables the prompt (leader then : does nothing).
 	Prompt func(line string) string
+	// History returns the commands that were run in the prompt, the last one at the end. Nil: none.
+	History func() []string
 	// Suggest returns what the last word of a line in the prompt can be. It may take its time. Nil: no suggestions.
 	Suggest func(line string) []Suggestion
 	// ResultHold is how long the prompt's result stays on screen before it closes (default 1.5 s).

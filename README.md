@@ -251,7 +251,8 @@ same arguments as on the command line:
 
 While you type, the rest of a possible word stands dimmed behind the cursor. Tab takes it; ↑ and ↓ choose another one from the
 list, which shows 5 at a time. Names are suggested too: mounts, open ports, tools, files. Enter runs what you typed, not what is
-only suggested. The agent stays visible above. The result takes the place of the line: a short one for a moment, a longer one
+only suggested. On an empty line, ↑ and ↓ go through the commands that you have run in this session,
+also after `isolait resume`. The agent stays visible above. The result takes the place of the line: a short one for a moment, a longer one
 until you press a key. Escape or Ctrl-C dismisses the prompt. Commands that attach, start
 another session or are internal are refused. Agent output is held while the prompt is open and shown after it closes. isolait
 keeps a copy of the agent's screen for this; what was on it before you attached is missing from the copy until the agent draws

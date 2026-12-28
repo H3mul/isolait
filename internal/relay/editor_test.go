@@ -264,3 +264,37 @@ func TestThePromptOnSmallTerminals(t *testing.T) {
 		}
 	}
 }
+
+// leader-command 3.5: up on an empty line goes back through the past commands; a changed one is a line like any other.
+func TestPastCommands(t *testing.T) {
+	const up, down = "\x1b[A", "\x1b[B"
+	for keys, want := range map[string]string{
+		up: "status", up + up: "list", up + up + up + up: "allow port 1", up + up + down: "status", up + down: "", down: "", up + down + up: "status",
+		"  " + up: "status", "st" + up: "st", up + "x": "statusx", up + "\x7f" + up: "statu", up + "\x15" + up: "status", up + "\x1b[D" + up: "list",
+		up + up + "\x1bOB": "status", up + "\t": "status",
+	} {
+		e := newEditor("allow port 1", "list", "status")
+		e.feed([]byte(keys))
+		if e.text() != want {
+			t.Errorf("%q: %q, want %q", keys, e.text(), want)
+		}
+	}
+	e := newEditor()
+	if _, changed := e.feed([]byte(up)); changed || e.text() != "" {
+		t.Error("something without a history")
+	}
+	e = newEditor("st")
+	e.feed([]byte(up))
+	e.offer(words("", "stop", "status"))
+	if b, _, _ := promptLines(&e, 80, 24); len(b) != 3 {
+		t.Errorf("a list over a past command: %q", b)
+	}
+	e.feed([]byte("o"))
+	if e.feed([]byte("\t")); e.text() != "stop" {
+		t.Errorf("no suggestions after a change: %q", e.text())
+	}
+	e = newEditor("status")
+	if act, _ := e.feed([]byte(up + "\r")); act != actRun || e.text() != "status" {
+		t.Errorf("Enter gives %q", e.text())
+	}
+}

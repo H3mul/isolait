@@ -49,8 +49,14 @@ func hasRecord(p config.Paths, id string) bool { return len(recordFiles(p, id)) 
 
 func dropRecord(p config.Paths, workdir, id string) {
 	if file, err := changesFile(p, workdir, id); err == nil {
-		os.Remove(file)
+		removeRecord(file)
 	}
+}
+
+// removeRecord deletes the record and the commands of the leader prompt that belong to it.
+func removeRecord(file string) error {
+	os.Remove(historyFile(file))
+	return os.Remove(file)
 }
 
 // usedNow makes the time of a session's record that of its last use.
@@ -79,7 +85,7 @@ func dropOldRecords(p config.Paths, base string) {
 	}
 	for _, f := range recordFiles(p, "*") {
 		if fi, err := os.Stat(f); err == nil && time.Since(fi.ModTime()) > keepRecords && !ids[recordID(f)] {
-			os.Remove(f)
+			removeRecord(f)
 		}
 	}
 }

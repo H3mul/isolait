@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/H3mul/isolait/internal/relay"
 	"github.com/spf13/cobra"
@@ -212,5 +213,77 @@ func TestCompletionScripts(t *testing.T) {
 		if out, err := c.CombinedOutput(); err != nil {
 			t.Errorf("%s: %v %s", sh, err, out)
 		}
+	}
+}
+
+// leader-command 3.6: the commands of the prompt are kept with the record of the session, for the user alone, and go with it.
+func TestTheHistoryOfThePrompt(t *testing.T) {
+	d, base := testDeps(t)
+	p, err := d.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wd := t.TempDir()
+	note := func(id string, c changes) string {
+		c.Workdir = wd
+		if err := noteStart(p, id, c); err != nil {
+			t.Fatal(err)
+		}
+		file, _ := changesFile(p, wd, id)
+		return file
+	}
+	say := func(file string, lines ...string) {
+		for _, l := range lines {
+			if got := remembering(file, func(l string) string { return "ran " + l })(l); got != "ran "+l {
+				t.Errorf("%q", got)
+			}
+		}
+	}
+	gone := func(what, file string) {
+		t.Helper()
+		if _, err := os.Stat(historyFile(file)); !os.IsNotExist(err) {
+			t.Errorf("%s: the history is still there: %v", what, err)
+		}
+	}
+
+	a, b := note("a-0001", changes{}), note("a-0002", changes{})
+	say(a, "status", "status", " nonsense ", "status")
+	if got := promptHistory(a); strings.Join(got, "|") != "status|nonsense|status" {
+		t.Errorf("%q", got)
+	}
+	if got := promptHistory(b); len(got) > 0 {
+		t.Errorf("another session has %q", got)
+	}
+	if fi, err := os.Stat(historyFile(a)); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("%v %v", fi, err)
+	}
+	// the end of a session that can be resumed leaves it, and the list of ended sessions does not take it for a record
+	takeUnsaved(p, wd, "a-0001")
+	if all, _, err := endedSessions(p, base); err != nil || len(all) != 2 || len(promptHistory(a)) != 3 {
+		t.Errorf("%v %v %q", all, err, promptHistory(a))
+	}
+	for range maxHistory {
+		say(a, "list", "stop")
+	}
+	if n := len(promptHistory(a)); n != maxHistory {
+		t.Errorf("%d commands", n)
+	}
+
+	old := time.Now().Add(-keepRecords - time.Hour)
+	os.Chtimes(a, old, old)
+	dropOldRecords(p, base)
+	gone("an old record", a)
+	say(b, "list")
+	dropRecord(p, wd, "a-0002")
+	gone("a dropped record", b)
+	c := note("a-0003", changes{Throwaway: true})
+	say(c, "list")
+	takeUnsaved(p, wd, "a-0003")
+	gone("a throwaway session", c)
+	say(c, "late")
+	gone("a command after the end", c)
+	say("", "status") // a session without a record
+	if got := promptHistory(""); got != nil {
+		t.Errorf("%q", got)
 	}
 }

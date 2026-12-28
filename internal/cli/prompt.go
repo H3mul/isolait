@@ -47,6 +47,37 @@ func promptRunner(d deps, id string) func(line string) string {
 	}
 }
 
+const maxHistory = 200 // commands of the leader prompt that a session remembers
+
+// historyFile is next to the record of the session, which file names, and is there as long as that one: the sandbox does not
+// have it, and a resumed session goes on with it.
+func historyFile(file string) string { return strings.TrimSuffix(file, ".json") + ".history" }
+
+// promptHistory returns the commands of the leader prompt in the session of the record, the last one at the end.
+func promptHistory(record string) (out []string) {
+	b, _ := os.ReadFile(historyFile(record))
+	for _, l := range strings.Split(string(b), "\n") {
+		if l != "" && (len(out) == 0 || out[len(out)-1] != l) {
+			out = append(out, l)
+		}
+	}
+	return out[max(len(out)-maxHistory, 0):]
+}
+
+// remembering writes each command down before it runs, since it may end the session. Without a record nothing would delete
+// the file, so there is none.
+func remembering(record string, run func(string) string) func(string) string {
+	return func(line string) string {
+		if _, err := os.Stat(record); err == nil {
+			if f, err := os.OpenFile(historyFile(record), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+				f.WriteString(strings.TrimSpace(line) + "\n")
+				f.Close()
+			}
+		}
+		return run(line)
+	}
+}
+
 // tokenize splits a command line like a shell would for simple cases: spaces separate words, single and double
 // quotes group, a backslash escapes the next character outside single quotes, and ~ or ~/ at the start of a word is the
 // user's home.

@@ -186,14 +186,18 @@ func (s *state) openPrompt() {
 	}
 	s.filter.OpenPrompt()
 	s.openLocked(prompt)
-	s.over.editor = newEditor()
+	if s.o.History != nil {
+		s.over.editor = newEditor(s.o.History()...)
+	} else {
+		s.over.editor = newEditor()
+	}
 	s.redrawLocked()
 }
 
 // suggestLocked looks for suggestions for the line as it is now, one search at a time. The user can go on typing.
 func (s *state) suggestLocked() {
 	line := s.over.editor.text()
-	if s.o.Suggest == nil || s.searching || line == "" {
+	if s.o.Suggest == nil || s.searching || line == "" || s.over.editor.recalled() {
 		return
 	}
 	s.searching = true

@@ -345,6 +345,13 @@ func TestLeaderPromptInASession(t *testing.T) {
 	p.waitFor("unmounted shared")
 	time.Sleep(1700 * time.Millisecond)
 
+	// Up brings the last command back
+	p.type_("\x1c:\x1b[A")
+	time.Sleep(200 * time.Millisecond)
+	p.type_("\x7f\x7f\x7f\x7f\x7f\x7fnosuch\r") // unmount shared
+	p.waitFor("no mount named")
+	time.Sleep(1700 * time.Millisecond)
+
 	// Escape dismisses without running anything, and the agent keeps working
 	p.type_("\x1c:stop\x1b")
 	time.Sleep(300 * time.Millisecond)
@@ -361,6 +368,17 @@ func TestLeaderPromptInASession(t *testing.T) {
 		out, _ := e.plain("list")
 		return strings.Contains(out, "no sessions running")
 	})
+
+	// a resumed session has the commands from before
+	p = e.onPTY("resume", "--last", "sh")
+	p.type_("echo r\"\"esult third en\"\"d\r")
+	p.waitFor("result third end")
+	p.type_("\x1c:\x1b[A")
+	p.waitFor("> stop")
+	p.type_("\x1b[A")
+	p.waitFor("> unmount nosuch")
+	p.type_("\x1b[B\r") // stop
+	p.exitCode()
 }
 
 func eventually(t *testing.T, what string, cond func() bool) {

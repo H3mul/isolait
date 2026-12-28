@@ -275,7 +275,7 @@ func takeUnsaved(p config.Paths, workdir, id string) []string {
 		return nil
 	}
 	if c.Shown = true; c.Throwaway {
-		err = os.Remove(file)
+		err = removeRecord(file)
 	} else {
 		err = writeChanges(file, c)
 	}

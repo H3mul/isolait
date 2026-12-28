@@ -704,6 +704,10 @@ M = [
      './internal/cli', 'TestSuggestionsInTheShell', False, 60),
     ('M344', 'internal/relay/editor.go', 'e.refresh()\n\t}\n\treturn actNone, changed', 'e.refresh()\n\t\tif m := e.in.MatchedSuggestions(); len(m) > 0 && k.String() == "up" {\n\t\t\te.in.SetValue(m[e.in.CurrentSuggestionIndex()])\n\t\t}\n\t}\n\treturn actNone, changed',
      './internal/relay', 'TestTheListOfSuggestions', False, 60),
+    ('M345', 'internal/cli/resume.go', '\tos.Remove(historyFile(file))\n', '',
+     './internal/cli', 'TestTheHistoryOfThePrompt', False, 60),
+    ('M346', 'internal/cli/prompt.go', 'if _, err := os.Stat(record); err == nil {', 'if true {',
+     './internal/cli', 'TestTheHistoryOfThePrompt', False, 60),
     ('M335', 'internal/cli/resume.go', 'return nothingStarted(cmd)\n\t\t}\n\t\tif err != nil {', 'return nil\n\t\t}\n\t\tif err != nil {',
      './internal/cli', 'TestResumeBringsBackWhatChanged', True, 180),
 ]

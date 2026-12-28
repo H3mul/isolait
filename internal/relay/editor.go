@@ -42,9 +42,11 @@ type editor struct {
 	keys    uv.EventDecoder
 	partial []byte // an incomplete UTF-8 sequence cut by a read boundary
 	offered []Suggestion
+	past    []string // commands that were run, the last one at the end
+	at      int      // which of them the line shows; len(past): none, the user types
 }
 
-func newEditor() editor {
+func newEditor(past ...string) editor {
 	in := textinput.New()
 	in.CharLimit = maxLine
 	in.SetVirtualCursor(false) // the terminal's own is used
@@ -55,7 +57,7 @@ func newEditor() editor {
 	in.KeyMap.NextSuggestion = bind.NewBinding(bind.WithKeys("up", "ctrl+p"))   // the first one is the lowest in the list
 	in.KeyMap.PrevSuggestion = bind.NewBinding(bind.WithKeys("down", "ctrl+n")) //
 	in.Focus()
-	return editor{in: in}
+	return editor{in: in, past: past, at: len(past)}
 }
 
 func (e *editor) text() string { return e.in.Value() }
@@ -74,9 +76,23 @@ func (e *editor) offer(s []Suggestion) {
 	e.refresh()
 }
 
+// recalled says whether the line is a past command that was not changed. Up and down then go through those.
+func (e *editor) recalled() bool { return e.at < len(e.past) }
+
+// recall shows the past command that is step further, and an empty line after the last one.
+func (e *editor) recall(step int) {
+	e.at = min(max(e.at+step, 0), len(e.past))
+	line := ""
+	if e.recalled() {
+		line = e.past[e.at]
+	}
+	e.in.SetValue(line)
+	e.in.CursorEnd()
+}
+
 func (e *editor) refresh() {
 	var lines []string
-	if e.atEnd() {
+	if e.atEnd() && !e.recalled() {
 		for _, s := range e.offered {
 			lines = append(lines, s.Line)
 		}
@@ -114,7 +130,17 @@ func (e *editor) feed(in []byte) (act action, changed bool) {
 			}
 		default:
 			text, pos, at := e.text(), e.in.Position(), e.in.CurrentSuggestionIndex()
-			e.in, _ = e.in.Update(k)
+			switch up := bind.Matches(k, e.in.KeyMap.NextSuggestion); {
+			case up && (e.recalled() || strings.TrimSpace(text) == ""):
+				e.recall(-1)
+			case e.recalled() && bind.Matches(k, e.in.KeyMap.PrevSuggestion):
+				e.recall(1)
+			default:
+				e.in, _ = e.in.Update(k)
+				if text != e.text() {
+					e.at = len(e.past)
+				}
+			}
 			changed = changed || text != e.text() || pos != e.in.Position() || at != e.in.CurrentSuggestionIndex()
 		}
 		e.refresh()
