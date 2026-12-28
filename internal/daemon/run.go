@@ -188,7 +188,11 @@ func Run(spec Spec) error {
 	if err != nil {
 		return err
 	}
-	bins, err := sandbox.ResolveBinaries(sandbox.BinOptions{Agent: spec.Agent[0], HostPath: spec.HostPath,
+	also, err := agentsBeside(spec)
+	if err != nil {
+		return err
+	}
+	bins, err := sandbox.ResolveBinaries(sandbox.BinOptions{Agent: spec.Agent[0], Also: also, HostPath: spec.HostPath,
 		InheritPath: spec.InheritPath, Tools: spec.Tools, Home: spec.HostHome, Deny: deny.CheckPath})
 	if err != nil {
 		return err
@@ -465,4 +469,17 @@ func writeRecording(path string, n *netEngine) {
 	if err := profile.WriteAtomic(path, append(b, '\n'), 0o600); err != nil {
 		fmt.Fprintf(os.Stderr, "egress: the recording could not be written to %s: %v\n", path, err)
 	}
+}
+
+// agentsBeside are the agents that can be started from the session's command, such as a shell: all that isolait knows, unless
+// the command is one of them. The sandbox of a secret tool gets none.
+func agentsBeside(spec Spec) ([]string, error) {
+	if spec.Toolbox != nil {
+		return nil, nil
+	}
+	cat, err := netd.NewCatalog(nil)
+	if err != nil || slices.Contains(cat.Agents(), filepath.Base(spec.Agent[0])) {
+		return nil, err
+	}
+	return cat.Agents(), nil
 }

@@ -632,6 +632,8 @@ M = [
      './internal/daemon', 'TestMountOfOneFile', True, 120),
     ('M307', 'internal/term/input.go', 'if !f.inPaste && len(f.held) < 3 {', 'if true {',
      './internal/term', 'TestAPauseInsideASequence', False, 60),
+    ('M308', 'internal/daemon/run.go', 'if spec.Toolbox != nil {\n\t\treturn nil, nil\n\t}', 'if false {\n\t\treturn nil, nil\n\t}',
+     './internal/daemon', 'TestAgentsBesideTheCommand', False, 60),
 ]
 
 

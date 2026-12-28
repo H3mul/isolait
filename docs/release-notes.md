@@ -18,6 +18,11 @@
 - **`isolait request mount PATH [--rw]`**: the agent can ask for a file or folder of your machine, but not for hidden ones of your home.
   `isolait mount` takes a single file too, read-only.
 
+### Sessions
+
+- **Fix: `claude` and the other agents start from `isolait start bash`** and any other command, also when they are installed as a
+  script that runs a program elsewhere, such as in `/opt`.
+
 ### Terminal
 
 - **Fix: the leader key works in Claude Code and OpenCode** in terminals with a newer key encoding (Windows Terminal, kitty, Ghostty).

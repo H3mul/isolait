@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -18,6 +19,7 @@ var systemPath = []string{"/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/us
 type BinOptions struct {
 	Agent       string   // command or path the user asked to run, resolved with HostPath
 	HostPath    string   // the host PATH value
+	Also        []string // further commands to expose like Agent, when they are installed
 	InheritPath bool     // also expose filtered host PATH entries
 	Tools       []string // explicit extra read-only roots (clean absolute paths)
 	Home        string   // the user's real home, one of the places --inherit-path may take directories from
@@ -56,24 +58,13 @@ func ResolveBinaries(o BinOptions) (Binaries, error) {
 		}
 	}
 
-	// the agent
-	agent, err := lookPath(o.Agent, o.HostPath)
+	agent, resolved, err := b.command(m, o.Agent, o.HostPath)
 	if err != nil {
 		return Binaries{}, err
 	}
-	resolved, err := filepath.EvalSymlinks(agent)
-	if err != nil {
-		return Binaries{}, fmt.Errorf("resolving %s: %w", agent, err)
-	}
 	b.Argv0, b.AgentPath = resolved, resolved
-	if !m.covers(resolved) {
-		root := installRoot(resolved)
-		b.bind(m, root)
-		name := filepath.Base(agent)
-		if name != "isolait" { // that name is taken
-			b.Entries = append(b.Entries, plan.Entry{Kind: plan.Symlink, Src: resolved, Dst: AgentLinkDir + "/" + name})
-			b.AgentPath = AgentLinkDir + "/" + name
-		}
+	if !m.system(resolved) && filepath.Base(agent) != "isolait" {
+		b.AgentPath = AgentLinkDir + "/" + filepath.Base(agent)
 	}
 
 	// explicit tools
@@ -90,19 +81,33 @@ func ResolveBinaries(o BinOptions) (Binaries, error) {
 		b.Warnings = append(b.Warnings, danglingLinks(real, m)...)
 	}
 
-	// targets of a launcher script, exposed like the agent's own install root
-	for _, t := range launcherTargets(resolved) {
-		if m.covers(t) {
+	targets, err := b.targets(m, agent, resolved, o.Deny)
+	if err != nil {
+		return Binaries{}, err
+	}
+	for _, root := range targets {
+		b.Warnings = append(b.Warnings, fmt.Sprintf("%s is a launcher script; also exposing %s", filepath.Base(agent), root))
+	}
+
+	// the agents that a shell may start
+	for _, name := range o.Also {
+		if _, err := lookPath(name, o.HostPath); err != nil {
+			continue // not installed
+		}
+		try, tm := b, &mounted{roots: slices.Clone(m.roots)}
+		try.Entries = slices.Clone(b.Entries)
+		p, real, err := try.command(tm, name, o.HostPath)
+		if err == nil && o.Deny != nil && !m.covers(real) {
+			err = o.Deny(filepath.Dir(installRoot(real)))
+		}
+		if err == nil {
+			_, err = try.targets(tm, p, real, o.Deny)
+		}
+		if err != nil {
+			b.Warnings = append(b.Warnings, fmt.Sprintf("%s cannot be started in this session: %v", name, err))
 			continue
 		}
-		root := installRoot(t)
-		if o.Deny != nil {
-			if err := o.Deny(filepath.Dir(root)); err != nil {
-				return Binaries{}, fmt.Errorf("%s is a launcher script that runs %s: %w", agent, t, err)
-			}
-		}
-		b.bind(m, root)
-		b.Warnings = append(b.Warnings, fmt.Sprintf("%s is a launcher script; also exposing %s", filepath.Base(agent), root))
+		b, m = try, tm
 	}
 
 	// filtered host PATH, opt-in
@@ -125,6 +130,43 @@ func ResolveBinaries(o BinOptions) (Binaries, error) {
 		}
 	}
 	return b, nil
+}
+
+// command finds a command on the host and exposes what it is installed as. agent is where it was found, resolved the real
+// file.
+func (b *Binaries) command(m *mounted, name, hostPath string) (agent, resolved string, err error) {
+	if agent, err = lookPath(name, hostPath); err != nil {
+		return "", "", err
+	}
+	if resolved, err = filepath.EvalSymlinks(agent); err != nil {
+		return "", "", fmt.Errorf("resolving %s: %w", agent, err)
+	}
+	if m.system(resolved) {
+		return agent, resolved, nil
+	}
+	b.bind(m, installRoot(resolved))
+	if name := filepath.Base(agent); name != "isolait" { // that name is taken
+		b.Entries = append(b.Entries, plan.Entry{Kind: plan.Symlink, Src: resolved, Dst: AgentLinkDir + "/" + name})
+	}
+	return agent, resolved, nil
+}
+
+// targets exposes what a launcher script runs, like the install root of an agent.
+func (b *Binaries) targets(m *mounted, agent, resolved string, deny func(string) error) (roots []string, err error) {
+	for _, t := range launcherTargets(resolved) {
+		if m.covers(t) {
+			continue
+		}
+		root := installRoot(t)
+		if deny != nil {
+			if err := deny(filepath.Dir(root)); err != nil {
+				return nil, fmt.Errorf("%s is a launcher script that runs %s: %w", agent, t, err)
+			}
+		}
+		b.bind(m, root)
+		roots = append(roots, root)
+	}
+	return roots, nil
 }
 
 // bind records a read-only bind of root at the same path, unless an ancestor is already bound.
@@ -249,6 +291,9 @@ func lookPath(agent, hostPath string) (string, error) {
 type mounted struct{ roots []string }
 
 func (m *mounted) add(root string) { m.roots = append(m.roots, root) }
+
+// system says whether p is in the system directories, which are the first roots.
+func (m *mounted) system(p string) bool { return (&mounted{m.roots[:len(SystemDirs)]}).covers(p) }
 func (m *mounted) covers(p string) bool {
 	for _, r := range m.roots {
 		if p == r || strings.HasPrefix(p, strings.TrimRight(r, "/")+"/") {

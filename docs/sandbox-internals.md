@@ -38,6 +38,11 @@ directory, is refused. Limits: a launcher that builds its target from a variable
 (`$(dirname "$0")/../lib`) is not followed; add its install tree with `tools = ["/opt/claude-code"]` in the
 [config](docs/config.md), otherwise the agent exits with status 127.
 
+A session that starts with something else, such as `isolait start bash`, gets `claude`, `codex`, `gemini` and `opencode` by the
+same rules when they are installed, so that you can start them from there. They are listed under `tool roots`. One that is
+refused is left out with a warning. The network stays as the profile sets it: only an agent that the session starts with opens the
+hosts of its provider by itself.
+
 A session lives exactly as long as its agent process: when the agent exits the session ends and releases every
 process, mount, port grant and runtime file (the agent's persistent home is kept). There is no idle session and no
 idle timeout. If the agent exits within 2 seconds of `start -d` (a broken launcher, a missing binary), `start`

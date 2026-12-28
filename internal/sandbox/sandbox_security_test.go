@@ -483,6 +483,13 @@ echo sibling=$([ -e ` + filepath.Join(root, "opt/tool/bin/sibling") + ` ] && ech
 	if kv["sibling"] != "absent" { // generic bin directory: only the file itself is bound
 		t.Error("the launcher target's whole bin directory is exposed")
 	}
+
+	// shell-agents 1.2: the same launcher, started from a shell
+	j.Bin = &BinOptions{Agent: "sh", Also: []string{"wrapped"}, HostPath: filepath.Join(sys, "bin") + ":/usr/bin", Home: root}
+	j.Script += "echo write=$(echo x 2>/dev/null >> " + bin + " && echo yes || echo no)\n"
+	if kv = runJob(t, j); kv["run"] != "real-ran a b" || kv["sibling"] != "absent" || kv["write"] != "no" {
+		t.Errorf("from a shell: %v", kv)
+	}
 }
 
 // 2.2: a fresh agent home gives bash a prompt and history settings from the seeded skeleton.
