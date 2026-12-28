@@ -1,12 +1,14 @@
 package relay
 
 import (
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/H3mul/isolait/internal/attach"
 	"github.com/H3mul/isolait/internal/pty"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -223,5 +225,42 @@ func TestSlowSuggestions(t *testing.T) {
 	time.Sleep(10 * time.Millisecond)
 	if strings.Contains(r.shown.String(), "WRONG") {
 		t.Error("an answer for another line is shown")
+	}
+}
+
+// leader-command 2.1: on terminals of any size, on both screens, the prompt works and leaves the agent's rows as they were.
+func TestThePromptOnSmallTerminals(t *testing.T) {
+	for _, size := range [][2]int{{80, 24}, {40, 10}, {40, 3}, {30, 2}} {
+		for _, start := range []string{"\x1b[H", "\x1b[?1049h\x1b[H"} {
+			cols, rows := size[0], size[1]
+			r := newTTYRelay(t, nil)
+			pty.SetSize(r.master, cols, rows)
+			r.winch <- nil
+			if f := r.d.frame(attach.Resize); f.Type != attach.Resize {
+				t.Fatal("no resize")
+			}
+			r.d.send(start)
+			for i := 1; i <= rows; i++ {
+				r.d.send(fmt.Sprintf("\x1b[%d;1Hrow %d", i, i))
+			}
+			see := func(what string, ok func(l []string) bool) {
+				t.Helper()
+				for i := 0; !ok(r.look(cols, rows)); i++ {
+					if i > 200 {
+						t.Fatalf("%dx%d: %s:\n%s", cols, rows, what, strings.Join(r.look(cols, rows), "\n"))
+					}
+					time.Sleep(20 * time.Millisecond)
+				}
+			}
+			all := func(l []string) bool { return l[0] == "row 1" && l[rows-1] == fmt.Sprintf("row %d", rows) }
+			see("no agent", all)
+			r.type_(leader + ":stat")
+			see("no prompt", func(l []string) bool { return has(l, "> stat") && has(l, "isolait command") == (rows > 2) })
+			r.type_("us\r")
+			if got := r.call(t); got != "status" {
+				t.Errorf("ran %q", got)
+			}
+			see("the rows did not come back", all)
+		}
 	}
 }

@@ -115,6 +115,13 @@ func TestSuggestionsInTheShell(t *testing.T) {
 			t.Errorf("%s: no %s in %q", c, want, w)
 		}
 	}
+	// the mounts of the session that --sid names; without it, those of the last one
+	other := fakeSession(t, base, "/work/q")
+	for sid, want := range map[string]string{id: "", other: "p"} {
+		if w, _ := forShell(t, d, "unmount", "--sid", sid, ""); strings.Join(w, " ") != want {
+			t.Errorf("mounts of %s: %q", sid, w)
+		}
+	}
 	if _, err := os.Stat(base + "/state"); err == nil {
 		t.Error("a suggestion wrote into the state directory")
 	}
@@ -170,6 +177,21 @@ func TestSuggestionsInThePrompt(t *testing.T) {
 	for _, s := range get("st") {
 		if s.Line == "status" && !strings.HasPrefix(s.About, "Show a session's state") {
 			t.Errorf("%+v", s)
+		}
+	}
+}
+
+// What the user types for the session of the prompt, and what is run, is about that session.
+func TestSuggestionsForTheSessionOfThePrompt(t *testing.T) {
+	d, base := testDeps(t)
+	q := fakeSession(t, base, "/work/q")
+	fakeSession(t, base, "/work/p")
+	if got := lines(suggester(d, q)("unmount ")); strings.Join(got, "|") != "unmount p" {
+		t.Errorf("%q", got)
+	}
+	for _, line := range []string{"allow egress ho", "deny port 8"} {
+		if got := suggester(d, q)(line); len(got) == 0 {
+			t.Errorf("nothing for %q", line)
 		}
 	}
 }
