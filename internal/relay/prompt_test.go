@@ -51,7 +51,9 @@ func newTTYRelay(t *testing.T, promptFn func(string) string) *ttyRelay {
 	if fn == nil {
 		fn = func(string) string { return "ok" }
 	}
+	ended := make(chan struct{})
 	go func() {
+		defer close(ended)
 		res, _ := Run(Options{Conn: c, Hello: attach.HelloMsg{Mode: attach.ModeAgent, Term: "xterm"}, Leader: 0x1c, In: slave, Out: slave, TTY: slave,
 			Winch: r.winch, ResultHold: 60 * time.Millisecond, AskGuard: testGuard, Clipboard: true, Suggest: r.suggest,
 			Prompt: func(line string) string { r.calls <- line; return fn(line) }})
@@ -60,7 +62,15 @@ func newTTYRelay(t *testing.T, promptFn func(string) string) *ttyRelay {
 	<-d.ready
 	// typing before the relay has made the terminal raw would hit the line discipline (which swallows Ctrl-\)
 	eventually(t, "raw mode", func() bool { return termFlags(t, slave)&syscall.ICANON == 0 })
-	t.Cleanup(func() { d.raw.Close() })
+	t.Cleanup(func() {
+		d.raw.Close()
+		// at its end the relay restores the terminal by the number of its file, which the next test may get
+		select {
+		case <-ended:
+		case <-time.After(5 * time.Second):
+			t.Error("the relay does not end")
+		}
+	})
 	return r
 }
 
