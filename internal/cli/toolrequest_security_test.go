@@ -333,7 +333,7 @@ func TestRequestWebAccess(t *testing.T) {
 
 	p = run(sid, "isolait request egress internet && isolait whoami check host anything.example; isolait whoami check host bad.example")
 	user.waitFor("every public address")
-	user.waitFor("+ egress = 'internet'")
+	user.waitFor("ephemeral · 15 minutes")
 	user.answer("isolait allow egress internet", allowKey)
 	ends(p, 1, "granted: the network level is internet now", "granted: anything.example", "not granted: bad.example")
 	ends(run(sid, "isolait request egress safe"), 0, "granted already")

@@ -382,16 +382,20 @@ func Main(base, id, stateDir, exe string, hooks Hooks) error {
 			return "pong", nil
 		case r.Op == "status":
 			return k.status(), nil
-		case r.Op == "set" && len(r.Args) >= 2: // args: the treatment, the tool's definition, the caller's environment
+		case r.Op == "set" && len(r.Args) >= 3: // args: the treatment, the tool's definition, how long, the caller's environment
 			var t config.SecretTool
-			for _, kv := range r.Args[2:] { // the SSH agent and the keyring may be known only where the user typed this
+			for _, kv := range r.Args[3:] { // the SSH agent and the keyring may be known only where the user typed this
 				v, val, _ := strings.Cut(kv, "=")
 				os.Setenv(v, val)
 			}
 			if err := json.Unmarshal([]byte(r.Args[1]), &t); err != nil {
 				return nil, err
 			}
-			return k.set(t, r.Args[0])
+			d, err := time.ParseDuration(r.Args[2])
+			if err != nil {
+				return nil, err
+			}
+			return k.allowFor(t, r.Args[0], d, -1)
 		case r.Op == "approve" && len(r.Args) == 2: // args: the tool, yes or no
 			return "ok", k.approve(r.Args[0], r.Args[1] == "yes")
 		case r.Op == "stop":
@@ -449,13 +453,13 @@ func Start(base, id, exe string) error {
 	return errors.New("the process that asks you and holds the secret tools did not start; see " + logf.Name())
 }
 
-// Set gives a tool a treatment in a running session. The keeper takes over the caller's environment.
-func Set(base, id string, t config.SecretTool, how string) ([]string, error) {
+// Set gives a tool a treatment in a running session, for the time d; with 0 there is no limit. The keeper takes over the caller's environment.
+func Set(base, id string, t config.SecretTool, how string, d time.Duration) ([]string, error) {
 	b, err := json.Marshal(t)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := ctl.CallWait(daemon.KeeperPath(base, id), ctl.Request{Op: "set", Args: append([]string{how, string(b)}, os.Environ()...)}, secretWait+30*time.Second)
+	resp, err := ctl.CallWait(daemon.KeeperPath(base, id), ctl.Request{Op: "set", Args: append([]string{how, string(b), d.String()}, os.Environ()...)}, secretWait+30*time.Second)
 	if err != nil {
 		return nil, err
 	}

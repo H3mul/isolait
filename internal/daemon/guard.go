@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/H3mul/isolait/internal/ctl"
 	"github.com/H3mul/isolait/internal/held"
@@ -433,6 +434,11 @@ func (h *hotMounts) close() {
 // SetWrite opens (allow) or guards (deny) one path of a running session. Letting a held folder out needs agreed, the ID
 // of the plan that a first call returned.
 func SetWrite(base, id string, allow bool, p, agreed string, force bool) (WriteChange, error) {
+	return SetWriteFor(base, id, allow, p, agreed, force, 0)
+}
+
+// SetWriteFor is SetWrite for an allow that ends after d; with 0 it has no limit.
+func SetWriteFor(base, id string, allow bool, p, agreed string, force bool, d time.Duration) (WriteChange, error) {
 	op, mode := "deny-write", ""
 	if allow {
 		op = "allow-write"
@@ -441,7 +447,7 @@ func SetWrite(base, id string, allow bool, p, agreed string, force bool) (WriteC
 		mode = "force"
 	}
 	var c WriteChange
-	resp, err := ctl.Call(session.SocketPath(base, id), ctl.Request{Op: op, Args: []string{p, agreed, mode}})
+	resp, err := ctl.Call(session.SocketPath(base, id), ctl.Request{Op: op, Args: []string{p, agreed, mode, d.String()}})
 	if err != nil {
 		return c, err
 	}

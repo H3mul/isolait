@@ -77,6 +77,7 @@ type Question struct {
 	Saved   []string `json:"saved,omitempty"`    // how the saved settings would differ with --save, which a yes does not do
 	SavedIn string   `json:"saved_in,omitempty"` // their file
 	Back    bool     `json:"back,omitempty"`     // what ends comes back when the user resumes the session
+	For     string   `json:"for,omitempty"`      // how long what ends holds, in words; empty: until the session ends
 }
 
 // Group is what changes in one place.
@@ -92,6 +93,17 @@ func (g Group) Name() string {
 		return HeadKeeps + ", " + g.Scope
 	}
 	return HeadKeeps
+}
+
+// EndsName is the heading of what a yes changes until it ends.
+func (q Question) EndsName() string {
+	switch {
+	case q.For != "":
+		return "ephemeral · " + q.For
+	case q.Back:
+		return HeadBack
+	}
+	return HeadEnds
 }
 
 // The headings of the parts of a question.

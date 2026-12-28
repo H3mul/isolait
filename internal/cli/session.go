@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/H3mul/isolait/internal/attach"
@@ -169,6 +170,9 @@ func statusCmd(d deps) *cobra.Command {
 			fmt.Fprintf(w, "requests    %s\n", st.Requests)
 			if q, err := daemon.OpenQuestion(base, id); err == nil && q != nil {
 				fmt.Fprintf(w, "  waiting   %s (isolait approve request)\n", printable(q.Title))
+			}
+			for _, t := range st.Timed {
+				fmt.Fprintf(w, "for a time  %s\n", timedLine(t, time.Now()))
 			}
 			for _, t := range st.Tools {
 				state := t.State
@@ -860,14 +864,18 @@ func unmountCmd(d deps) *cobra.Command {
 func allowCmd(d deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "allow", Short: "Grant the running session access to something on the host"}
 	cmd.AddCommand(egressChangeCmd(d, "allow"), writeCmd(d, true), toolChangeCmd(d, true))
-	cmd.AddCommand(withSave(&cobra.Command{
+	cmd.AddCommand(withFor(withSave(&cobra.Command{
 		Use: "port <port|range>", Short: "Forward sandbox 127.0.0.1:<port> to the host's 127.0.0.1:<port> (TCP)", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			base, id, err := target(cmd, d, nil)
 			if err != nil {
 				return err
 			}
-			r, err := daemon.AllowPorts(base, id, args[0])
+			limit, err := limitOf(cmd)
+			if err != nil {
+				return err
+			}
+			r, err := daemon.AllowPortsFor(base, id, args[0], limit)
 			if err != nil {
 				return err
 			}
@@ -878,9 +886,17 @@ func allowCmd(d deps) *cobra.Command {
 				fmt.Fprintf(w, "opened %s in session %s: sandbox 127.0.0.1 -> host 127.0.0.1 (TCP); open ports: %s\n", portList(r.Changed), id, orNone(intsToStrings(r.Open)))
 			}
 			fmt.Fprintln(w, "note: the host service cannot tell the sandbox's connections from your own local ones")
+			if limit > 0 {
+				ports, _ := netd.ParsePorts(args[0])
+				var all []string
+				for _, p := range ports {
+					all = append(all, fmt.Sprint(p))
+				}
+				sayLimits(w, base, id, "port", all...)
+			}
 			return changed(cmd, d, base, id, nil, savesPorts(args[0], true))
 		},
-	}))
+	})))
 	return cmd
 }
 
@@ -905,17 +921,21 @@ func writeCmd(d deps, allow bool) *cobra.Command {
 		if err != nil {
 			return err
 		}
+		limit, err := limitOf(cmd)
+		if err != nil {
+			return err
+		}
 		w := cmd.OutOrStdout()
 		before, err := daemon.Query(base, id)
 		if err != nil {
 			return err
 		}
-		c, err := daemon.SetWrite(base, id, allow, args[0], "", force)
+		c, err := daemon.SetWriteFor(base, id, allow, args[0], "", force, limit)
 		if err == nil && c.Ask != nil {
 			a := c.Ask
 			home, _ := os.UserHomeDir()
 			keeps, ends := keeper.WriteGroups(keeper.HostPath(before.Mounts, c.Path, home), a.Added, a.Replaced, a.Deleted)
-			printGroups(w, keeps, ends, before.Ephemeral)
+			printGroups(w, keeps, ends, before.Ephemeral, limit)
 			for _, x := range a.Sample {
 				fmt.Fprintf(w, "  %s\n", printable(x))
 			}
@@ -933,7 +953,7 @@ func writeCmd(d deps, allow bool) *cobra.Command {
 			if !yes {
 				return errors.New("nothing was copied; the folder is still held")
 			}
-			if c, err = daemon.SetWrite(base, id, allow, args[0], a.ID, force); err == nil && c.Ask != nil {
+			if c, err = daemon.SetWriteFor(base, id, allow, args[0], a.ID, force, limit); err == nil && c.Ask != nil {
 				return errors.New("the folder changed since it was shown; nothing was copied: run the command again")
 			}
 		}
@@ -954,6 +974,13 @@ func writeCmd(d deps, allow bool) *cobra.Command {
 				fmt.Fprintln(w, "note: settings in it can make git run commands on the host; see what changed in it with `isolait review` before you use git there")
 			}
 		}
+		if limit > 0 {
+			sayLimits(w, base, id, "write", c.Path)
+			if c.Held {
+				fmt.Fprintln(w, "note: a program that works in it then goes on writing to the host until it ends")
+			}
+			return changed(cmd, d, base, id, nil, nil)
+		}
 		rel, _ := inProject(before.Workdir, []string{c.Path})
 		var refused error
 		if save, _ := cmd.Flags().GetBool("save"); save && len(rel) == 0 {
@@ -972,7 +999,10 @@ func writeCmd(d deps, allow bool) *cobra.Command {
 		c.Flags().BoolVar(&yes, "yes", false, "copy a held folder to the host without asking")
 	}
 	c.Flags().BoolVar(&force, "force", false, "go on although processes use the folder")
-	return withSave(c)
+	if withSave(c); allow {
+		withFor(c)
+	}
+	return c
 }
 
 // ask puts a yes-or-no question on the terminal. Without one it refuses, naming the flag that answers it.
@@ -1048,6 +1078,10 @@ func egressChangeCmd(d deps, verb string) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			limit, err := limitOf(cmd)
+			if err != nil {
+				return err
+			}
 			w := cmd.OutOrStdout()
 			var saves []func(s *config.Saved, others config.Grants)
 			defer func() { // what was done before an error counts too
@@ -1067,7 +1101,7 @@ func egressChangeCmd(d deps, verb string) *cobra.Command {
 				if pr, ok := cat.Lookup(a); ok { // a provider name: one host entry per host of the set
 					var st daemon.EgressStatus
 					for _, h := range pr.Hosts {
-						if st, err = daemon.EgressChange(base, id, verb, "host:"+h.Text); err != nil {
+						if st, err = daemon.EgressFor(base, id, verb, "host:"+h.Text, limit); err != nil {
 							return err
 						}
 					}
@@ -1086,9 +1120,16 @@ func egressChangeCmd(d deps, verb string) *cobra.Command {
 						}
 					})
 					fmt.Fprintf(w, "%s egress %s (%d hosts) in session %s: egress %s, %d allowed, %d denied\n", verb, a, len(pr.Hosts), id, st.Level, len(st.Allow), len(st.Deny))
+					if limit > 0 {
+						var all []string
+						for _, h := range pr.Hosts {
+							all = append(all, h.Text)
+						}
+						sayLimits(w, base, id, "host", all...)
+					}
 					continue
 				}
-				st, err := daemon.EgressChange(base, id, verb, a)
+				st, err := daemon.EgressFor(base, id, verb, a, limit)
 				if err != nil {
 					return err
 				}
@@ -1106,6 +1147,13 @@ func egressChangeCmd(d deps, verb string) *cobra.Command {
 					}
 				})
 				fmt.Fprintf(w, "%s egress %s in session %s: egress %s, %d allowed, %d denied\n", verb, a, id, st.Level, len(st.Allow), len(st.Deny))
+				if limit > 0 {
+					if _, entry, isEntry := strings.Cut(a, ":"); isEntry {
+						sayLimits(w, base, id, "host", entry)
+					} else {
+						sayLimits(w, base, id, "egress", a)
+					}
+				}
 				if _, entry, _ := strings.Cut(a, ":"); verb == "allow" && slices.Contains(st.Deny, entry) {
 					fmt.Fprintf(w, "warning: %s stays closed in this session: it was denied, and a denial wins over every allow\n", entry)
 				}
@@ -1118,7 +1166,10 @@ func egressChangeCmd(d deps, verb string) *cobra.Command {
 			return nil
 		},
 	}
-	return withSave(c)
+	if withSave(c); verb == "allow" {
+		withFor(c)
+	}
+	return c
 }
 
 // portList renders ports compactly: a run of consecutive ports as a range.

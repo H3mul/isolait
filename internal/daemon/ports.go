@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/H3mul/isolait/internal/ctl"
 	"github.com/H3mul/isolait/internal/netd"
@@ -17,9 +18,14 @@ type PortResult struct {
 	Open    []int `json:"open"`
 }
 
+// commander is the network engine.
+type commander interface {
+	command(line string) (string, error)
+}
+
 // portOp applies a grant or revoke to the network engine. A grant is all or nothing: if one port of a range
 // cannot be opened, the ones this call opened are closed again. A revoke closes whichever of the ports are open.
-func portOp(e *netEngine, allow bool, spec string) (PortResult, error) {
+func portOp(e commander, allow bool, spec string) (PortResult, error) {
 	ports, err := netd.ParsePorts(spec)
 	if err != nil {
 		return PortResult{}, err
@@ -66,7 +72,7 @@ func portOp(e *netEngine, allow bool, spec string) (PortResult, error) {
 }
 
 // openPorts asks the engine which ports are open.
-func openPorts(e *netEngine) ([]int, error) {
+func openPorts(e commander) ([]int, error) {
 	out, err := e.command("list")
 	if err != nil {
 		return nil, err
@@ -81,16 +87,21 @@ func openPorts(e *netEngine) ([]int, error) {
 
 // AllowPorts opens a port or range ("8080", "3000-3010") on the running session's loopback.
 func AllowPorts(base, id, spec string) (PortResult, error) {
-	return portCall(base, id, "allow-ports", spec)
+	return AllowPortsFor(base, id, spec, 0)
+}
+
+// AllowPortsFor is AllowPorts for a time; with 0 there is no limit.
+func AllowPortsFor(base, id, spec string, d time.Duration) (PortResult, error) {
+	return portCall(base, id, "allow-ports", spec, d)
 }
 
 // DenyPorts closes the open grants in a port or range, ending their connections.
 func DenyPorts(base, id, spec string) (PortResult, error) {
-	return portCall(base, id, "deny-ports", spec)
+	return portCall(base, id, "deny-ports", spec, 0)
 }
 
-func portCall(base, id, op, spec string) (PortResult, error) {
-	resp, err := ctl.Call(session.SocketPath(base, id), ctl.Request{Op: op, Args: []string{spec}})
+func portCall(base, id, op, spec string, d time.Duration) (PortResult, error) {
+	resp, err := ctl.Call(session.SocketPath(base, id), ctl.Request{Op: op, Args: []string{spec, d.String()}})
 	if err != nil {
 		return PortResult{}, err
 	}

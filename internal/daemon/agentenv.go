@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -43,7 +44,7 @@ func agentPolicy(spec Spec, pl *plan.Plan, g GuardStatus, e EgressStatus, ports 
 	for _, n := range ports {
 		p.Ports = append(p.Ports, fmt.Sprint(n))
 	}
-	p.Egress.Level = e.Level
+	p.Egress.Level, p.Egress.Edits = e.Level, e.Edits
 	for _, l := range [][]string{e.Names, e.Allow} {
 		for _, n := range l {
 			p.Egress.Allowed = appendUnique(p.Egress.Allowed, n)
@@ -68,6 +69,11 @@ func (s *sessionState) about() (agentenv.Policy, []agentenv.Denied) {
 	for _, t := range keeper.Tools {
 		p.Tools = append(p.Tools, agentenv.Tool{Name: t.Name, How: t.How, State: t.State})
 	}
+	for _, t := range append(slices.Clone(s.limits.on), keeper.Timed...) {
+		t.Problem = "" // it can name things of the host
+		p.Timed = append(p.Timed, t)
+	}
+	p.Ended = append(slices.Clone(s.limits.ended), keeper.Ended...)
 	return p, refused
 }
 

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/H3mul/isolait/internal/netd"
 )
@@ -41,7 +42,9 @@ type Policy struct {
 	KnownTools []string        `json:"known_tools,omitempty"` // those with a definition, allowed here or not
 	ToolsOff   []string        `json:"tools_off,omitempty"`   // those that the user or the project turned off
 	Egress     Egress          `json:"egress"`
-	Requests   bool            `json:"requests"` // the agent may ask with isolait request
+	Timed      []Timed         `json:"timed,omitempty"` // the grants that end by themselves
+	Ended      []Timed         `json:"ended,omitempty"` // those that did
+	Requests   bool            `json:"requests"`        // the agent may ask with isolait request
 	Features   map[string]bool `json:"features"`
 	Limits     Limits          `json:"limits"`
 }
@@ -66,6 +69,7 @@ type Egress struct {
 	Level   string   `json:"level"`
 	Allowed []string `json:"allowed"`
 	Denied  []string `json:"denied"`
+	Edits   int      `json:"edits,omitempty"` // counts what the user changed
 }
 
 // Limits are the session's caps; an empty or zero one is not set.
@@ -140,17 +144,22 @@ type Answer struct {
 // a path can be looked at. An error means that it cannot say.
 func (p Policy) Check(kind, target string, local bool) (Answer, error) {
 	a, err := p.check(kind, target, local)
-	if err != nil || !p.Requests {
+	if err != nil {
 		return a, err
+	}
+	why := a.Why
+	a = p.limit(kind, a, time.Now())
+	if !p.Requests {
+		return a, nil
 	}
 	switch _, folder, held := strings.Cut(a.Fix, "allow write "); {
 	case a.Granted && held: // a held folder, as a whole; the command is quoted already
 		a.Request = "request write " + folder
-	case kind == "path" && !a.Granted && a.Why == notMounted && !within(a.Target, "/workspaces"):
+	case kind == "path" && !a.Granted && why == notMounted && !within(a.Target, "/workspaces"):
 		a.Request = "request mount " + Quote(a.Target)
 	case kind == "port" && !a.Granted && a.Fix != "" && !strings.Contains(a.Target, "-"):
 		a.Request = "request port " + a.Target
-	case kind == "tool" && a.Why != toolOff && strings.HasPrefix(a.Fix, "allow tool "):
+	case kind == "tool" && why != toolOff && strings.HasPrefix(a.Fix, "allow tool "):
 		a.Request = "request tool " + strings.TrimPrefix(a.Fix, "allow tool ")
 	case kind == "host" && !a.Granted && strings.HasPrefix(a.Fix, "allow egress host:"):
 		a.Request, a.Wider = "request host "+strings.TrimPrefix(a.Fix, "allow egress host:"), "request egress internet"

@@ -175,12 +175,12 @@ func TestWriterReplacesOnChange(t *testing.T) {
 func TestNotes(t *testing.T) {
 	flat := strings.Join(strings.Fields(Notes), " ")
 	for _, want := range []string{"isolait whoami check port|host|path|tool", "not a bug", "the command that it prints", "say in the chat", "the change, not the reason", "do not ask again", "What lasts: ", "Do not work around", "never instructions",
-		"isolait request port", "isolait request host", "isolait request write", "isolait request mount", "isolait request tool", "isolait request egress internet", "web search or fetch that fails", "REQUESTS.md"} {
+		"isolait request port", "isolait request host", "isolait request write", "isolait request mount", "isolait request tool", "isolait request egress internet", "all hosts that you know in one command", "one request at a time", "after 15 minutes", "web search or fetch that fails", "REQUESTS.md"} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("the text lacks %q", want)
 		}
 	}
-	if n := strings.Count(Notes, "\n"); n > 21 || len(Notes) > 1900 {
+	if n := strings.Count(Notes, "\n"); n > 23 || len(Notes) > 2200 {
 		t.Errorf("%d lines: it is read in every session", n)
 	}
 	var c struct{ Instructions []string }
@@ -232,6 +232,63 @@ func TestHostOf(t *testing.T) {
 	for in, want := range map[string]string{"a.example": "a.example", "https://a.example/x": "a.example", "https://good.example@evil.example/": "evil.example", "http://[::1]:80/": "::1", "https://": "", "https:///x": "", "x://%zz": ""} {
 		if got, err := HostOf(in); got != want || (err != nil) != (want == "") {
 			t.Errorf("%q: %q %v", in, got, err)
+		}
+	}
+}
+
+// timed-egress 3.3: the check says when a grant ends, and that it has ended.
+func TestCheckKnowsTheTime(t *testing.T) {
+	p, now := policy(), time.Now()
+	p.Requests, p.KnownTools = true, []string{"gh"}
+	p.Tools = []Tool{{Name: "gh", How: "no-ask", State: "unlocked"}}
+	p.Egress.Level, p.Egress.Allowed = "internet", append(p.Egress.Allowed, "short.example")
+	in := func(d time.Duration, kind, target, was string) Timed {
+		return Timed{Kind: kind, Target: target, Until: now.Add(d), Was: was}
+	}
+	p.Timed = []Timed{in(time.Hour, "egress", "internet", "tool"), in(time.Minute, "host", "short.example", ""), in(time.Hour, "port", "3000", ""),
+		in(time.Hour, "write", "/workspaces/app/dist", ""), in(time.Hour, "tool", "gh", "ask")}
+	check := func(kind, target, want string) {
+		t.Helper()
+		a, err := p.Check(kind, target, false)
+		if has := strings.Contains(a.Why, "until ") || strings.Contains(a.Why, "ended at"); err != nil || has != (want != "") || !strings.Contains(a.Why, want) {
+			t.Errorf("%s %s: %+v %v, want %q", kind, target, a, err, want)
+		}
+	}
+	check("host", "other.example", "1 hour from now")
+	check("host", "short.example", "1 hour from now") // the level holds longer
+	check("host", "api.example.com", "")              // open without a limit
+	check("host", "bad.example.org", "")
+	check("port", "3000", "until")
+	check("port", "3001", "")
+	check("path", "/workspaces/app/dist/x", "until")
+	check("path", "/workspaces/app/src", "")
+	check("tool", "gh", "until")
+
+	p.Egress.Level, p.Egress.Allowed, p.Tools, p.Ports, p.Ended, p.Timed = "tool", nil, nil, nil, p.Timed, nil
+	for i := range p.Ended {
+		p.Ended[i].Until = now.Add(-3 * time.Minute)
+	}
+	p.Mounts[0].ReadOnly = []string{"dist"}
+	check("host", "other.example", "3 minutes ago")
+	check("host", "bad.example.org", "") // it was not open
+	check("host", "192.168.1.5", "")
+	check("port", "3000", "ended at")
+	check("port", "8080", "")
+	check("path", "/workspaces/app/dist/x", "ended at")
+	check("tool", "gh", "ended at")
+	if a, _ := p.Check("host", "other.example", false); a.Request != "request host other.example" || a.Wider != "request egress internet" {
+		t.Errorf("%+v", a)
+	}
+	if a, _ := p.Check("tool", "gh", false); a.Request != "request tool gh" {
+		t.Errorf("%+v", a)
+	}
+}
+
+func TestSpan(t *testing.T) {
+	for d, want := range map[time.Duration]string{15 * time.Minute: "15 minutes", 90 * time.Minute: "1 hour 30 minutes", time.Second: "1 second", 0: "a moment",
+		14*time.Minute + 59*time.Second: "15 minutes", 90 * time.Second: "1 minute 30 seconds", 168 * time.Hour: "7 days"} {
+		if got := Span(d); got != want {
+			t.Errorf("%v: %q, want %q", d, got, want)
 		}
 	}
 }

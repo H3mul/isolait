@@ -101,7 +101,7 @@ func TestAllowAndDenyEgressExpandProviderNames(t *testing.T) {
 	if _, err := run(t, d, "allow", "egress", "anthropic", "--sid", id); err != nil {
 		t.Fatal(err)
 	}
-	want := [][]string{{"allow", "host:api.anthropic.com"}, {"allow", "host:console.anthropic.com"}, {"allow", "host:platform.claude.com"}, {"allow", "host:claude.ai"}}
+	want := [][]string{{"allow", "host:api.anthropic.com", "0s"}, {"allow", "host:console.anthropic.com", "0s"}, {"allow", "host:platform.claude.com", "0s"}, {"allow", "host:claude.ai", "0s"}}
 	if got := requests(); !reflect.DeepEqual(got, want) {
 		t.Errorf("allow egress anthropic sent %v, want %v", got, want)
 	}
@@ -112,7 +112,7 @@ func TestAllowAndDenyEgressExpandProviderNames(t *testing.T) {
 	if _, err := run(t, d, "allow", "egress", "nope", "--sid", id); err != nil {
 		t.Fatal(err)
 	}
-	want = append(want, [][]string{{"deny", "host:api.anthropic.com"}, {"deny", "host:console.anthropic.com"}, {"deny", "host:platform.claude.com"}, {"deny", "host:claude.ai"}, {"allow", "nope"}}...)
+	want = append(want, [][]string{{"deny", "host:api.anthropic.com", "0s"}, {"deny", "host:console.anthropic.com", "0s"}, {"deny", "host:platform.claude.com", "0s"}, {"deny", "host:claude.ai", "0s"}, {"allow", "nope", "0s"}}...)
 	if got := requests(); !reflect.DeepEqual(got, want) {
 		t.Errorf("sequence %v, want %v", got, want)
 	}

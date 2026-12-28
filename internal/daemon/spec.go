@@ -5,6 +5,7 @@ package daemon
 import (
 	"time"
 
+	"github.com/H3mul/isolait/internal/agentenv"
 	"github.com/H3mul/isolait/internal/config"
 	"github.com/H3mul/isolait/internal/netd"
 )
@@ -92,6 +93,9 @@ type KeeperStatus struct {
 	Requests string       `json:"requests"`        // on, or why not
 	Known    []string     `json:"known,omitempty"` // the tools that have a definition
 	Off      []string     `json:"off,omitempty"`   // those that the settings or the user turned off
+
+	Timed []agentenv.Timed `json:"timed,omitempty"` // tools that are allowed for a time
+	Ended []agentenv.Timed `json:"ended,omitempty"` // and those whose time is over
 }
 
 // RequestsOn is the state in which the agent may ask.
@@ -99,29 +103,30 @@ const RequestsOn = "on"
 
 // Status is what `isolait status` and `isolait list` show.
 type Status struct {
-	ID             string         `json:"id"`
-	State          string         `json:"state"` // attached or detached: a session lives only while its agent runs
-	Profile        string         `json:"profile"`
-	ProfileSource  string         `json:"profile_source,omitempty"`
-	Ephemeral      bool           `json:"ephemeral,omitempty"`
-	PID            int            `json:"pid"` // the daemon
-	Started        time.Time      `json:"started"`
-	Workdir        string         `json:"workdir"`
-	Mounts         []MountInfo    `json:"mounts"`
-	Roots          []string       `json:"roots"`           // tool roots exposed read-only
-	Ports          []int          `json:"ports"`           // open port grants
-	EnvNames       []string       `json:"env"`             // variable names passed in (never values)
-	Warnings       []string       `json:"warnings"`        // start-time warnings, e.g. dangling links
-	Links          []string       `json:"links,omitempty"` // linked files in the home: "path <- host path"
-	Limits         LimitsStatus   `json:"limits"`
-	Masked         []string       `json:"masked,omitempty"` // host submounts under system directories hidden by an empty read-only directory
-	Guard          GuardStatus    `json:"guard"`
-	Egress         EgressStatus   `json:"egress"`             // the egress policy now, and the changes since start
-	Tools          []ToolStatus   `json:"tools,omitempty"`    // the secret tools that are allowed
-	RequestsWanted bool           `json:"requests_wanted"`    // agent_requests
-	NoClipboard    bool           `json:"no_clipboard"`       // clipboard = false
-	Requests       string         `json:"requests"`           // whether the agent may ask the user: on, or why not
-	Refusals       []netd.Refusal `json:"refusals,omitempty"` // the most recent names and addresses the policy refused
-	Network        string         `json:"network"`            // up, or down with the reason
-	NetPID         int            `json:"net_pid,omitempty"`  // the network engine process, for debugging
+	ID             string           `json:"id"`
+	State          string           `json:"state"` // attached or detached: a session lives only while its agent runs
+	Profile        string           `json:"profile"`
+	ProfileSource  string           `json:"profile_source,omitempty"`
+	Ephemeral      bool             `json:"ephemeral,omitempty"`
+	PID            int              `json:"pid"` // the daemon
+	Started        time.Time        `json:"started"`
+	Workdir        string           `json:"workdir"`
+	Mounts         []MountInfo      `json:"mounts"`
+	Roots          []string         `json:"roots"`           // tool roots exposed read-only
+	Ports          []int            `json:"ports"`           // open port grants
+	Timed          []agentenv.Timed `json:"timed,omitempty"` // the grants that end by themselves
+	EnvNames       []string         `json:"env"`             // variable names passed in (never values)
+	Warnings       []string         `json:"warnings"`        // start-time warnings, e.g. dangling links
+	Links          []string         `json:"links,omitempty"` // linked files in the home: "path <- host path"
+	Limits         LimitsStatus     `json:"limits"`
+	Masked         []string         `json:"masked,omitempty"` // host submounts under system directories hidden by an empty read-only directory
+	Guard          GuardStatus      `json:"guard"`
+	Egress         EgressStatus     `json:"egress"`             // the egress policy now, and the changes since start
+	Tools          []ToolStatus     `json:"tools,omitempty"`    // the secret tools that are allowed
+	RequestsWanted bool             `json:"requests_wanted"`    // agent_requests
+	NoClipboard    bool             `json:"no_clipboard"`       // clipboard = false
+	Requests       string           `json:"requests"`           // whether the agent may ask the user: on, or why not
+	Refusals       []netd.Refusal   `json:"refusals,omitempty"` // the most recent names and addresses the policy refused
+	Network        string           `json:"network"`            // up, or down with the reason
+	NetPID         int              `json:"net_pid,omitempty"`  // the network engine process, for debugging
 }

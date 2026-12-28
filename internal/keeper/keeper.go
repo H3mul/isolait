@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -85,6 +86,8 @@ type tool struct {
 	opened chan struct{} // closed when the box that is being made is there or failed; nil: none
 	undo   func()        // leaves direct
 
+	limit limit // when it is allowed for a time
+
 	stop chan struct{} // closed when commands must end: another treatment, a lock, the end
 	runs int
 }
@@ -112,12 +115,22 @@ type Keeper struct {
 	over    chan struct{} // closed when the session ends
 
 	requests requests
-	off      map[string]bool // tools that the user turned off in this session
-	rounds   map[string]int  // how often each tool was changed
+	off      map[string]bool  // tools that the user turned off in this session
+	rounds   map[string]int   // how often each tool was changed
+	ending   map[string]*tool // tools whose time is over and which could not go back yet; they are off
+	finished []agentenv.Timed // tools whose time is over, for the agent
+}
+
+// limit is the time for which a tool is allowed, and what held before.
+type limit struct {
+	until time.Time // zero: no limit
+	was   string    // the treatment, or off
+	def   config.SecretTool
+	off   bool // the user had turned it off
 }
 
 func newKeeper(h host) *Keeper {
-	return &Keeper{h: h, tools: map[string]*tool{}, turn: make(chan struct{}, 1), over: make(chan struct{}), off: map[string]bool{}, rounds: map[string]int{}, requests: requests{refused: map[string]bool{}}}
+	return &Keeper{h: h, tools: map[string]*tool{}, turn: make(chan struct{}, 1), over: make(chan struct{}), off: map[string]bool{}, rounds: map[string]int{}, ending: map[string]*tool{}, requests: requests{refused: map[string]bool{}}}
 }
 
 // lock forgets the secret and ends what runs. The caller holds k.mu.
@@ -140,13 +153,86 @@ func (k *Keeper) unlocked(t *tool) bool {
 	return t.granted
 }
 
-// expire locks the tools whose time is over.
+// expire locks the tools whose yes is over, and puts those back that were allowed for a time.
 func (k *Keeper) expire() {
 	k.mu.Lock()
-	defer k.mu.Unlock()
+	var over []*tool
 	for _, t := range k.tools {
 		k.unlocked(t)
+		if k.isOver(t) {
+			over = append(over, t)
+		}
 	}
+	for _, t := range k.ending {
+		if k.isOver(t) {
+			over = append(over, t)
+		}
+	}
+	k.mu.Unlock()
+	for _, t := range over { // without the lock: k.setting comes first
+		k.endLimit(t)
+	}
+}
+
+// isOver says whether the time of t is over and its end is due. The caller holds k.mu.
+func (k *Keeper) isOver(t *tool) bool {
+	now, name := k.h.now(), t.def.Name
+	if k.ending[name] == t {
+		return now.Sub(t.last) >= time.Minute // not more often: it can run a command of the user
+	}
+	return k.tools[name] == t && !t.limit.until.IsZero() && !now.Before(t.limit.until)
+}
+
+// endLimit gives a tool the treatment from before. When that fails the tool is off until it works.
+func (k *Keeper) endLimit(t *tool) {
+	k.setting.Lock()
+	defer k.setting.Unlock()
+	k.mu.Lock()
+	l, name, due := t.limit, t.def.Name, k.isOver(t) && !k.ended // the user can have changed it meanwhile
+	k.mu.Unlock()
+	if !due {
+		return
+	}
+	def := l.def
+	if l.was == config.ToolOff {
+		def = t.def
+	}
+	_, err := k.apply(def, l.was, 0, -1)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "the time of %s is over, and it could not go back to %s: %v\n", name, l.was, err)
+		k.apply(t.def, config.ToolOff, 0, -1)
+	}
+	k.mu.Lock()
+	k.off[name] = l.off
+	if err != nil {
+		t.problem, t.last = err.Error(), k.h.now()
+		k.ending[name] = t
+	}
+	e := agentenv.Timed{Kind: "tool", Target: name, Until: l.until}
+	k.finished = append(slices.DeleteFunc(k.finished, func(x agentenv.Timed) bool { return x.Target == name }), e)
+	k.mu.Unlock()
+	k.h.log(entry{Tool: name, Decision: "the time is over"})
+}
+
+// timed lists the tools that are allowed for a time. The caller holds k.mu.
+func (k *Keeper) timed() (out []agentenv.Timed) {
+	for _, m := range []map[string]*tool{k.tools, k.ending} {
+		for _, name := range slices.Sorted(maps.Keys(m)) {
+			t := m[name]
+			if t.limit.until.IsZero() {
+				continue
+			}
+			x := agentenv.Timed{Kind: "tool", Target: name, Until: t.limit.until, Was: t.limit.was}
+			if x.Was == config.ToolOff {
+				x.Was = ""
+			}
+			if k.ending[name] == t {
+				x.Problem = "it could not go back to " + x.Was + " and is off: " + t.problem
+			}
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 // set gives a tool a treatment. It holds at once: commands that run are ended. The answer is for the user.
@@ -159,8 +245,41 @@ var errChanged = errors.New("the tool changed meanwhile")
 
 // setIf is set, unless the tool was changed since round, when that is not negative.
 func (k *Keeper) setIf(def config.SecretTool, how string, round int) (notes []string, err error) {
+	return k.allowFor(def, how, 0, round)
+}
+
+// allowFor is setIf for the time d; with 0 there is no limit.
+func (k *Keeper) allowFor(def config.SecretTool, how string, d time.Duration, round int) (notes []string, err error) {
 	k.setting.Lock()
 	defer k.setting.Unlock()
+	return k.apply(def, how, d, round)
+}
+
+// apply does what allowFor says. The caller holds k.setting.
+func (k *Keeper) apply(def config.SecretTool, how string, d time.Duration, round int) (notes []string, err error) {
+	k.mu.Lock()
+	l := limit{was: config.ToolOff, off: k.off[def.Name]}
+	if t := k.tools[def.Name]; t != nil {
+		timed := !t.limit.until.IsZero()
+		if l.was, l.def = t.how, t.def; timed {
+			l = t.limit
+		}
+		if (timed || d > 0) && t.how == how && reflect.DeepEqual(t.def, def) && (round < 0 || k.rounds[def.Name] == round) {
+			defer k.mu.Unlock()
+			if timed { // only the time changes; what runs goes on
+				if d == 0 {
+					t.limit = limit{}
+				} else {
+					t.limit.until = k.h.now().Add(d)
+				}
+				k.rounds[def.Name]++
+			}
+			return nil, nil
+		}
+	} else if t := k.ending[def.Name]; t != nil {
+		l = t.limit
+	}
+	k.mu.Unlock()
 	var env []string
 	if how == config.ToolDirect { // first of all: when it fails, the tool stays as it is
 		if env, err = k.h.secret(def); err != nil {
@@ -195,6 +314,8 @@ func (k *Keeper) setIf(def config.SecretTool, how string, round int) (notes []st
 	}
 	k.mu.Lock()
 	k.off[def.Name] = how == config.ToolOff
+	delete(k.ending, def.Name)
+	k.finished = slices.DeleteFunc(k.finished, func(x agentenv.Timed) bool { return x.Target == def.Name })
 	k.mu.Unlock()
 	if how == config.ToolOff {
 		return notes, nil
@@ -208,6 +329,10 @@ func (k *Keeper) setIf(def config.SecretTool, how string, round int) (notes []st
 		return notes, err
 	}
 	k.mu.Lock()
+	if d > 0 {
+		l.until = k.h.now().Add(d)
+		t.limit = l
+	}
 	k.tools[def.Name] = t
 	k.mu.Unlock()
 	return notes, nil
@@ -643,7 +768,7 @@ func (k *Keeper) status() daemon.KeeperStatus {
 			off = append(off, n)
 		}
 	}
-	return daemon.KeeperStatus{Tools: out, Requests: asks, Known: known, Off: off}
+	return daemon.KeeperStatus{Tools: out, Requests: asks, Known: known, Off: off, Timed: k.timed(), Ended: slices.Clone(k.finished)}
 }
 
 // end locks everything for good.

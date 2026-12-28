@@ -52,12 +52,14 @@ func flagNames(d deps) map[string]names {
 	levels := func(*cobra.Command, []string) []string {
 		return append(slices.Clone(egressLevels), "learn\tinternet, and a recording of what was used")
 	}
+	times := fixed("5m", "15m", "1h")
 	return map[string]names{
 		" --sid":          d.sessions,
 		"start --profile": d.profiles, "profile create --from": d.profiles, "profile push --prefer": fixed("declared", "live"),
 		"start --egress": levels, "start --egress-provider": d.providers, "start --egress-allow": none, "start --egress-deny": none, "start --env": none,
 		"egress suggest --for": fixed("tool", "safe"),
-		"mount --as":           none, "profile reset --keep": none,
+		"allow egress --for":   times, "allow port --for": times, "allow write --for": times, "allow tool --for": times, "request --for": times,
+		"mount --as": none, "profile reset --keep": none,
 		"start --egress-record": files, "workspace restore --project": dirs,
 	}
 }
