@@ -48,7 +48,7 @@
 - **`isolait allow egress|port|write|tool ... --for 15m`** ends by itself, and what held before holds again (README, "Changing a running
   session"). Without `--for` nothing changes: a grant holds until the session ends.
 - **Behaviour change: a wider network that the agent asks for ends after 15 minutes,** or after the time that it names with
-  `isolait request egress internet --for 1h`. The question shows the time. `--for` works for the other requests too, but for mounts.
+  `isolait request egress internet --for 1h`. The question shows the time. `--for` works for the other requests too, except mounts.
 - `isolait status`, `whoami` and `whoami check` show the time that is left; the agent is told when a time is over.
 
 ### Feature: resume a session

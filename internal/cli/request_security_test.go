@@ -239,7 +239,7 @@ func TestRequestsOff(t *testing.T) {
 	sid := sidRe.FindString(list)
 	for script, want := range map[string]string{"isolait request port 39100": "they can type: isolait allow port 39100", "isolait whoami check port 39100": "allow port 39100",
 		`isolait request tool acmecli 'files = ["~/x"]'`: `they can type: isolait allow tool acmecli 'files = ["~/x"]'`, "isolait whoami check tool gh": "allow tool gh",
-		"isolait request egress internet": "they can type: isolait allow egress internet", "isolait request host https://a.example/x b.example": "they can type: isolait allow egress host:a.example host:b.example"} {
+		"isolait request egress internet": "they can type: isolait allow egress internet --for 15m", "isolait request port 39100 --for 1h": "they can type: isolait allow port 39100 --for 1h", "isolait request host https://a.example/x b.example": "they can type: isolait allow egress host:a.example host:b.example"} {
 		p := e.onPTY("--sid", sid, "exec", "--", "sh", "-c", script)
 		if code := p.exitCode(); code != 1 || !strings.Contains(p.shown.String(), want) || strings.Contains(p.shown.String(), "isolait request port 39100\r") {
 			t.Errorf("%s: %d %s", script, code, p.shown.String())

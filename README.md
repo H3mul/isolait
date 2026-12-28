@@ -350,7 +350,7 @@ files that are let out, or the definition of a tool. The lines below `only with 
 the change for later sessions.
 
 A request for a network level always ends by itself, after 15 minutes when the agent does not say how long; the question shows the
-time. The agent can ask for the other things with `--for` too, but for a mount.
+time. The agent can also ask for a port, hosts, a held folder or a tool with `--for`, but not for a mount.
 
 **For the first 5 seconds the question ignores every key**, and what you type goes nowhere. Then `n`, `1` or Escape denies and `y`
 or `2` allows, when nothing else is typed for half a second before and after it. The arrow keys with Enter work too. Without

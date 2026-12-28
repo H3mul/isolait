@@ -121,6 +121,9 @@ type Keeper struct {
 	finished []agentenv.Timed // tools whose time is over, for the agent
 }
 
+// timeOver is the round of the end of a time: it is no change by the user, and voids no yes.
+const timeOver = -2
+
 // limit is the time for which a tool is allowed, and what held before.
 type limit struct {
 	until time.Time // zero: no limit
@@ -197,13 +200,13 @@ func (k *Keeper) endLimit(t *tool) {
 	if l.was == config.ToolOff {
 		def = t.def
 	}
-	_, err := k.apply(def, l.was, 0, -1)
+	_, err := k.apply(def, l.was, 0, timeOver)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "the time of %s is over, and it could not go back to %s: %v\n", name, l.was, err)
-		k.apply(t.def, config.ToolOff, 0, -1)
+		k.apply(t.def, config.ToolOff, 0, timeOver)
 	}
 	k.mu.Lock()
-	k.off[name] = l.off
+	k.off[name] = l.off // the user did not turn it off, also when it could not go back
 	if err != nil {
 		t.problem, t.last = err.Error(), k.h.now()
 		k.ending[name] = t
@@ -295,7 +298,9 @@ func (k *Keeper) apply(def config.SecretTool, how string, d time.Duration, round
 		k.mu.Unlock()
 		return nil, errChanged
 	}
-	k.rounds[def.Name]++
+	if round != timeOver {
+		k.rounds[def.Name]++
+	}
 	if t := k.tools[def.Name]; t != nil {
 		delete(k.tools, def.Name)
 		k.lock(t)

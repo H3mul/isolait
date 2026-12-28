@@ -180,3 +180,15 @@ func TestMoreTimeAtTheEnd(t *testing.T) {
 	}
 	<-done
 }
+
+// timed-egress 3.1: a yes to a question from before the end of a time counts.
+func TestTheEndOfATimeVoidsNoYes(t *testing.T) {
+	k, f, gh := setup(t, config.ToolAsk)
+	k.allowFor(gh, config.ToolAlways, time.Minute, -1)
+	asked := k.rounds["gh"]
+	f.pass(time.Minute)
+	k.expire()
+	if _, err := k.allowFor(gh, config.ToolAlways, time.Hour, asked); err != nil {
+		t.Error(err)
+	}
+}

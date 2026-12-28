@@ -69,7 +69,7 @@ type Egress struct {
 	Level   string   `json:"level"`
 	Allowed []string `json:"allowed"`
 	Denied  []string `json:"denied"`
-	Edits   int      `json:"edits,omitempty"` // counts what the user changed
+	Edits   int      `json:"edits,omitempty"` // grows with each command and granted request that changes the level or denies something
 }
 
 // Limits are the session's caps; an empty or zero one is not set.

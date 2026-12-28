@@ -111,7 +111,7 @@ func (s *sessionState) egressFor(send func(string) (string, error), id, verb, ar
 	if i := strings.IndexByte(arg, ':'); i >= 0 {
 		kind, target = "host", arg[i+1:]
 	}
-	t, was, level := s.limits.at(kind, target), slices.Contains(s.egress.Allow, target) && !slices.Contains(s.egress.Lent, target), s.egress.Level
+	t, level := s.limits.at(kind, target), s.egress.Level
 	if t != nil {
 		c := *t
 		t = &c // the list changes
@@ -131,6 +131,9 @@ func (s *sessionState) egressFor(send func(string) (string, error), id, verb, ar
 		s.limits.set(agentenv.Timed{Kind: kind, Target: target, Until: wallClock().Add(d)})
 		return s.egress, nil
 	}
+	if verb == "allow" && kind == "host" && d > 0 && t == nil && s.openAnyway(target) {
+		return s.egress, nil
+	}
 	st, err := s.changeEgress(send, id, verb, arg)
 	if err != nil || verb != "allow" {
 		return st, err
@@ -138,7 +141,7 @@ func (s *sessionState) egressFor(send func(string) (string, error), id, verb, ar
 	switch {
 	case d == 0:
 		s.limits.drop(kind, target)
-	case kind == "egress" && t == nil && st.Level == level, kind == "host" && t == nil && was: // open without a limit
+	case kind == "egress" && t == nil && st.Level == level: // open without a limit
 	default:
 		n := agentenv.Timed{Kind: kind, Target: target, Until: wallClock().Add(d)}
 		if kind == "egress" {
@@ -149,6 +152,24 @@ func (s *sessionState) egressFor(send func(string) (string, error), id, verb, ar
 		s.limits.set(n)
 	}
 	return s.egress, nil
+}
+
+// openAnyway says whether a host or range is open by something that does not end: an entry, a provider or the level.
+func (s *sessionState) openAnyway(target string) bool {
+	level, allow := s.egress.Level, slices.Clone(s.egress.Names)
+	for _, a := range s.egress.Allow {
+		if s.limits.at("host", a) == nil && !slices.Contains(s.egress.Lent, a) {
+			allow = append(allow, a)
+		}
+	}
+	if t := s.limits.at("egress", ""); t != nil {
+		level = t.Was
+	}
+	if slices.Contains(allow, target) { // a range or a pattern, which Judge does not take
+		return true
+	}
+	why, _, err := netd.Judge(level, allow, s.egress.Deny, target)
+	return err == nil && why == ""
 }
 
 // denyTimed lowers a level that has a limit: to the one below the denied, but not above the one from before.

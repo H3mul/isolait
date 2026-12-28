@@ -67,6 +67,16 @@ func TestGrantsForATimeInARealSession(t *testing.T) {
 	if _, err := os.Stat(e.proj + "/build/after"); err == nil {
 		t.Error("written to the host after the end")
 	}
+	allow("write", "build", "--yes", "--force")
+	has(allow("write", "build", "--for", "1h"), "open without a time limit already")
+	e.must("deny", "write", "build", "--force", "--sid", sid)
+	has(allow("write", "build", "--yes", "--force", "--for", "1h"), "1 hour from now")
+	has(allow("write", "build", "--for", "2h"), "2 hours from now")
+	allow("write", "build") // no limit any more
+	if n := len(e.status(sid).Timed); n != 0 {
+		t.Errorf("%d limits are left", n)
+	}
+	e.must("deny", "write", "build", "--force", "--sid", sid)
 	if st := e.status(sid); st.Egress.Level != "tool" || len(st.Egress.Deny) != 0 || len(st.Ports) != 0 || len(st.Tools) != 0 {
 		t.Errorf("after the end: %+v", st)
 	}
@@ -101,6 +111,11 @@ func TestARequestForATimeInARealSession(t *testing.T) {
 	user := e.onPTY("attach", sid)
 	user.type_("echo the-agent\n")
 	user.waitFor("the-agent")
+	user.type_("\x1c:allow port 40112 --for 1h\r")
+	user.waitFor("40112: until")
+	time.Sleep(200 * time.Millisecond)
+	user.type_(" ") // closes the result
+	e.must("deny", "port", "40112", "--sid", sid)
 
 	p := agent("isolait request egress internet --for 4s; isolait request egress internet; isolait whoami check host other.example; sleep 6; isolait whoami check host other.example; isolait request egress internet")
 	user.answer("isolait allow egress internet --for 4s", allowKey)

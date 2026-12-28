@@ -210,3 +210,21 @@ func TestEgressRecordNeedsLearn(t *testing.T) {
 		t.Errorf("--egress-record without learn: %v", err)
 	}
 }
+
+// timed-egress 2.1: every host of a provider gets the same time.
+func TestAllowAProviderForATime(t *testing.T) {
+	d, base := testDeps(t)
+	id, requests := egressSession(t, base, daemon.EgressStatus{Level: "tool"})
+	if _, err := run(t, d, "allow", "egress", "anthropic", "--for", "1h", "--sid", id); err != nil {
+		t.Fatal(err)
+	}
+	got := requests()
+	for _, r := range got {
+		if r[0] == "allow" && r[2] != "1h0m0s" {
+			t.Errorf("%v", r)
+		}
+	}
+	if len(got) < 4 {
+		t.Errorf("%v", got)
+	}
+}

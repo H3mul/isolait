@@ -718,7 +718,7 @@ M = [
      './internal/cli', 'TestWhatIsAllowedForATimeIsNotKept', False, 60),
     ('M351', 'internal/keeper/request.go', 'if a.For == 0 && a.Kind == "egress" {', 'if false {',
      './internal/keeper', 'TestRequestForATime', False, 60),
-    ('M352', 'internal/keeper/keeper.go', '_, err := k.apply(def, l.was, 0, -1)', '_, err := k.apply(def, t.how, 0, -1)',
+    ('M352', 'internal/keeper/keeper.go', '_, err := k.apply(def, l.was, 0, timeOver)', '_, err := k.apply(def, t.how, 0, timeOver)',
      './internal/keeper', 'TestAToolForATime', False, 60),
     ('M353', 'internal/daemon/timed.go', 'if slices.Contains(s.egress.Lent, t.Target) {', 'if false {',
      './internal/daemon', 'TestTimedGrants', False, 60),

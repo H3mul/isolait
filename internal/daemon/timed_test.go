@@ -109,6 +109,12 @@ func TestTimedGrants(t *testing.T) {
 		{"tool", "allow host:a.example 15m; deny host:a.example; +15m", "tool"},
 		{"tool", "allow internet 15m; allow host:a.example; +15m", "tool a.example"},
 		{"tool", "allow cidr:192.0.2.0/24 15m; +15m", "tool"},
+		{"tool", "allow cidr:192.0.2.0/24; allow cidr:192.0.2.0/24 15m; +15m", "tool 192.0.2.0/24"},
+		// open by something else already: nothing changes
+		{"internet", "allow host:a.example 15m", "internet"},
+		{"tool", "allow host:*.example; allow host:a.example 15m", "tool *.example"},
+		{"tool", "allow host:of-a-provider.example 15m", "tool"},
+		{"tool", "allow internet 15m; allow host:a.example 1h; +15m", "tool a.example"},
 		// a tool with --direct needs the host too
 		{"tool", "allow host:a.example 15m; lend host:a.example; +15m", "tool a.example"},
 		{"tool", "allow host:a.example 15m; lend host:a.example; +15m; revoke host:a.example", "tool"},
@@ -125,6 +131,7 @@ func TestTimedGrants(t *testing.T) {
 		{"tool", "allow port:3000 15m; deny port:3000; allow port:3000; +15m", "tool 3000"},
 	} {
 		s, e := egressAt(c.from), &listEngine{level: c.from, ports: map[string]bool{}}
+		s.egress.Names = []string{"of-a-provider.example"}
 		steps(t, s, e, c.script)
 		ports, _ := e.command("list")
 		got := strings.Join(strings.Fields(strings.Join(append([]string{e.level}, append(e.allow, ports)...), " ")), " ")

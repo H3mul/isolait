@@ -65,6 +65,8 @@ func timedLine(t agentenv.Timed, now time.Time) string {
 		s += "; not ended yet: " + t.Problem
 	case t.Was != "":
 		s += ", then " + t.Was
+	case t.Kind == "tool":
+		s += ", then not allowed"
 	}
 	return printable(s)
 }
