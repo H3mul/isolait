@@ -133,7 +133,28 @@ func CreateAs(base, id string) error {
 	if err := EnsurePrivateDir(base); err != nil {
 		return err
 	}
+	unlock, err := Lock(base)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	return os.Mkdir(Dir(base, id), 0o700)
+}
+
+// Lock keeps what a dead session left from being removed while a new session takes its name.
+func Lock(base string) (unlock func(), err error) {
+	d, err := os.Open(base)
+	if err != nil {
+		return nil, err
+	}
+	for err = syscall.EINTR; err == syscall.EINTR; {
+		err = syscall.Flock(int(d.Fd()), syscall.LOCK_EX)
+	}
+	if err != nil {
+		d.Close()
+		return nil, err
+	}
+	return func() { d.Close() }, nil
 }
 
 // List returns the ids that have a runtime directory, sorted.

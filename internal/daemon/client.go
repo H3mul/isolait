@@ -252,8 +252,7 @@ func List(base string) ([]Entry, error) {
 	for _, id := range ids {
 		st, err := Query(base, id)
 		if err != nil {
-			if stale(base, id) {
-				session.Remove(base, id)
+			if stale(base, id) && removeStale(base, id) {
 				continue
 			}
 			out = append(out, Entry{ID: id, Err: err}) // starting up, or not answering
@@ -267,6 +266,20 @@ func List(base string) ([]Entry, error) {
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Used.After(out[j].Used) })
 	return out, nil
+}
+
+// removeStale removes what a dead daemon left, unless a resumed session has taken the name since it was looked at.
+func removeStale(base, id string) bool {
+	unlock, err := session.Lock(base)
+	if err != nil {
+		return false
+	}
+	defer unlock()
+	if !stale(base, id) {
+		return false
+	}
+	session.Remove(base, id)
+	return true
 }
 
 func stale(base, id string) bool {

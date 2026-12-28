@@ -84,11 +84,11 @@ func dropOldRecords(p config.Paths, base string) {
 	}
 }
 
-// endedSessions are the sessions of all directories that ended, the last used first.
-func endedSessions(p config.Paths, base string) ([]ended, error) {
+// endedSessions are the sessions of all directories that ended, the last used first, and the ids of those that run.
+func endedSessions(p config.Paths, base string) ([]ended, map[string]bool, error) {
 	ids, err := running(base)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var out []ended
 	for _, f := range recordFiles(p, "*") {
@@ -112,7 +112,7 @@ func endedSessions(p config.Paths, base string) ([]ended, error) {
 		out = append(out, e)
 	}
 	slices.SortFunc(out, func(a, b ended) int { return cmp.Or(b.last.Compare(a.last), strings.Compare(a.id, b.id)) })
-	return out, nil
+	return out, ids, nil
 }
 
 func resumeCmd(d deps) *cobra.Command {
@@ -140,11 +140,11 @@ func resumeCmd(d deps) *cobra.Command {
 			if sid != "" && last {
 				return errors.New("--sid and --last name two sessions; use one")
 			}
-			all, err := endedSessions(p, base)
+			all, started, err := endedSessions(p, base)
 			if err != nil {
 				return err
 			}
-			e, err := chooseEnded(cmd, base, all, sid, last)
+			e, err := chooseEnded(cmd, base, all, started, sid, last)
 			if err != nil {
 				return err
 			}
@@ -164,15 +164,15 @@ func resumeCmd(d deps) *cobra.Command {
 	return c
 }
 
-func chooseEnded(cmd *cobra.Command, base string, all []ended, sid string, last bool) (ended, error) {
+func chooseEnded(cmd *cobra.Command, base string, all []ended, started map[string]bool, sid string, last bool) (ended, error) {
 	if sid != "" {
 		for _, e := range all {
 			if e.id == sid {
 				return e, nil
 			}
 		}
-		if ids, err := running(base); err == nil && ids[sid] {
-			return ended{}, fmt.Errorf("session %s is running; use `isolait attach %s`", sid, sid)
+		if ids, err := running(base); err == nil && ids[sid] || started[sid] {
+			return ended{}, fmt.Errorf("session %s is running or starting; use `isolait attach %s`", printable(sid), printable(sid))
 		}
 		return ended{}, fmt.Errorf("there is no session %s to resume; `isolait resume` lists them", printable(sid))
 	}

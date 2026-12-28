@@ -688,6 +688,8 @@ M = [
      './internal/cli', 'TestResumeBringsBackWhatChanged', True, 180),
     ('M336', 'internal/cli/resume.go', 'm.Path = real\n', '_ = real\n',
      './internal/cli', 'TestMountsAreComparedAsTheyAreMounted', False, 60),
+    ('M337', 'internal/daemon/client.go', '\tif !stale(base, id) {\n\t\treturn false\n', '\tif false {\n\t\treturn false\n',
+     './internal/daemon', 'TestAResumedSessionIsNotClearedUp', False, 60),
     ('M335', 'internal/cli/resume.go', 'return nothingStarted(cmd)\n\t\t}\n\t\tif err != nil {', 'return nil\n\t\t}\n\t\tif err != nil {',
      './internal/cli', 'TestResumeBringsBackWhatChanged', True, 180),
 ]

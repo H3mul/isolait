@@ -164,7 +164,7 @@ func TestEndedSessions(t *testing.T) {
 	os.Remove(moved)
 	os.Symlink(b, moved)
 	dropOldRecords(p, base)
-	all, err := endedSessions(p, base)
+	all, _, err := endedSessions(p, base)
 	var got []string
 	for _, e := range all {
 		got = append(got, e.id+" "+e.why)
