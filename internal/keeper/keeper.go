@@ -57,6 +57,7 @@ type host interface {
 	noStandIn(name string)
 	log(entry)
 	look(a toolwire.Ask, how string) (*change, toolwire.Result) // how a tool is allowed now, or ""; nil: the result answers it
+	resumable() bool                                            // what a yes changes comes back when the user resumes the session
 	savedIn() string                                            // where --save writes
 	changed()                                                   // a request was granted
 	try(t config.SecretTool) error                              // whether the tool could start; it runs nothing

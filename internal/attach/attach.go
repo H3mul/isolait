@@ -76,6 +76,7 @@ type Question struct {
 	Ends    []string `json:"ends,omitempty"`     // what a yes changes until the session ends
 	Saved   []string `json:"saved,omitempty"`    // how the saved settings would differ with --save, which a yes does not do
 	SavedIn string   `json:"saved_in,omitempty"` // their file
+	Back    bool     `json:"back,omitempty"`     // what ends comes back when the user resumes the session
 }
 
 // Group is what changes in one place.
@@ -97,6 +98,7 @@ func (g Group) Name() string {
 const (
 	HeadKeeps = "persistent"
 	HeadEnds  = "ephemeral · this session"
+	HeadBack  = "ephemeral · this session, and when you resume it"
 	HeadSaved = "only with --save"
 )
 

@@ -99,3 +99,5 @@ tmux.
    whether its search worked before the yes (request-egress 3.2).
 7. Leader, `d`, and attach again: both work, and your shell has its normal keys meanwhile. Shift-Enter works in the agent.
 8. Leader, `:`, then `status`. The prompt covers the last row only, the result is a box, and a key closes it.
+9. Change a few things in a session with Claude Code, quit it, and run `isolait resume claude -r` in another directory. The session is easy to
+   find in the list, the box shows its settings, and Claude Code offers the conversation (session-resume 3.3).

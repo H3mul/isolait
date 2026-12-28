@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -101,14 +102,16 @@ func SocketPath(base, id string) string { return filepath.Join(Dir(base, id), "c
 // AttachPath is the session's attach socket: the framed terminal stream for attach and exec.
 func AttachPath(base, id string) string { return filepath.Join(Dir(base, id), "attach.sock") }
 
-// Create makes the runtime directory for a new session and returns its id. The id is reserved by the
+// Create makes the runtime directory for a new session and returns its id, which none of taken knows. The id is reserved by the
 // directory itself (mkdir is atomic), so two concurrent starts cannot share one.
-func Create(base, workdir string) (id string, err error) {
+func Create(base, workdir string, taken ...func(id string) bool) (id string, err error) {
 	if err := EnsurePrivateDir(base); err != nil {
 		return "", err
 	}
 	for i := 0; i < 64; i++ {
-		id, err = NewID(workdir, func(string) bool { return false })
+		id, err = NewID(workdir, func(id string) bool {
+			return slices.ContainsFunc(taken, func(f func(string) bool) bool { return f(id) })
+		})
 		if err != nil {
 			return "", err
 		}
@@ -119,6 +122,39 @@ func Create(base, workdir string) (id string, err error) {
 		}
 	}
 	return "", fmt.Errorf("no free session id for %q", Base(workdir))
+}
+
+// CreateAs makes the runtime directory for a session that has the name id already; it fails with os.ErrExist when there
+// is one, so of two that try, one gets it.
+func CreateAs(base, id string) error {
+	if !ValidID(id) {
+		return fmt.Errorf("invalid session id %q", id)
+	}
+	if err := EnsurePrivateDir(base); err != nil {
+		return err
+	}
+	unlock, err := Lock(base)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return os.Mkdir(Dir(base, id), 0o700)
+}
+
+// Lock keeps what a dead session left from being removed while a new session takes its name.
+func Lock(base string) (unlock func(), err error) {
+	d, err := os.Open(base)
+	if err != nil {
+		return nil, err
+	}
+	for err = syscall.EINTR; err == syscall.EINTR; {
+		err = syscall.Flock(int(d.Fd()), syscall.LOCK_EX)
+	}
+	if err != nil {
+		d.Close()
+		return nil, err
+	}
+	return func() { d.Close() }, nil
 }
 
 // List returns the ids that have a runtime directory, sorted.

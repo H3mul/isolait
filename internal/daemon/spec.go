@@ -61,6 +61,12 @@ type Spec struct {
 type Hold struct {
 	Dir     string   `json:"dir"`     // where the layers are; empty: nothing is held
 	Folders []string `json:"folders"` // relative to the workspace
+
+	// what an earlier run of the session changed in this workspace: stronger than guard_files and guard_open
+	Guard []string `json:"guard,omitempty"` // read-only
+	Open  []string `json:"open,omitempty"`  // writable, and not held
+	Shut  []string `json:"shut,omitempty"`  // guarded or held although guard_open names it
+	ro    bool
 }
 
 // MountInfo is one workspace mount for status output.

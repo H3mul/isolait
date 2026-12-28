@@ -319,6 +319,7 @@ func Try(t config.SecretTool, home string, own []string) error {
 func (m *machine) try(t config.SecretTool) error   { return Try(t, m.hooks.Home, m.hooks.Own) }
 func (m *machine) write(d *config.ToolDraft) error { return d.Write() }
 func (m *machine) known() (names, off []string)    { return m.hooks.Known() }
+func (m *machine) resumable() bool                 { return !m.hooks.Throwaway }
 func (m *machine) savedIn() string                 { return m.hooks.SavedIn }
 
 // Refusal marks an error of the settings in a request as one that the agent may read.

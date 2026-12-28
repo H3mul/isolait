@@ -90,7 +90,7 @@ func (h *hotMounts) add(src, name string, ro bool, hold Hold, deny *mounts.DenyL
 	}
 	h.restore()
 	layers, holdNotes := h.takeHold(dst, src, ro, hold)
-	m, err := mounts.MountWorkspace(h.stage, name, src, ro, h.empty, deny, h.guard, layers...)
+	m, err := mounts.MountWorkspace(h.stage, name, src, ro, h.empty, deny, h.guardOf(hold), layers...)
 	if err != nil {
 		h.dropHold(dst)
 		return MountInfo{}, err
@@ -150,6 +150,14 @@ func (h *hotMounts) workspaces() (out []Workspace, open []string) {
 
 // checkHeld fails in a strict sandbox when a folder of the workspace dst that should be held is not.
 func (h *hotMounts) checkHeld(dst string) error {
+	for _, g := range h.asked[dst].Guard {
+		on := func(e plan.Entry) bool {
+			return e.Kind == plan.Guard && e.RO && (e.Dst == dst+"/"+g || strings.HasPrefix(dst+"/"+g, e.Dst+"/"))
+		}
+		if _, err := os.Lstat(filepath.Join(h.stage, filepath.Base(dst), g)); err == nil && !h.asked[dst].ro && !slices.ContainsFunc(h.plan.Entries(), on) {
+			return fmt.Errorf("%s/%s was made read-only in this session and cannot be now", dst, g)
+		}
+	}
 	if !h.strict {
 		return nil
 	}
@@ -159,6 +167,16 @@ func (h *hotMounts) checkHeld(dst string) error {
 		}
 	}
 	return nil
+}
+
+// guardOf is the guard of a workspace with hold.
+func (h *hotMounts) guardOf(hold Hold) mounts.Guard {
+	g := h.guard
+	g.Files = append(slices.Clone(g.Files), hold.Guard...)
+	g.Open = slices.DeleteFunc(append(slices.Clone(g.Open), hold.Open...), func(p string) bool {
+		return slices.Contains(hold.Guard, filepath.Clean(p)) || slices.Contains(hold.Shut, filepath.Clean(p))
+	})
+	return g
 }
 
 // detach lazily unmounts stage/name (with anything stacked on it) and removes the directory.

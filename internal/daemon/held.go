@@ -16,6 +16,7 @@ func (h *hotMounts) takeHold(dst, src string, ro bool, hold Hold) (layers []moun
 	if h.asked == nil {
 		h.asked = map[string]Hold{}
 	}
+	hold.ro = ro
 	h.asked[dst] = hold
 	if ro || hold.Dir == "" || len(hold.Folders) == 0 {
 		return nil, nil
@@ -33,7 +34,7 @@ func (h *hotMounts) takeHold(dst, src string, ro bool, hold Hold) (layers []moun
 		notes = append(notes, "another session in "+src+" has the held folders: what this one writes there is deleted when it ends")
 	}
 	open := map[string]bool{}
-	for _, p := range h.guard.Open {
+	for _, p := range h.guardOf(hold).Open {
 		open[filepath.Clean(p)] = true
 	}
 	for _, f := range hold.Folders {

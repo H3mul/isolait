@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -254,5 +255,33 @@ func TestStopKillsAnUnresponsiveDaemon(t *testing.T) {
 	}
 	if _, err := os.Stat(session.Dir(base, id)); !os.IsNotExist(err) {
 		t.Error("runtime directory left behind")
+	}
+}
+
+// session-resume 2.2: who clears up after a killed session does not remove the one that has taken its name meanwhile.
+func TestAResumedSessionIsNotClearedUp(t *testing.T) {
+	base := t.TempDir()
+	os.Chmod(base, 0o700)
+	id := "api-0a1b"
+	if err := session.CreateAs(base, id); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(session.Dir(base, id), "pid"), []byte("2147483646\n"), 0o600) // no such process
+	unlock, err := session.Lock(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan bool)
+	go func() { List(base); close(done) }()
+	time.Sleep(200 * time.Millisecond) // it has seen the leftovers
+	session.Remove(base, id)
+	os.Mkdir(session.Dir(base, id), 0o700)
+	unlock()
+	<-done
+	if _, err := os.Stat(session.Dir(base, id)); err != nil {
+		t.Errorf("the new session's directory is gone: %v", err)
+	}
+	if err := session.CreateAs(base, id); !errors.Is(err, os.ErrExist) {
+		t.Errorf("two sessions with one name: %v", err)
 	}
 }

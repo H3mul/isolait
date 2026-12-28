@@ -9,7 +9,8 @@ isolait allow tool gh
 the agent can run `gh` in its sandbox, but the token never gets there. The command goes to a second sandbox, which has the
 token, the same project directories and only the tool's own hosts. Its output comes back.
 
-At the first use you are asked. Your yes holds until the session ends; then the second sandbox ends and the token is forgotten.
+At the first use you are asked. Your yes holds until the session ends; then the second sandbox ends and the token is forgotten. A resumed session has
+the same tools and asks again.
 
 ## How often a tool asks
 

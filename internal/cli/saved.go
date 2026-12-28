@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/H3mul/isolait/internal/config"
@@ -32,17 +33,24 @@ type opened struct {
 	Tools       map[string]string
 }
 
-// changes is what isolait keeps about a session outside of it, to list what was not saved when the session has ended.
+// changes is what isolait keeps about a session outside of it: to list what was not saved when the session has ended, and
+// to resume it. The file has no values of variables and no arguments of the agent.
 type changes struct {
 	Workdir    string
-	Start, End opened
+	Start, End opened // the settings it started with, and those with everything that changed since
+
+	Program   string       // what it ran
+	Flags     config.Layer // of its start
+	RO        bool         // --ro
+	Throwaway bool         // --ephemeral: not to be resumed
+	Shown     bool         // the user saw the list
 }
 
 func openedNow(st daemon.Status) opened {
 	o := opened{Level: st.Egress.Level, Deny: st.Egress.Deny, Ports: st.Ports, Open: st.Guard.Opened, Tools: map[string]string{}}
 	o.Allow = without(st.Egress.Allow, st.Egress.Lent)
 	for _, m := range st.Mounts {
-		if m.Src == st.Workdir {
+		if m.Path == "/workspaces/"+mounts.NameFor(st.Workdir) {
 			continue
 		}
 		c := config.Mount{Path: m.Src, RO: m.Mode == "ro"}
@@ -73,38 +81,69 @@ func writeChanges(file string, c changes) error {
 	return profile.WriteAtomic(file, b, 0o600)
 }
 
+// lockChanges lets one process at a time change the records of a project.
+func lockChanges(file string) (unlock func(), err error) {
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return nil, err
+	}
+	d, err := os.Open(filepath.Dir(file))
+	if err != nil {
+		return nil, err
+	}
+	for err = syscall.EINTR; err == syscall.EINTR; {
+		err = syscall.Flock(int(d.Fd()), syscall.LOCK_EX)
+	}
+	if err != nil {
+		d.Close()
+		return nil, err
+	}
+	return func() { d.Close() }, nil
+}
+
 // noteStart keeps what a session started with.
-func noteStart(p config.Paths, st daemon.Status) error {
-	file, err := changesFile(p, st.Workdir, st.ID)
+func noteStart(p config.Paths, id string, c changes) error {
+	file, err := changesFile(p, c.Workdir, id)
 	if err != nil {
 		return err
 	}
-	o := openedNow(st)
-	return writeChanges(file, changes{st.Workdir, o, o})
+	unlock, err := lockChanges(file)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return writeChanges(file, c)
 }
 
 // noteEnd keeps the present state of a session for the list at its end. note adds what the session itself does not know.
-func noteEnd(p config.Paths, st daemon.Status, note func(end *opened)) error {
+func noteEnd(p config.Paths, base string, st daemon.Status, note func(c *changes)) error {
 	file, err := changesFile(p, st.Workdir, st.ID)
 	if err != nil {
 		return err
 	}
+	unlock, err := lockChanges(file)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	c, err := readChanges(file)
 	if err != nil { // a session of an older isolait has none
 		return nil
+	}
+	if st, err = daemon.Query(base, st.ID); err != nil { // again: another change may have come before the lock
+		return err
 	}
 	guard := c.End.Guard
 	c.End = openedNow(st)
 	c.End.Guard = guard
 	if note != nil {
-		note(&c.End)
+		note(&c)
 	}
 	return writeChanges(file, c)
 }
 
 // changed is called after each command that changed a running session: it keeps the present state for the list at the
 // end, and with save it also changes the saved file of the project.
-func changed(cmd *cobra.Command, d deps, base, id string, note func(end *opened), save func(s *config.Saved, others config.Grants)) error {
+func changed(cmd *cobra.Command, d deps, base, id string, note func(c *changes), save func(s *config.Saved, others config.Grants)) error {
 	p, err := d.paths()
 	if err != nil {
 		return err
@@ -113,7 +152,7 @@ func changed(cmd *cobra.Command, d deps, base, id string, note func(end *opened)
 	if err != nil {
 		return err
 	}
-	if err := noteEnd(p, st, note); err != nil {
+	if err := noteEnd(p, base, st, note); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "warning: this change will not be listed when the session ends: %v\n", err)
 	}
 	if yes, err := cmd.Flags().GetBool("save"); err != nil || !yes {
@@ -220,17 +259,30 @@ func readChanges(file string) (c changes, err error) {
 	return c, err
 }
 
-// takeUnsaved returns the list for a session and drops what was kept, so that it is shown in one place only.
+// takeUnsaved returns the list for a session and notes that, so that it is shown in one place only.
 func takeUnsaved(p config.Paths, workdir, id string) []string {
 	file, err := changesFile(p, workdir, id)
 	if err != nil {
 		return nil
 	}
-	c, err := readChanges(file)
-	if err != nil || os.Remove(file) != nil {
+	unlock, err := lockChanges(file)
+	if err != nil {
 		return nil
 	}
-	return unsavedLines(p, c)
+	defer unlock()
+	c, err := readChanges(file)
+	if err != nil || c.Shown {
+		return nil
+	}
+	if c.Shown = true; c.Throwaway {
+		err = os.Remove(file)
+	} else {
+		err = writeChanges(file, c)
+	}
+	if err != nil {
+		return nil
+	}
+	return unsavedLines(p, id, c)
 }
 
 // oldUnsaved returns the lists of the sessions in workdir that ended where nobody saw it.
@@ -262,7 +314,7 @@ func printLines(w io.Writer, lines []string) {
 	}
 }
 
-func unsavedLines(p config.Paths, c changes) []string {
+func unsavedLines(p config.Paths, id string, c changes) []string {
 	res, err := config.Load(p, c.Workdir, config.Layer{}, trust.Open(p.StateDir))
 	if err != nil {
 		return nil // the next start names what is wrong with the settings
@@ -283,7 +335,10 @@ func unsavedLines(p config.Paths, c changes) []string {
 	if len(lines) == 0 {
 		return nil
 	}
-	out := []string{"not saved, gone with this session:"}
+	out := []string{"not saved; `isolait resume --sid " + id + "` brings them back:"}
+	if c.Throwaway {
+		out[0] = "not saved, gone with this session:"
+	}
 	for _, l := range lines {
 		out = append(out, "  "+l)
 	}

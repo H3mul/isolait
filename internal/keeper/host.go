@@ -38,6 +38,7 @@ type Hooks struct {
 	Saved      func(kind string, targets ...string) []string // how the saved settings would differ with --save
 	SavedMount func(config.Mount) []string
 	SavedIn    string // the file of the saved settings
+	Throwaway  bool   // the session cannot be resumed
 	Mount      func(m config.Mount, same string) (daemon.MountInfo, error)
 	Tool       func(name string, settings []string, how string) (ToolWish, error) // how it is allowed now, or ""
 	Known      func() (names, off []string)                                       // the tools with a definition, and those that the settings turn off
@@ -329,6 +330,11 @@ func (m *machine) log(e entry) {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "the log of secret tools could not be written: %v\n", err)
 	}
+}
+
+// LogResume notes that a session goes on under its old name.
+func LogResume(stateDir, id, workdir string) {
+	(&machine{id: id, workdir: workdir, logFile: LogPath(stateDir)}).log(entry{Tool: "session", Decision: "resumed"})
 }
 
 // LogPath is where the commands of all sessions are logged.

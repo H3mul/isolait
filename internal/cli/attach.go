@@ -67,6 +67,7 @@ func attachTo(cmd *cobra.Command, d deps, base, id string, hello attach.HelloMsg
 		return err
 	}
 	stderr := cmd.ErrOrStderr()
+	usedNow(d, before)
 	switch {
 	case res.Detached:
 		fmt.Fprintf(stderr, "[detached from %s]\n", id)
