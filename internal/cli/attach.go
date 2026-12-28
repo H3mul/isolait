@@ -62,7 +62,7 @@ func attachTo(cmd *cobra.Command, d deps, base, id string, hello attach.HelloMsg
 	}
 	defer conn.Close()
 	before, _ := daemon.Query(base, id)
-	res, err := relay.Run(relay.Options{Conn: conn, Hello: hello, Leader: leader, In: in, Out: out, TTY: out, Prompt: promptRunner(d, id), Clipboard: !before.NoClipboard})
+	res, err := relay.Run(relay.Options{Conn: conn, Hello: hello, Leader: leader, In: in, Out: out, TTY: out, Prompt: promptRunner(d, id), Suggest: suggester(d, id), Clipboard: !before.NoClipboard})
 	if err != nil {
 		return err
 	}

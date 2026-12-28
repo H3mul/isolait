@@ -38,6 +38,8 @@ type Options struct {
 	// Prompt runs a command line typed in the leader prompt for the current session and returns the text to
 	// show. Nil disables the prompt (leader then : does nothing).
 	Prompt func(line string) string
+	// Suggest returns what the last word of a line in the prompt can be. It may take its time. Nil: no suggestions.
+	Suggest func(line string) []Suggestion
 	// ResultHold is how long the prompt's result stays on screen before it closes (default 1.5 s).
 	ResultHold time.Duration
 	// Clipboard lets programs in the sandbox set the clipboard, shortly after the user did something there.
@@ -139,6 +141,7 @@ type state struct {
 	over       overlay
 	closes     int // counts the overlays that closed, so that a timer of an old one does nothing
 	screen     *screen
+	searching  bool             // Suggest runs
 	cut        []byte           // the start of a character of the agent whose rest has not arrived
 	drewOver   bool             // the terminal has printed something of isolait since the agent's last character
 	touched    time.Time        // when the agent last got a key, the mouse or a paste

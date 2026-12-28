@@ -98,6 +98,7 @@ tmux.
    host in the first case and for `egress internet` in the second, and goes on after the yes. Note the error that its web tool showed and
    whether its search worked before the yes (request-egress 3.2).
 7. Leader, `d`, and attach again: both work, and your shell has its normal keys meanwhile. Shift-Enter works in the agent.
-8. Leader, `:`, then `status`. The prompt covers the last row only, the result is a box, and a key closes it.
+8. Leader, `:`, then `st`. The box lists the commands with what they do, ↑ and Tab take one, the result is a box, and a key
+   closes it. The lines around the input field of Claude Code are as before (leader-command 4.3).
 9. Change a few things in a session with Claude Code, quit it, and run `isolait resume claude -r` in another directory. The session is easy to
    find in the list, the box shows its settings, and Claude Code offers the conversation (session-resume 3.3).

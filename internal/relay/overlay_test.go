@@ -81,7 +81,9 @@ func TestOverlayOverTheAgentAndBack(t *testing.T) {
 			}
 
 			r.type_(leader + ":status")
-			r.waitLook(t, "the prompt covers more than the last row", func(l []string) bool { return l[29] == ":status" && same(29)(l) })
+			r.waitLook(t, "the prompt covers more than its box", func(l []string) bool {
+				return strings.HasPrefix(l[28], "│ > status ") && has(l[27:], "─ isolait command ─") && same(27)(l)
+			})
 			r.type_("\r")
 			r.waitLook(t, "no result of several rows", func(l []string) bool { return has(l[24:], "two") && has(l[24:], "three") && same(24)(l) })
 			r.d.send("\x1b[12;1Hmeanwhile")
@@ -90,7 +92,7 @@ func TestOverlayOverTheAgentAndBack(t *testing.T) {
 				t.Error("the agent draws while an overlay is open")
 			}
 			r.type_(leader + ":again") // the next command closes the result
-			r.waitLook(t, "no prompt over a result", func(l []string) bool { return l[29] == ":again" && !has(l, "three") })
+			r.waitLook(t, "no prompt over a result", func(l []string) bool { return has(l[28:], "> again") && !has(l, "three") })
 			r.type_("\r")
 			r.waitLook(t, "no second result", func(l []string) bool { return has(l[24:], "three") })
 			r.type_("q")
@@ -178,7 +180,7 @@ func TestAPasteAcrossAQuestion(t *testing.T) {
 func TestAQuestionWaitsForThePromptAndForRoom(t *testing.T) {
 	r := newTTYRelay(t, nil)
 	r.type_(leader + ":sta")
-	r.waitLook(t, "no prompt", func(l []string) bool { return l[29] == ":sta" })
+	r.waitLook(t, "no prompt", func(l []string) bool { return has(l[28:], "> sta") })
 	r.ask("1")
 	time.Sleep(50 * time.Millisecond)
 	if has(r.look(100, 30), "port 3000") {
@@ -252,8 +254,17 @@ func TestWhatTheBoxKeeps(t *testing.T) {
 	if b := p.box(80, 24, now); !faint(b, "Esc denies") || faint(b, "[ Deny") || faint(b, "[ Allow") || !faint(b, "only with --save · ~/saved") || !faint(b, "persistent · ") || !faint(b, "ephemeral · ") {
 		t.Errorf("%q", b)
 	}
-	if b := resultLines("one\ntwo", 60, 24); !strings.Contains(ansi.Strip(b[0]), "╭─ isolait ─") {
+	if b, stay := resultLines("one\ntwo", 60, 24); !stay || !strings.Contains(ansi.Strip(b[0]), "╭─ isolait command ─") {
 		t.Errorf("%s", b[0])
+	}
+	if b, stay := resultLines("opened 3000", 60, 24); stay || len(b) != 3 {
+		t.Errorf("%q", b)
+	}
+	if b, stay := resultLines("error: "+strings.Repeat("long ", 30)+"end", 60, 24); !stay || !has(b, "end") {
+		t.Errorf("a long error is cut: %q", b)
+	}
+	if b, _ := resultLines("one\ntwo", 30, 24); len(b) != 1 || strings.Contains(b[0], "\x1b") {
+		t.Errorf("%q", b)
 	}
 }
 
@@ -420,7 +431,7 @@ func TestTheCopyFollowsBothScreens(t *testing.T) {
 	r.d.send("\x1b[Hbelow\x1b[?1049h\x1b[Hfull\x1b[?1049l\x1b[2;1Hlast")
 	r.waitLook(t, "no output", func(l []string) bool { return l[1] == "last" })
 	r.type_(leader + ":x")
-	r.waitLook(t, "the copy shows the wrong screen", func(l []string) bool { return l[0] == "below" && l[29] == ":x" })
+	r.waitLook(t, "the copy shows the wrong screen", func(l []string) bool { return l[0] == "below" && has(l[28:], "> x") })
 }
 
 func TestShortNumbers(t *testing.T) {
@@ -440,7 +451,7 @@ func TestShortNumbers(t *testing.T) {
 // A sequence that would keep the emulator busy for ever costs nothing, not even the copy.
 func TestAHugeCountLeavesTheCopy(t *testing.T) {
 	s := newScreen(20, 2)
-	s.write([]byte("a\x1b[99999999999999999999b"))
+	s.write([]byte("a\x1b[99999999999999999999b\x1b[99999999999999999999I\x1b[1;1Ha"))
 	if r := s.rows(); r == nil || !strings.Contains(r[0], "a") {
 		t.Errorf("no copy: %q", r)
 	}

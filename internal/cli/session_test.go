@@ -159,13 +159,14 @@ func TestStartWithoutAnAgentRunsBash(t *testing.T) {
 }
 
 func TestTokenize(t *testing.T) {
+	t.Setenv("HOME", "/home/u")
 	tests := []struct {
 		in      string
 		want    []string
 		wantErr bool
 	}{
 		{"status", []string{"status"}, false},
-		{"  mount   ~/x  --ro ", []string{"mount", "~/x", "--ro"}, false},
+		{"  mount   ~/x  --ro ", []string{"mount", "/home/u/x", "--ro"}, false},
 		{`mount "my dir/x" --as 'a b'`, []string{"mount", "my dir/x", "--as", "a b"}, false},
 		{`a\ b c`, []string{"a b", "c"}, false},
 		{`say "he said \"hi\""`, []string{"say", `he said "hi"`}, false},
@@ -174,6 +175,7 @@ func TestTokenize(t *testing.T) {
 		{`mount "oops`, nil, true},
 		{`mount 'oops`, nil, true},
 		{`trailing\`, nil, true},
+		{`~ ~/my\ dir a~/b '~/x' "~/x" \~/x ~me/x --d=~/x`, []string{"/home/u", "/home/u/my dir", "a~/b", "~/x", "~/x", "~/x", "~me/x", "--d=~/x"}, false},
 	}
 	for _, tc := range tests {
 		got, err := tokenize(tc.in)

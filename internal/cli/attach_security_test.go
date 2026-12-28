@@ -329,6 +329,22 @@ func TestLeaderPromptInASession(t *testing.T) {
 	p.waitFor("not available in the prompt")
 	p.waitFor("\x1b[?1049l")
 
+	// Tab takes the name of a mount, and ~ is the home of the user
+	os.MkdirAll(e.at("shared"), 0o755)
+	p.type_("\x1c:mount " + e.at("sha") + "\t")
+	p.waitFor("> mount " + e.at("sha"))
+	time.Sleep(300 * time.Millisecond) // the search for suggestions
+	p.type_("\t\r")
+	p.waitFor("mounted " + e.at("shared"))
+	p.waitFor("\x1b[?1049l")
+	time.Sleep(1700 * time.Millisecond) // the result closes
+	p.type_("\x1c:unmount s")
+	p.waitFor("hared")
+	time.Sleep(300 * time.Millisecond)
+	p.type_("\t\r")
+	p.waitFor("unmounted shared")
+	time.Sleep(1700 * time.Millisecond)
+
 	// Escape dismisses without running anything, and the agent keeps working
 	p.type_("\x1c:stop\x1b")
 	time.Sleep(300 * time.Millisecond)

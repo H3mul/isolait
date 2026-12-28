@@ -142,6 +142,14 @@ state or runtime directory.
 
 Every command prints its help when you run it without the arguments it needs (`isolait allow`, `isolait mount`, `isolait deny port`, `isolait exec` all do, with exit status 0); a wrong number of arguments or an unknown subcommand prints the usage line and the `--help` hint with exit status 1. `isolait --help` lists everything.
 
+Your shell can complete commands, flags and names, such as sessions, mounts, tools and profiles, when you load its script:
+
+```sh
+source <(isolait completion bash)                       # in ~/.bashrc; needs the package bash-completion
+source <(isolait completion zsh)                        # in ~/.zshrc, after compinit
+isolait completion fish > ~/.config/fish/completions/isolait.fish
+```
+
 ### Keeping a change for the next session
 
 `allow`, `deny`, `mount` and `unmount` change the session that runs. With `--save` they also hold in each later session in this project:
@@ -229,10 +237,22 @@ markers reach the agent only if it asked for them. Change the key with `leader` 
 
 #### The prompt
 
-Leader then `:` opens a one-line prompt on the bottom row and runs isolait commands against the session you are
-in, with the same arguments as on the command line (`status`, `list`, `stop`, and the mount and port commands as
-they arrive). It covers the last row; the agent stays visible above. Enter runs the command and shows the result: one line in
-that row for a moment, more in a box until you press a key. Escape or Ctrl-C dismisses the prompt. Commands that attach, start
+Leader then `:` opens a line for isolait commands at the bottom of the screen. They act on the session you are in and take the
+same arguments as on the command line:
+
+```text
+╭─ isolait command ────────────────────────────────────────────╮
+│   status  Show a session's state, mounts, tool roots, ports… │
+│ ▸ stop    Stop a session and release everything it holds     │
+│                                                              │
+│ > stop                                                       │
+╰──────────────────────────────────────────────────────────────╯
+```
+
+While you type, the rest of a possible word stands dimmed behind the cursor. Tab takes it; ↑ and ↓ choose another one from the
+list, which shows 5 at a time. Names are suggested too: mounts, open ports, tools, files. Enter runs what you typed, not what is
+only suggested. The agent stays visible above. The result takes the place of the line: a short one for a moment, a longer one
+until you press a key. Escape or Ctrl-C dismisses the prompt. Commands that attach, start
 another session or are internal are refused. Agent output is held while the prompt is open and shown after it closes. isolait
 keeps a copy of the agent's screen for this; what was on it before you attached is missing from the copy until the agent draws
 again.

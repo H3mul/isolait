@@ -1,6 +1,15 @@
 package relay
 
-import "testing"
+import (
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/H3mul/isolait/internal/pty"
+	"github.com/charmbracelet/x/ansi"
+)
 
 func TestEditor(t *testing.T) {
 	tests := []struct {
@@ -18,17 +27,22 @@ func TestEditor(t *testing.T) {
 		{"ctrl-u clears the line", []string{"abc\x15de"}, actNone, "de"},
 		{"escape dismisses", []string{"abc\x1b"}, actDismiss, "abc"},
 		{"ctrl-c dismisses", []string{"abc\x03"}, actDismiss, "abc"},
-		{"arrow keys are ignored", []string{"a\x1b[Ab\x1b[1;5Cc\x1bOBd"}, actNone, "abcd"},
+		{"arrow keys move", []string{"ac\x1b[Db\x1b[Cd\x1bOD\x1bOCe"}, actNone, "abcde"},
+		{"home and end", []string{"b\x1b[Ha\x1b[Fc"}, actNone, "abc"},
+		{"up and down without a list", []string{"a\x1b[A\x1b[Bb"}, actNone, "ab"},
 		{"alt keys are ignored", []string{"a\x1bxb"}, actNone, "ab"},
-		{"other control characters are ignored", []string{"a\x01\x02b\t"}, actNone, "ab"},
+		{"the clipboard is not read", []string{"a\x16b"}, actNone, "ab"},
+		{"other control characters are ignored", []string{"ab\x02\x05\x07\t"}, actNone, "ab"},
+		{"the mouse is ignored", []string{"a\x1b[<0;3;4Mb"}, actNone, "ab"},
+		{"marks that turn the text are ignored", []string{"a\u202eb"}, actNone, "ab"},
 		{"utf-8 text and backspace by character", []string{"é☃日\x7f"}, actNone, "é☃"},
 		{"a rune split across reads", []string{"\xe2\x98", "\x83x"}, actNone, "☃x"},
 		{"input after enter is not applied", []string{"ls\rmore"}, actRun, "ls"},
-		{"a long line is capped", []string{string(make([]byte, 0)) + repeat('a', maxLine+50)}, actNone, repeat('a', maxLine)},
+		{"a long line is capped", []string{strings.Repeat("a", maxLine+50)}, actNone, strings.Repeat("a", maxLine)},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			var e editor
+			e := newEditor()
 			var act action
 			for _, c := range tc.chunks {
 				act, _ = e.feed([]byte(c))
@@ -38,25 +52,176 @@ func TestEditor(t *testing.T) {
 			}
 		})
 	}
+	e := newEditor()
+	for in, want := range map[string]bool{"ab": true, "\x1b[A": false, "\x1b[D": true, "\x7f": true} {
+		e.in.SetValue("xy")
+		e.in.CursorEnd()
+		if _, ch := e.feed([]byte(in)); ch != want {
+			t.Errorf("%q changes what is visible: %v", in, ch)
+		}
+	}
+	// with the paste key of the library, this command would run a program that reads the clipboard
+	if _, cmd := e.in.Update(tea.KeyPressMsg{Code: 'v', Mod: tea.ModCtrl}); cmd != nil && cmd() != nil {
+		t.Error("ctrl-v does something")
+	}
 }
 
-func TestEditorReportsWhetherTheLineChanged(t *testing.T) {
-	var e editor
-	if _, ch := e.feed([]byte("ab")); !ch {
-		t.Error("typing changes the line")
+func words(head string, w ...string) (out []Suggestion) {
+	for _, x := range w {
+		out = append(out, Suggestion{Line: head + x, Word: x, About: "what " + x + " is"})
 	}
-	if _, ch := e.feed([]byte("\x1b[A")); ch {
-		t.Error("an arrow key does not change the line")
+	return out
+}
+
+// leader-command 3.4: which are listed, where, and which one is marked.
+func TestTheListOfSuggestions(t *testing.T) {
+	show := func(e *editor, cols, rows int) string {
+		b, column, up := promptLines(e, cols, rows)
+		if len(b) > rows || len(b) > 2 && up != 1 {
+			t.Errorf("%dx%d: %d rows, cursor %d above the last", cols, rows, len(b), up)
+		}
+		for _, l := range b {
+			if ansi.StringWidth(l) > cols {
+				t.Errorf("%dx%d: too wide: %q", cols, rows, ansi.Strip(l))
+			}
+		}
+		in := ansi.Strip(b[len(b)-1-up])
+		if n := len(e.text()); e.atEnd() && !strings.HasSuffix(ansi.Cut(in, 0, column-1), e.text()[max(n-9, 0):]) {
+			t.Errorf("%dx%d: the cursor is in column %d of %q", cols, rows, column, in)
+		}
+		return ansi.Strip(strings.Join(b, "\n"))
 	}
-	if _, ch := e.feed([]byte("\x7f")); !ch {
-		t.Error("backspace changes the line")
+	e := newEditor()
+	e.feed([]byte("run a"))
+	e.offer(words("run ", "a1", "b", "a2", "a3", "a4", "a5", "a6", "a7", "a8"))
+	b := show(&e, 80, 24)
+	if !strings.Contains(b, "  a5  what a5 is") || !strings.Contains(b, "▸ a1  what a1 is") || strings.Contains(b, "a6") || strings.Contains(b, " b ") || !strings.Contains(b, "1 of 8") || !strings.Contains(b, "> run a1") {
+		t.Errorf("\n%s", b)
+	}
+	if strings.Index(b, "a5") > strings.Index(b, "a1") {
+		t.Errorf("the first is not next to the line:\n%s", b)
+	}
+	e.feed([]byte(strings.Repeat("\x1b[A", 6)))
+	if b = show(&e, 80, 24); !strings.Contains(b, "▸ a7") || !strings.Contains(b, "7 of 8") || strings.Contains(b, "a3") || !strings.Contains(b, "> run a7") {
+		t.Errorf("after 6 up:\n%s", b)
+	}
+	e.feed([]byte("\x1b[A\x1b[A"))
+	if b = show(&e, 80, 24); !strings.Contains(b, "▸ a1") {
+		t.Errorf("past the last:\n%s", b)
+	}
+	e.feed([]byte("\x1b[B"))
+	if b = show(&e, 80, 24); !strings.Contains(b, "▸ a8") {
+		t.Errorf("past the first:\n%s", b)
+	}
+	if act, _ := e.feed([]byte("\r")); act != actRun || e.text() != "run a" {
+		t.Errorf("Enter gives %q", e.text())
+	}
+	for _, size := range [][2]int{{80, 8}, {40, 6}, {40, 3}} {
+		if b = show(&e, size[0], size[1]); strings.Contains(b, "▸") || !strings.Contains(b, "> run a8") {
+			t.Errorf("%v:\n%s", size, b)
+		}
+	}
+	for _, size := range [][2]int{{30, 24}, {40, 2}} {
+		if b = show(&e, size[0], size[1]); b != "> run a8" {
+			t.Errorf("%v: %q", size, b)
+		}
+	}
+	e.feed([]byte("\x1b[D"))
+	if b = show(&e, 80, 24); strings.Contains(b, "a8") {
+		t.Errorf("with the cursor within the line:\n%s", b)
+	}
+	if e.feed([]byte("\t")); e.text() != "run a" {
+		t.Errorf("Tab within the line gives %q", e.text())
+	}
+	e.feed([]byte("\x1b[C\x1b[B\t"))
+	if e.text() != "run a8" {
+		t.Errorf("Tab gives %q", e.text())
+	}
+
+	e = newEditor()
+	e.feed([]byte("mount ~/d"))
+	e.offer(words("mount ", "~/Documents"))
+	if b = show(&e, 80, 24); strings.Contains(b, "▸") || !strings.Contains(b, "> mount ~/documents") {
+		t.Errorf("a single one:\n%s", b)
+	}
+	if e.feed([]byte("\t")); e.text() != "mount ~/Documents" {
+		t.Errorf("Tab gives %q", e.text())
+	}
+	long := strings.Repeat("0123456789", 12)
+	e.feed([]byte(long))
+	e.offer(words(e.text(), "next"))
+	if b = show(&e, 60, 24); !strings.Contains(b, "456789") {
+		t.Errorf("a long line does not show its end:\n%s", b)
+	}
+	e.offer(words("mount ", "~/Documents"+long+"\x1b[2J", "~/Documents"+long+"\u202e"))
+	if e.offered != nil {
+		t.Error("offered with a control character")
+	}
+	e.offer([]Suggestion{{Line: e.text() + "1", Word: "1\x1b[2J", About: "\u202e"}, {Line: e.text() + "2", Word: "2", About: "\x1b[2J"}})
+	raw, _, _ := promptLines(&e, 80, 24)
+	if s := strings.Join(raw, ""); strings.Contains(s, "\x1b[2J") || strings.Contains(s, "\u202e") {
+		t.Errorf("%q", s)
 	}
 }
 
-func repeat(c byte, n int) string {
-	b := make([]byte, n)
-	for i := range b {
-		b[i] = c
+// leader-command 2.1, 3.3: on the terminal: the line stays in its row, and what the list uncovers comes back.
+func TestSuggestionsOnTheTerminal(t *testing.T) {
+	r := newTTYRelay(t, nil)
+	f := func(line string) []Suggestion { return words("", "stop", "status", "start") }
+	r.offers.Store(&f)
+	r.d.send("\x1b[?1049h" + fill())
+	r.waitLook(t, "no agent", func(l []string) bool { return l[29] == "agent row 30 日本" })
+	r.type_(leader + ":st")
+	r.waitLook(t, "no list", func(l []string) bool {
+		return has(l[28:29], "> stop") && has(l[26:27], "▸ stop") && has(l[25:26], "status") && has(l[24:25], "start") && l[22] == "agent row 23 日本"
+	})
+	r.type_("a")
+	r.waitLook(t, "the list did not shrink", func(l []string) bool {
+		return has(l[28:29], "> status") && l[23] == "agent row 24 日本" && !has(l, "stop")
+	})
+	r.type_("\x1b[A\t")
+	r.waitLook(t, "Tab did not take the second", func(l []string) bool { return has(l[28:29], "> start ") && l[26] == "agent row 27 日本" })
+	pty.SetSize(r.master, 60, 20)
+	r.winch <- nil
+	r.waitShown(t, "\x1b[19;10H") // the cursor after a resize
+	r.type_("\r")
+	if got := r.call(t); got != "start" {
+		t.Errorf("ran %q", got)
 	}
-	return string(b)
+}
+
+// leader-command 3.3: a search that never ends keeps nobody waiting, and an answer for another line is not used.
+func TestSlowSuggestions(t *testing.T) {
+	r := newTTYRelay(t, nil)
+	stuck := make(chan struct{})
+	var asked atomic.Int32
+	f := func(line string) []Suggestion {
+		if asked.Add(1); line == "s" {
+			<-stuck
+			return words("", "sWRONG")
+		}
+		return words("", line+"-right")
+	}
+	r.offers.Store(&f)
+	r.type_(leader + ":s")
+	eventually(t, "a search", func() bool { return asked.Load() == 1 })
+	r.type_("t")
+	r.waitLook(t, "typing waits", func(l []string) bool { return has(l, "> st") })
+	r.type_("\x1b")
+	r.waitShown(t, "\x1b[?1049l")
+	r.type_(leader + ":ab")
+	r.waitLook(t, "no second prompt", func(l []string) bool { return has(l, "> ab") })
+	if n := asked.Load(); n != 1 {
+		t.Errorf("%d searches at a time", n)
+	}
+	close(stuck)
+	r.waitLook(t, "no search for the line of now", func(l []string) bool { return has(l, "> ab-right") })
+	r.type_("\r")
+	if got := r.call(t); got != "ab" {
+		t.Errorf("ran %q", got)
+	}
+	time.Sleep(10 * time.Millisecond)
+	if strings.Contains(r.shown.String(), "WRONG") {
+		t.Error("an answer for another line is shown")
+	}
 }

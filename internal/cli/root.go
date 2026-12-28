@@ -54,6 +54,7 @@ func rootWith(d deps) *cobra.Command {
 	root.AddCommand(profileCmd(d), workspaceCmd(d), egressCmd(d), reviewCmd(d), whoamiCmd(d), approveCmd(d), requestCmd(), keeperCmd(d), standInCmd())
 	root.PersistentFlags().String("sid", "", "target this session instead of the most recently used one")
 	helpWhenMisused(root)
+	addNames(root, d)
 	return root
 }
 

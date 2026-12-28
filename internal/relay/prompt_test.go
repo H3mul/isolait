@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -23,6 +24,15 @@ type ttyRelay struct {
 	calls  chan string
 	res    chan Result
 	winch  chan os.Signal
+
+	offers atomic.Pointer[func(string) []Suggestion]
+}
+
+func (r *ttyRelay) suggest(line string) []Suggestion {
+	if f := r.offers.Load(); f != nil {
+		return (*f)(line)
+	}
+	return nil
 }
 
 func newTTYRelay(t *testing.T, promptFn func(string) string) *ttyRelay {
@@ -43,7 +53,7 @@ func newTTYRelay(t *testing.T, promptFn func(string) string) *ttyRelay {
 	}
 	go func() {
 		res, _ := Run(Options{Conn: c, Hello: attach.HelloMsg{Mode: attach.ModeAgent, Term: "xterm"}, Leader: 0x1c, In: slave, Out: slave, TTY: slave,
-			Winch: r.winch, ResultHold: 60 * time.Millisecond, AskGuard: testGuard, Clipboard: true,
+			Winch: r.winch, ResultHold: 60 * time.Millisecond, AskGuard: testGuard, Clipboard: true, Suggest: r.suggest,
 			Prompt: func(line string) string { r.calls <- line; return fn(line) }})
 		r.res <- res
 	}()

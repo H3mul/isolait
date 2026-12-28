@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 )
 
@@ -47,15 +48,25 @@ func promptRunner(d deps, id string) func(line string) string {
 }
 
 // tokenize splits a command line like a shell would for simple cases: spaces separate words, single and double
-// quotes group, and a backslash escapes the next character outside single quotes.
+// quotes group, a backslash escapes the next character outside single quotes, and ~ or ~/ at the start of a word is the
+// user's home.
 func tokenize(line string) ([]string, error) {
-	var words []string
+	words, _, err := split(line)
+	return words, err
+}
+
+// split is tokenize, and says at which byte of the line the last word starts: at its end when no word has begun there.
+func split(line string) (words []string, last int, err error) {
 	var cur strings.Builder
 	inWord := false
 	var quote rune
 	runes := []rune(line)
+	at := func(i int) int { return len(string(runes[:i])) }
 	for i := 0; i < len(runes); i++ {
 		r := runes[i]
+		if !inWord && r != ' ' && r != '\t' {
+			last = at(i)
+		}
 		switch {
 		case quote == '\'':
 			if r == '\'' {
@@ -77,7 +88,7 @@ func tokenize(line string) ([]string, error) {
 			quote, inWord = r, true
 		case r == '\\':
 			if i+1 >= len(runes) {
-				return nil, errors.New("a backslash at the end of the line")
+				return nil, 0, errors.New("a backslash at the end of the line")
 			}
 			i++
 			cur.WriteRune(runes[i])
@@ -88,16 +99,25 @@ func tokenize(line string) ([]string, error) {
 				cur.Reset()
 				inWord = false
 			}
+		case r == '~' && !inWord && (i+1 == len(runes) || strings.ContainsRune("/ \t", runes[i+1])):
+			inWord = true
+			if home, err := os.UserHomeDir(); err == nil {
+				cur.WriteString(home)
+			} else {
+				cur.WriteRune(r)
+			}
 		default:
 			cur.WriteRune(r)
 			inWord = true
 		}
 	}
 	if quote != 0 {
-		return nil, errors.New("unterminated quote")
+		return nil, 0, errors.New("unterminated quote")
 	}
 	if inWord {
 		words = append(words, cur.String())
+	} else {
+		last = len(line)
 	}
-	return words, nil
+	return words, last, nil
 }
