@@ -68,7 +68,7 @@ you paste it into a shell. In tmux this needs `set-clipboard on`.
 A window title (OSC 0 and 2) passes as plain text of at most 200 characters, unless `agent_status = false`. isolait writes the sequence
 anew, without invisible characters and those that change the text direction, and drops a title with a control character. What makes a
 terminal type its title into the session never passes. The daemon keeps the last title for the next attach. The terminal is asked to
-keep its own title (`CSI 22;2 t`) and to take it back at the end (`CSI 23;2 t`); one that cannot is left with an empty title.
+keep its own title (`CSI 22;2 t`) and to take it back at the end (`CSI 23;2 t`); one that cannot is left with an empty title, if the agent had set one.
 
 The key encoding that an agent switches on (kitty keyboard protocol, `modifyOtherKeys`) is undone when you detach and set again when
 you attach.
