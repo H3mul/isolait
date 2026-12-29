@@ -418,7 +418,7 @@ func runStart(cmd *cobra.Command, d deps, o startOptions) error {
 	if sd, err := exec.LookPath("systemd-run"); err == nil {
 		spec.SystemdRun = sd
 	}
-	spec.Leader, spec.NoAgentNotes, spec.Requests, spec.NoClipboard = res.Config.Leader, !res.Config.AgentNotes, res.Config.AgentRequests, !res.Config.Clipboard
+	spec.Leader, spec.NoAgentNotes, spec.Requests, spec.NoClipboard, spec.NoTitles = res.Config.Leader, !res.Config.AgentNotes, res.Config.AgentRequests, !res.Config.Clipboard, !res.Config.AgentStatus
 	spec.AnswerDelay = res.Config.AnswerDelay
 	spec.GuardFiles, spec.GuardOpen = res.Config.GuardFiles, res.Config.GuardOpen
 	if git, err := exec.LookPath("git"); err == nil {

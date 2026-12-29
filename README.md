@@ -272,10 +272,16 @@ Inside `tmux` the mouse needs `set -g mouse on`.
 
 #### Terminal safety
 
-Agent output is filtered before it reaches your terminal: title changes, terminal
+Agent output is filtered before it reaches your terminal: terminal
 queries that read something, device control strings and window manipulation are dropped; colours, cursor movement, hyperlinks and the
 alternate screen pass. A program in the session can put text on your clipboard (OSC 52) within 2 seconds of your last key or
-mouse action there, never read it; `clipboard = false` in the [config](docs/config.md) turns that off. This narrows what an agent can do to your terminal; it is a filter, not a terminal
+mouse action there, never read it; `clipboard = false` in the [config](docs/config.md) turns that off.
+
+**The window title is that of the agent**, so the tab shows what it does. Claude Code puts `◐` or `◑` in front while it works, and `✳`
+when it is your turn: it is done, or waits for an approval. Other programs show what they set themselves. After a detach or the end your
+terminal gets its own title back, if it can keep one. `agent_status = false` leaves your title alone.
+
+This narrows what an agent can do to your terminal; it is a filter, not a terminal
 emulator, and does not claim to eliminate terminal injection. Full list: [docs/sandbox-internals.md](docs/sandbox-internals.md#terminal-safety).
 
 ### What the agent sees

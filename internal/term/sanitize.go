@@ -1,12 +1,13 @@
 // Package term holds the terminal-facing pieces of the client: the output sanitizer, the input filter with
 // the leader key, and the mode tracker. The sanitizer is a filter, not an emulator: it narrows what an agent
-// can do to the user's terminal (clipboard writes, title changes, device controls, window manipulation) and
+// can do to the user's terminal (clipboard writes, hidden text in titles, device controls, window manipulation) and
 // does not claim to eliminate terminal injection.
 package term
 
 import (
 	"bytes"
 	"encoding/base64"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -18,6 +19,7 @@ type Modes struct {
 	CursorHidden   bool // ?25 reset: the agent hid the cursor
 	Keys           Keys // the key encoding
 	Mouse          Mouse
+	Title          string // the last window title, as SetTitle takes it
 }
 
 type state int
@@ -45,7 +47,7 @@ const (
 // sequences split across reads are handled; a sequence is forwarded only once it is complete and allowed.
 //
 // What is dropped: every OSC except OSC 8 hyperlinks and, when Clipboard allows it, text for the clipboard (OSC 52; never
-// the query that reads it), so window titles and the reporting queries, all DCS, APC, PM and SOS strings (sixel, DECRQSS, graphics protocols), every CSI ... t (window
+// the query that reads it) and, with Titles, window titles (OSC 0 and 2, as plain text), so the reporting queries, all DCS, APC, PM and SOS strings (sixel, DECRQSS, graphics protocols), every CSI ... t (window
 // manipulation and its title reports) and ENQ. Mode 2004 (bracketed paste) toggles are consumed and tracked,
 // not forwarded: the client keeps the real terminal in that mode so pasted text can never be mistaken for typed
 // keys. Everything else, including colors, cursor movement and the alternate screen, passes unchanged.
@@ -58,6 +60,8 @@ type Sanitizer struct {
 
 	// Clipboard says whether text for the clipboard may pass now; nil: never.
 	Clipboard func() bool
+	// Titles lets window titles pass.
+	Titles bool
 }
 
 // Modes returns the modes the agent has requested so far.
@@ -104,7 +108,7 @@ func (s *Sanitizer) step(b byte) {
 			s.st, s.buf = escI, append(s.buf, b)
 		case b >= 0x30 && b <= 0x7e:
 			if b == 'c' { // a full reset
-				s.modes = Modes{BracketedPaste: s.modes.BracketedPaste}
+				s.modes = Modes{BracketedPaste: s.modes.BracketedPaste, Title: s.modes.Title}
 			}
 			s.emit(0x1b, b) // ESC 7, ESC 8, ESC =, ESC c, ESC M, ...
 			s.reset()
@@ -252,7 +256,7 @@ func appendParam(keep, param []byte) []byte {
 	return append(keep, param...)
 }
 
-// finishOSC forwards an OSC 8 hyperlink and drops every other OSC (clipboard, titles, colour and other queries).
+// finishOSC forwards an OSC 8 hyperlink and drops every other OSC (colour and other queries) but what the user lets pass: text for the clipboard and titles, written anew.
 func (s *Sanitizer) finishOSC(term, term2 byte) {
 	body := s.buf[2:]
 	ok := s.n <= maxOSC && len(body) >= 2 && body[0] == '8' && body[1] == ';'
@@ -264,6 +268,11 @@ func (s *Sanitizer) finishOSC(term, term2 byte) {
 	if text := clipText(body); text != nil && s.Clipboard != nil && s.Clipboard() {
 		s.emit([]byte("\x1b]52;c;" + base64.StdEncoding.EncodeToString(text) + "\a")...) // written anew: nothing else of the agent's gets through
 	}
+	if text, isTitle := titleText(body); isTitle {
+		if s.modes.Title = text; s.Titles {
+			s.emit([]byte(SetTitle(text))...)
+		}
+	}
 	if ok {
 		s.emit(s.buf...)
 		s.emit(term)
@@ -272,6 +281,31 @@ func (s *Sanitizer) finishOSC(term, term2 byte) {
 		}
 	}
 	s.reset()
+}
+
+// maxTitle is the longest title that passes, in characters.
+const maxTitle = 200
+
+// SetTitle is the sequence that gives the window a title.
+func SetTitle(text string) string { return "\x1b]2;" + text + "\a" }
+
+// titleText is the window title that the OSC body sets, without what cannot be seen or turns the direction of the text, and cut
+// when it is long. One with a control character is none.
+func titleText(body []byte) (string, bool) {
+	kind, text, ok := bytes.Cut(body, []byte(";"))
+	if k := string(kind); !utf8.Valid(text) || !ok || k != "0" && k != "2" {
+		return "", false
+	}
+	var out []rune
+	for _, r := range string(text) {
+		if unicode.IsControl(r) {
+			return "", false
+		}
+		if len(out) < maxTitle && !unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
+			out = append(out, r)
+		}
+	}
+	return string(out), true
 }
 
 // clipText is the text that the OSC body puts on the clipboard; nil when it does something else or is not plain text.

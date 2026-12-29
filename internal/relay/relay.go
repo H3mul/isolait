@@ -46,6 +46,8 @@ type Options struct {
 	ResultHold time.Duration
 	// Clipboard lets programs in the sandbox set the clipboard, shortly after the user did something there.
 	Clipboard bool
+	// Titles lets the agent set the title of the TTY, which gets its own back at the end.
+	Titles bool
 	// AskGuard is how long a question ignores the keyboard (default attach.AskGuard).
 	AskGuard time.Duration
 }
@@ -102,6 +104,7 @@ func Run(o Options) (Result, error) {
 	if o.Clipboard {
 		s.san.Clipboard = func() bool { return s.over.kind == closed && time.Since(s.touched) <= clipAfter }
 	}
+	s.san.Titles = o.Titles && o.TTY != nil
 	restore := s.enterTerminal()
 	defer restore()
 
@@ -190,12 +193,16 @@ func (s *state) enterTerminal() func() {
 	}
 	// The terminal always wraps pastes in markers, whatever the agent wants, so pasted text can never be
 	// mistaken for typed keys; the input filter strips the markers unless the agent asked for them.
-	s.writeOut([]byte("\x1b[?2004h"))
+	on := "\x1b[?2004h"
+	if s.o.Titles {
+		on += "\x1b[22;2t" // the terminal keeps its title, if it can
+	}
+	s.writeOut([]byte(on))
 	return func() {
 		s.mu.Lock()
 		s.asked = nil
 		s.closeLocked() // leave the overlay if the session ended while it was open
-		alt, keys := s.san.Modes().AltScreen, s.san.Modes().Keys
+		alt, keys, title := s.san.Modes().AltScreen, s.san.Modes().Keys, s.san.Modes().Title
 		s.mu.Unlock()
 		seq := "\x1b[?2004l"        // our own paste mode
 		if !alt && keys.Has(true) { // a terminal keeps them for the next program with a full screen
@@ -208,6 +215,12 @@ func (s *state) enterTerminal() func() {
 		seq += keys.Off(false)
 		// leave the terminal usable whatever the agent left on: mouse reporting, keypad modes, hidden cursor, colours
 		seq += term.MouseReset + "\x1b[?1l\x1b>\x1b[?25h\x1b[0m"
+		if s.o.Titles {
+			if title != "" { // for a terminal that did not keep its own
+				seq += term.SetTitle("")
+			}
+			seq += "\x1b[23;2t"
+		}
 		s.writeOut([]byte(seq))
 		pty.Restore(fd, old)
 	}

@@ -48,6 +48,7 @@ type profileToml struct {
 	AgentNotes  *bool        `toml:"agent_notes"`
 
 	AgentRequests *bool `toml:"agent_requests"`
+	AgentStatus   *bool `toml:"agent_status"`
 	Clipboard     *bool `toml:"clipboard"`
 
 	EgressProviders     []string            `toml:"egress_providers"`
@@ -98,7 +99,7 @@ func ParseProfile(src string, data []byte) (ProfileFile, error) {
 	}
 	bad := func(key, why string) error { return fmt.Errorf("%s: key %q: %s", src, key, why) }
 	pf := ProfileFile{Settings: Layer{Env: t.Env, Tools: t.Tools, InheritPath: t.InheritPath, Limits: t.Limits,
-		Egress: t.Egress, EgressAllow: t.EgressAllow, EgressDeny: t.EgressDeny, GuardFiles: t.GuardFiles, AgentNotes: t.AgentNotes, AgentRequests: t.AgentRequests, Clipboard: t.Clipboard,
+		Egress: t.Egress, EgressAllow: t.EgressAllow, EgressDeny: t.EgressDeny, GuardFiles: t.GuardFiles, AgentNotes: t.AgentNotes, AgentRequests: t.AgentRequests, AgentStatus: t.AgentStatus, Clipboard: t.Clipboard,
 		EgressProviders: t.EgressProviders, EgressToolProviders: t.EgressToolProviders}}
 	if err := pf.Settings.validate(src); err != nil {
 		return ProfileFile{}, err

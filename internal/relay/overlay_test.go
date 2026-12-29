@@ -397,6 +397,25 @@ func TestTheClipboardIsSetOnlyAfterTheUser(t *testing.T) {
 	}
 }
 
+// agent-status 1.3: a title that is set behind a box comes when the box closes, and the terminal has its own back at the end.
+func TestTitleBehindABox(t *testing.T) {
+	r := newTTYRelay(t, nil)
+	const title = "\x1b]2;at work\a"
+	r.waitShown(t, "\x1b[22;2t")
+	r.ask("1")
+	r.waitShown(t, "keys work in")
+	r.d.send("\x1b]0;at work\x07behind")
+	time.Sleep(100 * time.Millisecond)
+	if strings.Contains(r.shown.String(), title) {
+		t.Error("the title changes behind the box")
+	}
+	r.d.conn.SendJSON(attach.Ask, attach.Question{})
+	r.waitShown(t, title)
+	r.d.conn.SendJSON(attach.Exit, attach.ExitInfo{})
+	<-r.res
+	r.waitShown(t, "\x1b]2;\a\x1b[23;2t")
+}
+
 // 1.1: output that would stop or break the copy of the screen changes nothing for the session.
 func TestHostileOutputDoesNotStopTheTerminal(t *testing.T) {
 	r := newTTYRelay(t, nil)

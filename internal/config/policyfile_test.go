@@ -124,6 +124,7 @@ func TestKeyPlacement(t *testing.T) {
 		"snapshots":                 {`"on"`, policyOnly},
 		"agent_requests":            {`false`, both}, // true: below
 		"clipboard":                 {`false`, both}, // true: below
+		"agent_status":              {`false`, both}, // true: below
 		"agent_notes":               {`false`, policyOnly},
 		"snapshots_auto_limit":      {`"1G"`, neither},
 		"answer_delay":              {`"2s"`, neither},
@@ -168,6 +169,7 @@ func TestKeyPlacement(t *testing.T) {
 	}
 	check("agent_requests", "agent_requests = true\n", policyOnly)
 	check("clipboard", "clipboard = true\n", policyOnly)
+	check("agent_status", "agent_status = true\n", policyOnly)
 	check("egress", "egress = \"lan\"\n", policyOnly)
 	check("egress_allow", "egress_allow = [\"192.168.1.50\"]\n", policyOnly)
 	if _, err := ParseWorkspace("committed", []byte("path = \"/ws\"\n")); err == nil {

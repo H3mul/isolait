@@ -105,7 +105,7 @@ func runRelay(t *testing.T, conn net.Conn, mutate func(*Options)) *running {
 	t.Helper()
 	inR, inW := io.Pipe()
 	r := &running{res: make(chan Result, 1), err: make(chan error, 1), inW: inW, out: &syncBuf{}, conn: conn}
-	o := Options{Conn: conn, Hello: attach.HelloMsg{Mode: attach.ModeAgent, Term: "xterm"}, Leader: 0x1c, In: inR, Out: r.out, EscapeWait: 20 * time.Millisecond}
+	o := Options{Titles: true, Conn: conn, Hello: attach.HelloMsg{Mode: attach.ModeAgent, Term: "xterm"}, Leader: 0x1c, In: inR, Out: r.out, EscapeWait: 20 * time.Millisecond}
 	if mutate != nil {
 		mutate(&o)
 	}
@@ -293,7 +293,7 @@ func TestRealTerminalRawModePasteModeSizeAndRestore(t *testing.T) {
 	winch := make(chan os.Signal, 1)
 	res := make(chan Result, 1)
 	go func() {
-		r, _ := Run(Options{Conn: c, Hello: attach.HelloMsg{Mode: attach.ModeAgent, Term: "xterm"}, Leader: 0x1c, In: slave, Out: slave, TTY: slave, Winch: winch})
+		r, _ := Run(Options{Conn: c, Hello: attach.HelloMsg{Mode: attach.ModeAgent, Term: "xterm"}, Leader: 0x1c, In: slave, Out: slave, TTY: slave, Titles: true, Winch: winch})
 		res <- r
 	}()
 
@@ -334,7 +334,10 @@ func TestRealTerminalRawModePasteModeSizeAndRestore(t *testing.T) {
 		t.Fatal("the relay did not return")
 	}
 	eventually(t, "the terminal to be restored", func() bool { return termFlags(t, slave) == before })
-	for _, want := range []string{"\x1b[?1049l", "\x1b[?2004l", "\x1b[?25h", "\x1b[0m"} {
+	for _, want := range []string{"\x1b[?1049l", "\x1b[?2004l", "\x1b[?25h", "\x1b[0m", "\x1b[23;2t"} {
 		eventually(t, "the cleanup sequence "+strings.ReplaceAll(want, "\x1b", "ESC"), func() bool { return strings.Contains(shown.String(), want) })
+	}
+	if strings.Contains(shown.String(), "\x1b]2;") {
+		t.Error("the title is emptied although the agent set none")
 	}
 }

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Feature: the terminal shows what the agent does
+
+- **Behaviour change: the window title that a program in the session sets reaches your terminal.** With Claude Code, `◐` and `◑` mean that
+  it works, and `✳` that it is your turn. You get your own title back afterwards, if your terminal can keep one. `agent_status = false`
+  turns it off.
+
 ### Feature: a command says what should hold
 
 - **`isolait mount --rw DIR` and `--ro DIR` change a directory that is mounted already**, while the agent works. Without either it

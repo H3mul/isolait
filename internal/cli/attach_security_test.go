@@ -217,6 +217,43 @@ func TestStartAttachDetachReattachExit(t *testing.T) {
 	}
 }
 
+// agent-status 1.2 to 1.4: the title of the agent is that of the terminal, for as long as it is attached.
+func TestTitleOfTheAgent(t *testing.T) {
+	const title, own, back = "\x1b]2;◐ agent\a", "\x1b[22;2t", "\x1b]2;\a\x1b[23;2t"
+	const agent = `printf '\033]0;◐ agent\007\033[21t\033]2;bad\001\007'; printf READY; while :; do sleep 0.2; done`
+	e := newE2E(t)
+	p := e.onPTY("start", "sh", "-c", agent)
+	p.waitFor("READY")
+	p.type_(leaderDetach)
+	p.exitCode()
+	p.waitFor(back)
+	if out := p.shown.String(); !strings.Contains(out, own) || !strings.Contains(out, title) || strings.Contains(out, "[21t") || strings.Contains(out, "bad") {
+		t.Errorf("%q", out)
+	}
+	p = e.onPTY("attach")
+	p.waitFor(title)
+	if out, err := e.plain("stop"); err != nil {
+		t.Fatal(err, out)
+	}
+	p.exitCode()
+	p.waitFor(back)
+
+	os.MkdirAll(e.at("cfg/isolait"), 0o755)
+	os.WriteFile(e.at("cfg/isolait/config"), []byte("agent_status = false\n"), 0o600)
+	p = e.onPTY("start", "sh", "-c", agent)
+	p.waitFor("READY")
+	p.type_(leaderDetach)
+	p.exitCode()
+	p2 := e.onPTY("attach")
+	time.Sleep(500 * time.Millisecond)
+	p2.type_(leaderDetach)
+	p2.exitCode()
+	if out := p.shown.String() + p2.shown.String(); strings.Contains(out, "\x1b]2;") || strings.Contains(out, "\x1b]0;") || strings.Contains(out, ";2t") {
+		t.Errorf("although it is off: %q", out)
+	}
+	e.plain("stop")
+}
+
 // clipboard-write 1.4: the setting holds for the session, wherever it is attached from.
 func TestClipboardOff(t *testing.T) {
 	e := newE2E(t)

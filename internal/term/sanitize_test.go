@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"math/rand"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -14,8 +15,8 @@ const (
 	ST  = "\x1b\\"
 )
 
-func oneShot(in string) (string, Modes) {
-	var s Sanitizer
+func oneShot(in string, titles ...bool) (string, Modes) {
+	s := Sanitizer{Titles: len(titles) > 0 && titles[0]}
 	out := string(s.Write([]byte(in)))
 	return out, s.Modes()
 }
@@ -141,6 +142,34 @@ func TestOverlongSequencesAreBounded(t *testing.T) {
 	}
 }
 
+// agent-status 1.1: a title passes as plain text, and is kept for the next attach whether it passes or not.
+func TestTitle(t *testing.T) {
+	long := strings.Repeat("é", 300)
+	for _, c := range []struct{ in, want, kept string }{
+		{ESC + "]0;◐ Claude Code" + BEL, ESC + "]2;◐ Claude Code" + BEL, "◐ Claude Code"},
+		{ESC + "]2;a; b" + ST, ESC + "]2;a; b" + BEL, "a; b"},
+		{ESC + "]2;x" + BEL + ESC + "]2;" + BEL, ESC + "]2;x" + BEL + ESC + "]2;" + BEL, ""},
+		{ESC + "]2;x" + BEL + ESC + "c", ESC + "]2;x" + BEL + ESC + "c", "x"},
+		{ESC + "]2;" + long + BEL, ESC + "]2;" + long[:400] + BEL, long[:400]},
+		{ESC + "]2;a\u202eb\u200bc\u2028d" + BEL, ESC + "]2;abcd" + BEL, "abcd"},
+		{ESC + "]2;a\nb" + BEL, "", ""}, {ESC + "]2;a\u009bb" + BEL, "", ""}, {ESC + "]2;a\x9bb" + BEL, "", ""}, {ESC + "]2;a\x7fb" + BEL, "", ""},
+		{ESC + "]2;a" + ESC + "[21tb", "b", ""}, {ESC + "]2" + BEL, "", ""}, {ESC + "]1;x" + BEL, "", ""}, {ESC + "]22;x" + BEL, "", ""},
+		{ESC + "]9;x" + BEL + ESC + "]9;4;1;50" + BEL + ESC + "]99;;x" + BEL + ESC + "]777;notify;x" + BEL, "", ""},
+	} {
+		for _, on := range []bool{true, false} {
+			s := Sanitizer{Titles: on}
+			got := string(s.Write([]byte(c.in)))
+			want := c.want
+			if !on {
+				want = strings.ReplaceAll(regexp.MustCompile("\x1b]2;[^\a]*\a").ReplaceAllString(want, ""), "\a", "")
+			}
+			if got != want || s.Modes().Title != c.kept {
+				t.Errorf("%q, titles %v: %q, kept %q; want %q, %q", c.in, on, got, s.Modes().Title, want, c.kept)
+			}
+		}
+	}
+}
+
 // corpus mixes allowed and forbidden sequences with text.
 var corpus = []string{
 	"plain " + ESC + "[1;31mred" + ESC + "[0m text\r\n",
@@ -154,17 +183,18 @@ var corpus = []string{
 
 // Splitting the input at any point, or feeding it a byte at a time, must give exactly the one-shot output.
 func TestSplitReadsGiveTheSameOutput(t *testing.T) {
-	for _, in := range corpus {
-		want, wantModes := oneShot(in)
+	for i := range 2 * len(corpus) {
+		in, titles := corpus[i/2], i%2 == 1
+		want, wantModes := oneShot(in, titles)
 		for cut := 0; cut <= len(in); cut++ {
-			var s Sanitizer
+			s := Sanitizer{Titles: titles}
 			got := string(s.Write([]byte(in[:cut])))
 			got += string(s.Write([]byte(in[cut:])))
 			if got != want || !reflect.DeepEqual(s.Modes(), wantModes) {
 				t.Fatalf("input %q split at %d:\n got %q %+v\nwant %q %+v", in, cut, got, s.Modes(), want, wantModes)
 			}
 		}
-		var s Sanitizer
+		s := Sanitizer{Titles: titles}
 		var got strings.Builder
 		for i := 0; i < len(in); i++ {
 			got.Write(s.Write([]byte{in[i]}))
@@ -176,7 +206,10 @@ func TestSplitReadsGiveTheSameOutput(t *testing.T) {
 }
 
 // forbidden finds sequences that must never reach the terminal.
-func forbidden(out string) string {
+func forbidden(out string, titles bool) string {
+	if titles {
+		out = regexp.MustCompile("\x1b]2;[^\x00-\x1f]*\a").ReplaceAllString(out, "")
+	}
 	for _, bad := range []string{ESC + "]0;", ESC + "]1;", ESC + "]2;", ESC + "]52", ESC + "P", ESC + "_", ESC + "^", ESC + "X", "\x05"} {
 		if strings.Contains(out, bad) {
 			return bad
@@ -209,7 +242,7 @@ func forbidden(out string) string {
 // ever forwarded, nothing panics, and the split never changes the result.
 func TestRandomStreamsNeverLeakForbiddenSequences(t *testing.T) {
 	r := rand.New(rand.NewSource(1))
-	atoms := []string{"a", "text ", "\n", ESC + "[1m", ESC + "[2;3H", ESC + "]52;c;QUJD" + BEL, ESC + "]0;x" + ST, ESC + "]11;?" + BEL,
+	atoms := []string{"a", "text ", "\n", ESC + "[1m", ESC + "[2;3H", ESC + "]52;c;QUJD" + BEL, ESC + "]0;x" + ST, ESC + "]2;", ESC + "]11;?" + BEL,
 		ESC + "Pq~" + ST, ESC + "_G1;A" + ST, ESC + "^pm" + ST, ESC + "Xs" + ST, ESC + "[21t", ESC + "[8;1;1t", ESC + "[?2004h",
 		ESC + "[?1049h", ESC + "]8;;http://x" + BEL, ESC, ESC + "[", ESC + "]", ESC + "P", "\x18", "\x1a", "\x05", "é", "\x00", ESC + "[31"}
 	for i := 0; i < 3000; i++ {
@@ -217,11 +250,12 @@ func TestRandomStreamsNeverLeakForbiddenSequences(t *testing.T) {
 		for n := r.Intn(12) + 1; n > 0; n-- {
 			in.WriteString(atoms[r.Intn(len(atoms))])
 		}
-		want, _ := oneShot(in.String())
-		if bad := forbidden(want); bad != "" {
+		titles := i%2 == 1
+		want, _ := oneShot(in.String(), titles)
+		if bad := forbidden(want, titles); bad != "" {
 			t.Fatalf("input %q forwarded %s: %q", in.String(), bad, want)
 		}
-		var s Sanitizer
+		s := Sanitizer{Titles: titles}
 		var got strings.Builder
 		for rest := []byte(in.String()); len(rest) > 0; {
 			n := r.Intn(len(rest)) + 1

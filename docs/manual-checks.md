@@ -104,3 +104,5 @@ tmux.
    find in the list, the box shows its settings, and Claude Code offers the conversation (session-resume 3.3).
 10. With the mouse: click `Allow`, also when the click brings the window to the front; take a suggestion after leader, `:`; turn the wheel in
    the list of `isolait resume`. Then select text in the agent's screen as before. Inside tmux, `set -g mouse on` (popup-mouse 3.2).
+11. Windows Terminal, and Orca if you use it, with Claude Code: the tab shows `◐` or `◑` while it works and `✳` when it is your turn. After a
+   detach and after the end the tab has its old title, or one that makes sense (agent-status 1.6).
