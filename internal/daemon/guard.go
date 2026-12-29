@@ -68,6 +68,13 @@ func (h *hotMounts) record(name, src string, ro bool, m mounts.Mounted) (dst str
 // forget drops everything known about the workspace dst.
 func (h *hotMounts) forget(dst string) {
 	h.plan.RemoveTree(dst)
+	h.clear(dst)
+	h.dropHold(dst)
+	delete(h.asked, dst)
+}
+
+// clear drops what was opened, let out and lost in the workspace dst.
+func (h *hotMounts) clear(dst string) {
 	for p := range h.opened {
 		if strings.HasPrefix(p, dst+"/") {
 			delete(h.opened, p)
@@ -80,7 +87,11 @@ func (h *hotMounts) forget(dst string) {
 		}
 	}
 	h.lost = keep
-	h.dropHold(dst)
+	for p := range h.folder {
+		if filepath.Join(dst, h.folder[p]) == p {
+			delete(h.folder, p)
+		}
+	}
 }
 
 // split returns the workspace entry that the sandbox path p lies in and p relative to it.
@@ -167,8 +178,11 @@ func (h *hotMounts) guarded() map[string]bool {
 
 // WriteChange answers a request to open or guard a path.
 type WriteChange struct {
-	Path string     `json:"path"`           // as the sandbox sees it
-	Held bool       `json:"held,omitempty"` // a folder whose content was or is held
+	Path string `json:"path"`           // as the sandbox sees it
+	Held bool   `json:"held,omitempty"` // a folder whose content was or is held
+
+	Already bool `json:"already,omitempty"` // it was so before, and nothing was done
+
 	Ask  *held.Plan `json:"ask,omitempty"`  // nothing was done yet: what letting the folder out does to the host
 	Busy bool       `json:"busy,omitempty"` // with Ask: a process in the sandbox uses the folder, so letting it out would fail
 	Done *held.Plan `json:"done,omitempty"` // what was copied
@@ -193,12 +207,38 @@ func (h *hotMounts) OpenWrite(p, agreed string, force bool) (WriteChange, error)
 			return WriteChange{}, fmt.Errorf("%s is held as part of %s; let that out", dst, e.Dst)
 		}
 	}
-	dst, err = h.openGuarded(ws, rel)
-	return WriteChange{Path: dst}, err
+	dst, already, err := h.openGuarded(ws, rel)
+	return WriteChange{Path: dst, Already: already, Held: h.folder[dst] != ""}, err
 }
 
-// openGuarded removes the read-only layer on one guarded path.
-func (h *hotMounts) openGuarded(ws plan.Entry, rel string) (string, error) {
+// there fails when the path rel does not exist in the workspace ws, or lies behind a symlink.
+func (h *hotMounts) there(ws plan.Entry, rel string) error {
+	root, err := h.root(ws.Dst)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(root)
+	fd, err := mounts.OpenIn(root, rel, unix.O_PATH)
+	if err == nil {
+		unix.Close(fd)
+	}
+	return notThere(ws.Dst+"/"+rel, err)
+}
+
+func notThere(dst string, err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, unix.ENOENT), errors.Is(err, unix.ENOTDIR):
+		return fmt.Errorf("%s does not exist", dst)
+	case errors.Is(err, unix.ELOOP):
+		return fmt.Errorf("%s is or lies behind a symlink, which isolait does not follow", dst)
+	}
+	return fmt.Errorf("guarding %s: %w", dst, err)
+}
+
+// openGuarded removes the read-only layer on one guarded path. already says that there was none.
+func (h *hotMounts) openGuarded(ws plan.Entry, rel string) (_ string, already bool, err error) {
 	dst := ws.Dst + "/" + rel
 	g := h.guarded()
 	ro, layered := g[dst]
@@ -210,23 +250,15 @@ func (h *hotMounts) openGuarded(ws plan.Entry, rel string) (string, error) {
 	}
 	switch {
 	case rel == ".isolait" || strings.HasPrefix(rel, ".isolait/"):
-		return "", fmt.Errorf("%s is isolait's own directory and stays hidden", dst)
+		return "", false, fmt.Errorf("%s is isolait's own directory and stays hidden", dst)
 	case rel == ".git" || (layered && !ro):
-		return "", fmt.Errorf("%s cannot be opened as a whole; name one of the guarded paths `isolait status` lists", dst)
+		return "", false, fmt.Errorf("%s cannot be opened as a whole; name one of the guarded paths `isolait status` lists", dst)
 	case !layered && above != "":
-		return "", fmt.Errorf("%s is guarded as part of %s; open that", dst, above)
+		return "", false, fmt.Errorf("%s is guarded as part of %s; open that", dst, above)
+	case ws.RO:
+		return "", false, fmt.Errorf("%s is mounted read-only as a whole; make it writable with: isolait mount --rw %s", ws.Dst, ws.Src)
 	case !layered:
-		if root, err := h.root(ws.Dst); err == nil {
-			defer unix.Close(root)
-			fd, err := mounts.OpenIn(root, rel, unix.O_PATH)
-			if errors.Is(err, unix.ENOENT) {
-				return "", fmt.Errorf("%s does not exist", dst)
-			}
-			if err == nil {
-				unix.Close(fd)
-			}
-		}
-		return "", fmt.Errorf("%s is not guarded: nothing to open", dst)
+		return dst, true, h.there(ws, rel)
 	}
 	var e plan.Entry
 	for _, x := range h.plan.Entries() {
@@ -236,16 +268,17 @@ func (h *hotMounts) openGuarded(ws plan.Entry, rel string) (string, error) {
 	}
 	if err := h.uncover(dst); err != nil {
 		h.plan.Add(e)
-		return "", fmt.Errorf("opening %s: %w", dst, err)
+		return "", false, fmt.Errorf("opening %s: %w", dst, err)
 	}
 	if err := h.verify(); err != nil {
 		if back := h.cover(e); back != nil {
 			h.lost = append(h.lost, e)
 		}
-		return "", fmt.Errorf("the sandbox's mounts do not match the plan after opening %s; rolled back: %w", dst, err)
+		return "", false, fmt.Errorf("the sandbox's mounts do not match the plan after opening %s; rolled back: %w", dst, err)
 	}
 	h.opened[dst] = true
-	return dst, nil
+	h.changeAsk(ws.Dst, func(a *Hold) { a.Guard = without(a.Guard, rel) })
+	return dst, false, nil
 }
 
 // CloseWrite makes one existing path read-only: an opened one again, or another one. A folder that was let out is held
@@ -266,24 +299,28 @@ func (h *hotMounts) CloseWrite(p string, force bool) (WriteChange, error) {
 			return WriteChange{}, fmt.Errorf("%s lies in the held folder %s, which does not reach the host", rel, e.Dst)
 		}
 	}
-	dst, err := h.closeGuarded(ws, rel)
-	return WriteChange{Path: dst}, err
+	dst, already, err := h.closeGuarded(ws, rel)
+	return WriteChange{Path: dst, Already: already}, err
 }
 
-// closeGuarded puts a read-only layer on one path, with the layers above it that keep it in its place.
-func (h *hotMounts) closeGuarded(ws plan.Entry, rel string) (string, error) {
+// closeGuarded puts a read-only layer on one path, with the layers above it that keep it in its place. already says that it
+// was read-only.
+func (h *hotMounts) closeGuarded(ws plan.Entry, rel string) (_ string, already bool, err error) {
 	dst := ws.Dst + "/" + rel
+	if rel == ".isolait" || strings.HasPrefix(rel, ".isolait/") {
+		return "", false, fmt.Errorf("%s is isolait's own directory and stays hidden", dst)
+	}
 	if ws.RO {
-		return "", fmt.Errorf("%s is mounted read-only already", ws.Dst)
+		return dst, true, h.there(ws, rel)
 	}
 	g := h.guarded()
 	for _, d := range append(mounts.Parents(rel), rel) {
 		if g[ws.Dst+"/"+d] {
-			return "", fmt.Errorf("%s is guarded already", ws.Dst+"/"+d)
+			return dst, true, h.there(ws, rel)
 		}
 	}
 	if _, ok := g[dst]; ok {
-		return "", fmt.Errorf("%s holds guarded paths and cannot be guarded as a whole; name a path in it", dst)
+		return "", false, fmt.Errorf("%s holds guarded paths and cannot be guarded as a whole; name a path in it", dst)
 	}
 	var added []string
 	undo := func() {
@@ -298,22 +335,17 @@ func (h *hotMounts) closeGuarded(ws plan.Entry, rel string) (string, error) {
 		}
 		if err := h.cover(plan.Entry{Kind: plan.Guard, Src: filepath.Join(ws.Src, d), Dst: at, RO: d == rel}); err != nil {
 			undo()
-			switch {
-			case errors.Is(err, unix.ENOENT), errors.Is(err, unix.ENOTDIR):
-				return "", fmt.Errorf("%s does not exist", dst)
-			case errors.Is(err, unix.ELOOP):
-				return "", fmt.Errorf("%s is or lies behind a symlink and cannot be guarded", dst)
-			}
-			return "", fmt.Errorf("guarding %s: %w", dst, err)
+			return "", false, notThere(dst, err)
 		}
 		added = append(added, at)
 	}
 	if err := h.verify(); err != nil {
 		undo()
-		return "", fmt.Errorf("the sandbox's mounts do not match the plan after guarding %s; rolled back: %w", dst, err)
+		return "", false, fmt.Errorf("the sandbox's mounts do not match the plan after guarding %s; rolled back: %w", dst, err)
 	}
 	delete(h.opened, dst)
-	return dst, nil
+	h.changeAsk(ws.Dst, func(a *Hold) { a.Guard = append(without(a.Guard, rel), rel) })
+	return dst, false, nil
 }
 
 // verify compares the sandbox's mounts with the plan.

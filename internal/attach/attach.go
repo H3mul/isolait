@@ -62,7 +62,8 @@ type ExitInfo struct {
 	Signal int `json:"signal,omitempty"`
 }
 
-// AskGuard is how long a question ignores every key, so that nobody answers it while typing something else.
+// AskGuard is how long a question ignores every key and click when answer_delay does not say otherwise, so that nobody
+// answers it while typing something else.
 const AskGuard = 5 * time.Second
 
 // Question is a yes-or-no question of isolait to the user. Its text is isolait's own; what comes from the sandbox in it
@@ -72,12 +73,14 @@ type Question struct {
 	Title string   `json:"title"`           // the command that does the same
 	Lines []string `json:"lines,omitempty"` // for a tool: the command of the agent
 
-	Keeps   *Group   `json:"keeps,omitempty"`    // what a yes changes for good
-	Ends    []string `json:"ends,omitempty"`     // what a yes changes until the session ends
-	Saved   []string `json:"saved,omitempty"`    // how the saved settings would differ with --save, which a yes does not do
-	SavedIn string   `json:"saved_in,omitempty"` // their file
-	Back    bool     `json:"back,omitempty"`     // what ends comes back when the user resumes the session
-	For     string   `json:"for,omitempty"`      // how long what ends holds, in words; empty: until the session ends
+	Keeps   *Group        `json:"keeps,omitempty"`    // what a yes changes for good
+	Ends    []string      `json:"ends,omitempty"`     // what a yes changes until the session ends
+	Saved   []string      `json:"saved,omitempty"`    // how the saved settings would differ with --save, which a yes does not do
+	SavedIn string        `json:"saved_in,omitempty"` // their file
+	Back    bool          `json:"back,omitempty"`     // what ends comes back when the user resumes the session
+	Guard   time.Duration `json:"guard,omitempty"`    // how long it ignores every key and click; 0: AskGuard
+
+	For string `json:"for,omitempty"` // how long what ends holds, in words; empty: until the session ends
 }
 
 // Group is what changes in one place.

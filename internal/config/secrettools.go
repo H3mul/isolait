@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/H3mul/isolait/internal/attach"
 	"github.com/H3mul/isolait/internal/netd"
 )
 
@@ -59,6 +60,8 @@ type SecretTool struct {
 	Answer    time.Duration // how long a command waits for the user
 }
 
+const defaultAnswerDelay = attach.AskGuard
+
 // shippedTools are the tools that need no definition by the user.
 var shippedTools = map[string]SecretToolLayer{
 	"gh": {SecretEnv: map[string]string{"GH_TOKEN": "gh auth token"}, EgressProviders: []string{"github"}, EgressAllow: []string{"uploads.github.com"},
@@ -98,6 +101,10 @@ func validTreatment(t string) bool {
 // validateTools checks the keys about secret tools of one file.
 func (l Layer) validateTools(src string) error {
 	bad := func(key, why string) error { return fmt.Errorf("%s: key %q: %s", src, key, why) }
+	delay := defaultAnswerDelay
+	if l.AnswerDelay != nil {
+		delay, _ = time.ParseDuration(*l.AnswerDelay)
+	}
 	times := func(key string, ts ...*string) error {
 		for i, t := range ts {
 			if t == nil {
@@ -105,8 +112,8 @@ func (l Layer) validateTools(src string) error {
 			}
 			if d, err := ParseTime(*t); err != nil {
 				return bad(key+"."+[]string{"idle", "max", "answer"}[i], `must be a time such as "15m"`)
-			} else if i == 2 && d <= 5*time.Second {
-				return bad(key+".answer", "must be more than 5s: a question takes no answer before that")
+			} else if i == 2 && d <= delay {
+				return bad(key+".answer", fmt.Sprintf("must be more than %s (answer_delay): a question takes no answer before that", delay))
 			}
 		}
 		return nil

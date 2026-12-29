@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"encoding/json"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -62,9 +61,6 @@ func portOp(e commander, allow bool, spec string) (PortResult, error) {
 			default:
 				return PortResult{Changed: changed}, err
 			}
-		}
-		if len(changed) == 0 {
-			return PortResult{}, fmt.Errorf("no open grant matches %s", spec)
 		}
 	}
 	open, err := openPorts(e)

@@ -51,7 +51,8 @@ func (e *Engine) closeNotPermitted() {
 	}
 }
 
-// EgressCommand applies one runtime change: "egress-set LEVEL", "egress-allow ENTRY", "egress-revoke ENTRY" or "egress-deny ENTRY". The
+// EgressCommand applies one runtime change: "egress-set LEVEL", "egress-allow ENTRY", "egress-revoke ENTRY", "egress-deny ENTRY"
+// or "egress-undeny ENTRY". The
 // engine validates the argument itself, whoever sent it. A change that narrows the policy closes the flows it no
 // longer permits, and the new policy applies to the next connect and the next DNS answer at once.
 func (e *Engine) EgressCommand(verb, arg string) error {
@@ -88,6 +89,12 @@ func (e *Engine) EgressCommand(verb, arg string) error {
 		}
 		p.addDeny(r)
 		e.closeNotPermitted()
+	case "egress-undeny": // the daemon asks only for a denial made at runtime
+		r, err := ParseRule(arg)
+		if err != nil {
+			return err
+		}
+		p.removeDeny(r)
 	default:
 		return fmt.Errorf("unknown egress command %q", verb)
 	}

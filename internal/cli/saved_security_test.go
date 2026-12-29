@@ -134,10 +134,10 @@ func TestSavedChangesInRealSessions(t *testing.T) {
 		t.Errorf("the prompt's stop: %q", out)
 	}
 
-	// a denial wins in the running session, and the command says so
+	// the user takes a denial of their own back
 	id, _ = start()
 	run("deny", "egress", "host:back.example", "--save", "--sid", id)
-	if out := run("allow", "egress", "host:back.example", "--save", "--sid", id); !strings.Contains(out, "stays closed in this session") {
+	if out := run("allow", "egress", "host:back.example", "--save", "--sid", id); strings.Contains(out, "stays closed") || !strings.Contains(out, "0 denied") {
 		t.Errorf("allow after deny: %s", out)
 	}
 	// what cannot be saved is still listed

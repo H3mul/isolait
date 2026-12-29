@@ -29,7 +29,7 @@ the same tools and asks again.
 
 ## Answering
 
-- The question appears at the bottom of the session's terminal. For the first 5 seconds it ignores every key, so that nothing you
+- The question appears at the bottom of the session's terminal. For the first 5 seconds (`answer_delay` in the global config) it ignores every key, so that nothing you
   are typing answers it. Then `n` or Escape denies and `y` allows.
 - Without an attached terminal: `isolait approve request` shows the same question in another one, or `isolait approve gh`
   answers it at once. `approve gh` before the first use unlocks in advance, `approve gh --no` refuses until you approve.

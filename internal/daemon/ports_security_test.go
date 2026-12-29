@@ -72,8 +72,8 @@ func TestPortGrantReachableOnlyAfterAllowAndRefusedAfterDeny(t *testing.T) {
 	if st, _ := Query(e.base, spec.ID); len(st.Ports) != 0 {
 		t.Fatalf("status ports after deny: %v", st.Ports)
 	}
-	if _, err := DenyPorts(e.base, spec.ID, fmt.Sprint(port)); err == nil || !strings.Contains(err.Error(), "no open grant") {
-		t.Fatalf("deny of a closed port: %v", err)
+	if _, err := DenyPorts(e.base, spec.ID, fmt.Sprint(port)); err != nil {
+		t.Fatalf("deny of a closed port states what holds: %v", err)
 	}
 }
 

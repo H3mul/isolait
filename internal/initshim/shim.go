@@ -1,6 +1,7 @@
 package initshim
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ type exit struct{ code, sig int }
 
 type shim struct {
 	conn *net.UnixConn
+	dir  string     // where programs start
 	wmu  sync.Mutex // serialises writes to conn
 
 	mu   sync.Mutex  // held across StartProcess+register+"started", so "started" always precedes "exited"
@@ -36,6 +38,14 @@ func Run(f *os.File) error {
 		return errors.New("initshim: control fd is not a unix socket")
 	}
 	s := &shim{conn: conn, jobs: map[int]int{}}
+	// This process must not hold the directory it was started in: a mount that is replaced there would stay in use, and
+	// programs would start in the old one. Tests run it as an ordinary process, whose directory is not ours to change.
+	if s.dir, err = os.Getwd(); err == nil && os.Getpid() == 1 {
+		err = os.Chdir("/")
+	}
+	if err != nil {
+		return err
+	}
 
 	chld := make(chan os.Signal, 16)
 	signal.Notify(chld, syscall.SIGCHLD)
@@ -130,7 +140,7 @@ func (s *shim) spawn(req Request, files []*os.File) {
 		return
 	}
 	attr := &syscall.ProcAttr{
-		Dir:   req.Cwd,
+		Dir:   cmp.Or(req.Cwd, s.dir),
 		Env:   req.Env,
 		Files: []uintptr{files[0].Fd(), files[1].Fd(), files[2].Fd()},
 		Sys:   &syscall.SysProcAttr{Setsid: true, Setctty: req.TTY, Ctty: 0},

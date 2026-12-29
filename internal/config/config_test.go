@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/H3mul/isolait/internal/trust"
 )
@@ -24,6 +25,7 @@ func TestResolvePrecedenceAndLists(t *testing.T) {
 		InheritPath: true,
 		Limits:      Limits{Pids: 300},
 		Hints:       true,
+		AnswerDelay: 5 * time.Second,
 		AgentNotes:  true, AgentRequests: true, Clipboard: true,
 		Snapshots: "auto", SnapshotsAutoLimit: "2G",
 		Egress: EgressConfig{Level: "tool"},

@@ -427,34 +427,30 @@ func age(d time.Duration) string {
 // AddMount mounts the host directory src into a running session as /workspaces/<name> (named after the
 // directory when name is empty). src must be absolute.
 func AddMount(base, id, src, name string, ro bool, hold ...Hold) (MountInfo, error) {
-	return AddShown(base, id, src, name, ro, "", hold...)
+	a := MountAsk{Src: src, As: name, Mode: mode(ro)}
+	if len(hold) > 0 {
+		a.Hold = hold[0]
+	}
+	return Mount(base, id, a)
 }
 
-// AddShown is AddMount for a source that the user was shown: it fails when same, a mounts.Source.Same, is another one now.
-func AddShown(base, id, src, name string, ro bool, same string, hold ...Hold) (MountInfo, error) {
-	mode := "rw"
-	if ro {
-		mode = "ro"
-	}
-	args := []string{src, name, mode}
-	for _, h := range hold {
-		b, err := json.Marshal(h)
-		if err != nil {
-			return MountInfo{}, err
-		}
-		args = append(args, string(b))
-	}
-	if same != "" {
-		if len(hold) == 0 {
-			args = append(args, "{}")
-		}
-		args = append(args, same)
-	}
-	resp, err := ctl.Call(session.SocketPath(base, id), ctl.Request{Op: "mount", Args: args})
+// Mount makes or changes a mount of a running session.
+func Mount(base, id string, a MountAsk) (MountInfo, error) { return mountCall(base, id, "mount", a) }
+
+// LookMount says what Mount would do.
+func LookMount(base, id string, a MountAsk) (MountInfo, error) {
+	return mountCall(base, id, "look-mount", a)
+}
+
+func mountCall(base, id, op string, a MountAsk) (mi MountInfo, err error) {
+	b, err := json.Marshal(a)
 	if err != nil {
-		return MountInfo{}, err
+		return mi, err
 	}
-	var mi MountInfo
+	resp, err := ctl.CallWait(session.SocketPath(base, id), ctl.Request{Op: op, Args: []string{string(b)}}, 2*toolsWait+30*time.Second)
+	if err != nil {
+		return mi, err
+	}
 	return mi, json.Unmarshal(resp.Data, &mi)
 }
 

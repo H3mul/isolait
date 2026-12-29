@@ -69,8 +69,16 @@ func toolChangeCmd(d deps, allow bool) *cobra.Command {
 			return err
 		}
 		now := ""
-		if i := slices.IndexFunc(st.Tools, func(x daemon.ToolStatus) bool { return x.Name == args[0] }); i >= 0 && len(args) > 1 {
-			now = st.Tools[i].How // another definition does not change how it asks
+		if i := slices.IndexFunc(st.Tools, func(x daemon.ToolStatus) bool { return x.Name == args[0] }); i >= 0 {
+			now = st.Tools[i].How // stays when nothing else is said
+			for _, l := range st.Timed {
+				if l.Kind == "tool" && l.Target == args[0] {
+					now = l.Was // the way for a time does not
+				}
+			}
+			if now == config.ToolOff {
+				now = ""
+			}
 		}
 		w, err := toolWish(res, args[0], args[1:], now)
 		if err != nil {
@@ -367,8 +375,10 @@ func keeperCmd(d deps) *cobra.Command {
 					return func(s *config.Saved, others config.Grants) { saveMount(s, others, m, true) }
 				})
 			}
-			h.Mount = func(m config.Mount, same string) (daemon.MountInfo, error) {
-				return addMount(cmd, p, base, args[0], m, same)
+			h.Mount = func(m config.Mount, same, was string) (daemon.MountInfo, error) {
+				a := asked(m)
+				a.Same, a.Was = same, was
+				return addMount(cmd, p, base, args[0], a)
 			}
 			return keeper.Main(base, args[0], p.StateDir, exe, h)
 		},

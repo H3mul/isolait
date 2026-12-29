@@ -48,7 +48,7 @@ func TestCheck(t *testing.T) {
 		{"path", "/workspaces/app/my scripts/run", false, "can be read", "allow write '/workspaces/app/my scripts'"},
 		{"path", "/workspaces/app/src/../.git/config", false, "", "allow write /workspaces/app/.git/config"},
 		{"path", "/workspaces/app/node_modules/a/b", true, "stay in the sandbox", "allow write /workspaces/app/node_modules"},
-		{"path", "/workspaces/docs/a", false, "can be read", "mount <the directory on the host>"},
+		{"path", "/workspaces/docs/a", false, "can be read", "mount --rw /workspaces/docs"},
 		{"path", "/workspaces/application", false, "not in a mounted", "mount <the directory on the host>"},
 	} {
 		a, err := policy().Check(c.kind, c.target, false)
@@ -78,7 +78,7 @@ func TestWhatCanBeRequested(t *testing.T) {
 		{"host", "Docs.example.com.", "request host docs.example.com"}, {"host", "api.example.com", ""},
 		{"host", "someone.github.io", "request host someone.github.io"}, {"host", "https://u:p@Docs.example.com:8443/a?b=https://api.example.com", "request host docs.example.com"}, {"host", "https://api.example.com/x", ""}, {"host", "bad.example.org", ""}, {"host", "8.8.8.8", ""}, {"host", "192.168.1.5", ""}, {"host", "localhost", ""},
 		{"path", "node_modules", "request write /workspaces/app/node_modules"}, {"path", "node_modules/a/b", "request write /workspaces/app/node_modules"},
-		{"path", ".git/config", ""}, {"path", "src/x.go", ""}, {"path", "/workspaces/docs/a", ""}, {"path", "/etc/x", "request mount /etc/x"}, {"path", "/workspaces/none/x", ""}, {"tool", "gh", "request tool gh"}, {"tool", "acli", "request tool acli 'KEY = VALUE' ..."}, {"tool", "ssh", ""}, {"tool", "kubectl", ""}, {"tool", "glab", ""},
+		{"path", ".git/config", ""}, {"path", "src/x.go", ""}, {"path", "/workspaces/docs/a", "request mount --rw /workspaces/docs"}, {"path", "/etc/x", "request mount /etc/x"}, {"path", "/workspaces/none/x", ""}, {"tool", "gh", "request tool gh"}, {"tool", "acli", "request tool acli 'KEY = VALUE' ..."}, {"tool", "ssh", ""}, {"tool", "kubectl", ""}, {"tool", "glab", ""},
 	} {
 		p.Requests = true
 		if a, err := p.Check(c[0], c[1], false); err != nil || a.Request != c[2] || (a.Wider != "") != (c[0] == "host" && c[2] != "") {

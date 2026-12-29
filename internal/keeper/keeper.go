@@ -110,9 +110,13 @@ type Keeper struct {
 	setting sync.Mutex // one change of treatment at a time
 	tools   map[string]*tool
 	turn    chan struct{} // one question at a time
+	delay   time.Duration // answer_delay
 	runs    int
 	ended   bool
 	over    chan struct{} // closed when the session ends
+
+	left    map[*running]string // sandboxes that were replaced and still run a command, with the tool
+	closing int                 // sandboxes that are ending
 
 	requests requests
 	off      map[string]bool  // tools that the user turned off in this session
@@ -133,7 +137,7 @@ type limit struct {
 }
 
 func newKeeper(h host) *Keeper {
-	return &Keeper{h: h, tools: map[string]*tool{}, turn: make(chan struct{}, 1), over: make(chan struct{}), off: map[string]bool{}, rounds: map[string]int{}, ending: map[string]*tool{}, requests: requests{refused: map[string]bool{}}}
+	return &Keeper{h: h, left: map[*running]string{}, tools: map[string]*tool{}, turn: make(chan struct{}, 1), over: make(chan struct{}), off: map[string]bool{}, rounds: map[string]int{}, ending: map[string]*tool{}, requests: requests{refused: map[string]bool{}}}
 }
 
 // lock forgets the secret and ends what runs. The caller holds k.mu.
@@ -142,9 +146,51 @@ func (k *Keeper) lock(t *tool) {
 	close(t.stop)
 	t.stop = make(chan struct{})
 	if t.box != nil {
-		go t.box.close()
+		k.close(t.box)
 		t.box = nil
 	}
+}
+
+// close ends a sandbox in the background. The caller holds k.mu.
+func (k *Keeper) close(b *running) {
+	k.closing++
+	go func() {
+		b.close()
+		k.mu.Lock()
+		k.closing--
+		k.mu.Unlock()
+	}()
+}
+
+// leave ends the sandboxes that no command uses, waits until they are gone, and names the tools that still run a command in
+// one: they have the session's directories mounted as these were.
+func (k *Keeper) leave() []string {
+	busy := map[string]bool{}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for _, name := range k.left {
+		busy[name] = true
+	}
+	for name, t := range k.tools {
+		if t.box == nil {
+			continue
+		} else if t.box.runs > 0 {
+			busy[name] = true
+			continue
+		}
+		k.close(t.box)
+		t.box = nil
+	}
+	for end := time.Now().Add(15 * time.Second); k.closing > 0; {
+		if time.Now().After(end) {
+			busy["a tool that is ending"] = true
+			break
+		}
+		k.mu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+		k.mu.Lock()
+	}
+	return slices.Sorted(maps.Keys(busy))
 }
 
 // unlocked applies the time limits. The caller holds k.mu.
@@ -312,6 +358,8 @@ func (k *Keeper) apply(def config.SecretTool, how string, d time.Duration, round
 		k.h.noStandIn(def.Name)
 		if undo != nil {
 			undo()
+		}
+		if undo != nil && how != config.ToolDirect {
 			notes = append(notes, fmt.Sprintf("the agent had the secret of %s and may have kept it; only a new credential takes it back", def.Name))
 		}
 	} else {
@@ -573,12 +621,12 @@ func (k *Keeper) question(t *tool, command string) {
 
 // boxFor returns the tool's sandbox, made now if there is none or the session's directories changed.
 func (k *Keeper) boxFor(t *tool, stop <-chan struct{}) (*running, error) {
-	base, err := k.h.workspaces()
-	if err != nil {
-		return nil, err
-	}
-	like := fmt.Sprintf("%v %v", base.Workspaces, base.Spec.GuardOpen)
 	for {
+		base, err := k.h.workspaces() // each time: they can change while a sandbox is made
+		if err != nil {
+			return nil, err
+		}
+		like := fmt.Sprintf("%v %v", base.Workspaces, base.Spec.GuardOpen)
 		k.mu.Lock()
 		select {
 		case <-stop:
@@ -627,7 +675,9 @@ func (k *Keeper) boxFor(t *tool, stop <-chan struct{}) (*running, error) {
 		}
 		if old := t.box; old != nil {
 			if old.old = true; old.runs == 0 {
-				go old.close()
+				k.close(old)
+			} else {
+				k.left[old] = t.def.Name
 			}
 		}
 		t.env, t.box = env, &running{box: b, base: like}
@@ -717,7 +767,8 @@ func (k *Keeper) command(r toolwire.Request, files []*os.File, sig <-chan os.Sig
 	}
 	k.mu.Lock()
 	if b.runs--; b.old && b.runs == 0 {
-		go b.close()
+		delete(k.left, b)
+		k.close(b)
 	}
 	k.mu.Unlock()
 	if err != nil {

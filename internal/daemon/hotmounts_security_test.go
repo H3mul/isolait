@@ -90,7 +90,7 @@ func TestHotMountRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, tc := range map[string]struct{ src, as, want string }{
-		"duplicate name":    {good, "good", "already exists"},
+		"duplicate name":    {good, "good", "mounted already"},
 		"starting name":     {good, "proj", "already exists"},
 		"bad name":          {good, "../x", "invalid mount name"},
 		"state dir":         {e.state, "s", "refusing"},
@@ -210,7 +210,7 @@ func TestMountOfOneFile(t *testing.T) {
 		t.Errorf("mounted again: %s", out)
 	}
 	for _, p := range []string{f, d} {
-		if _, err := AddShown(e.base, spec.ID, p, "other", true, "1:1"); err == nil || !strings.Contains(err.Error(), "not the file or folder") {
+		if _, err := Mount(e.base, spec.ID, MountAsk{Src: p, As: "other", Mode: "ro", Same: "1:1"}); err == nil || !strings.Contains(err.Error(), "not the file or folder") {
 			t.Errorf("%s: another file than the one shown: %v", p, err)
 		}
 	}

@@ -157,6 +157,8 @@ func (p Policy) Check(kind, target string, local bool) (Answer, error) {
 		a.Request = "request write " + folder
 	case kind == "path" && !a.Granted && why == notMounted && !within(a.Target, "/workspaces"):
 		a.Request = "request mount " + Quote(a.Target)
+	case kind == "path" && strings.HasPrefix(a.Fix, "mount --rw "):
+		a.Request = "request " + a.Fix
 	case kind == "port" && !a.Granted && a.Fix != "" && !strings.Contains(a.Target, "-"):
 		a.Request = "request port " + a.Target
 	case kind == "tool" && why != toolOff && strings.HasPrefix(a.Fix, "allow tool "):
@@ -296,7 +298,10 @@ func (p Policy) path(target string, local bool) (Answer, error) {
 			}
 		}
 		if m.Mode != "rw" {
-			a.Why, a.Fix = "it can be read, not written: "+m.Path+" is mounted read-only", "mount <the directory on the host>"
+			a.Why, a.Fix = "it can be read, not written: "+m.Path+" is mounted read-only", "mount --rw "+Quote(m.Path)
+			if fi, err := os.Stat(m.Path); local && err == nil && !fi.IsDir() {
+				a.Why, a.Fix = "it can be read, not written: a single file is always mounted read-only", ""
+			}
 			return a, nil
 		}
 		for _, f := range m.Held {

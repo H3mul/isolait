@@ -285,6 +285,9 @@ func apply(from, to, base opened) opened {
 	if is > was && is > now || is < was && is < now {
 		o.Level = to.Level
 	}
+	if o.RO = base.RO; from.RO != to.RO {
+		o.RO = to.RO
+	}
 	o.Allow, o.Deny = move(from.Allow, to.Allow, base.Allow), move(from.Deny, to.Deny, base.Deny)
 	o.Ports = move(from.Ports, to.Ports, base.Ports)
 	o.Open, o.Guard = move(from.Open, to.Open, base.Open), move(from.Guard, to.Guard, base.Guard)
@@ -361,6 +364,11 @@ func difference(was, is opened, workdir, home string) (out []string) {
 	} else if b < a {
 		add("-", "egress only %s", is.Level)
 	}
+	if is.RO && !was.RO {
+		add("-", "write · the session's folder is read-only")
+	} else if was.RO && !is.RO {
+		add("+", "write · the session's folder is writable")
+	}
 	for _, h := range without(is.Allow, was.Allow) {
 		add("+", "egress %s", h)
 	}
@@ -413,12 +421,9 @@ func difference(was, is opened, workdir, home string) (out []string) {
 }
 
 // flagLines says what the flags of the session's start change.
-func flagLines(was, is config.Config, profile, now string, ro bool) (out []string) {
+func flagLines(was, is config.Config, profile, now string) (out []string) {
 	if now != profile {
 		out = append(out, "+ profile "+now)
-	}
-	if ro {
-		out = append(out, "- write · the session's folder is read-only (--ro)")
 	}
 	for _, f := range []struct {
 		was, is bool
@@ -466,7 +471,9 @@ func showOverrides(cmd *cobra.Command, p config.Paths, wd string, is config.Conf
 	}
 	plain.Config.Egress = eg
 	home, _ := os.UserHomeDir()
-	lines := append(flagLines(plain.Config, is, plain.Profile, e.profile, e.RO), difference(openedBy(plain.Config, eg, access, wd), now, wd, home)...)
+	was := openedBy(plain.Config, eg, access, wd)
+	was.RO = e.RO && !now.RO // it started with --ro, so that it is writable is worth a line
+	lines := append(flagLines(plain.Config, is, plain.Profile, e.profile), difference(was, now, wd, home)...)
 	for _, h := range both(without(e.End.Allow, e.Start.Allow), eg.Deny) {
 		lines = append(lines, "not brought back: "+h+", which your settings deny")
 	}

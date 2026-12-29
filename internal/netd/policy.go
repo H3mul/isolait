@@ -253,6 +253,31 @@ func (p *Policy) removeAllow(r Rule) {
 	p.allow = slices.DeleteFunc(slices.Clone(p.allow), func(a Rule) bool { return a.Text == r.Text })
 }
 
+// removeDeny takes back an entry that addDeny made, if there is one.
+func (p *Policy) removeDeny(r Rule) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.deny = slices.DeleteFunc(slices.Clone(p.deny), func(a Rule) bool { return a.Text == r.Text })
+}
+
+// DeniedBy returns the first of the entries deny that covers all of entry, or "".
+func DeniedBy(deny []string, entry string) string {
+	want, err := ParseRule(entry)
+	if err != nil {
+		return ""
+	}
+	for _, d := range deny {
+		r, err := ParseRule(d)
+		switch {
+		case err != nil:
+		case r.Text == want.Text, want.IsName() && r.MatchName(want.Name) && !want.Wild, want.Wild && r.Wild && r.MatchName(want.Name),
+			!want.IsName() && !r.IsName() && r.Prefix.Bits() <= want.Prefix.Bits() && r.Prefix.Contains(want.Prefix.Addr()):
+			return d
+		}
+	}
+	return ""
+}
+
 // FiltersNames reports whether the DNS filter answers only allowed names (levels tool and safe).
 func (p *Policy) FiltersNames() bool {
 	p.mu.RLock()

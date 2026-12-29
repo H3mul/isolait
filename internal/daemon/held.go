@@ -11,25 +11,30 @@ import (
 )
 
 // takeHold prepares the layers for the folders of the workspace dst. What cannot be held is said, never silently
-// writable. A folder in guard_open is not held; what an earlier session left in its layer is copied to the host now.
-func (h *hotMounts) takeHold(dst, src string, ro bool, hold Hold) (layers []mounts.Hold, notes []string) {
+// writable. A folder in guard_open is not held; copyOut, for when the mount is there and checked, copies what an earlier
+// session left in its layer to the host. A workspace that was read-only for a while has its layers already.
+func (h *hotMounts) takeHold(dst, src string, ro bool, hold Hold) (layers []mounts.Hold, notes []string, copyOut func() []string) {
+	copyOut = func() []string { return nil }
 	if h.asked == nil {
 		h.asked = map[string]Hold{}
 	}
 	hold.ro = ro
 	h.asked[dst] = hold
 	if ro || hold.Dir == "" || len(hold.Folders) == 0 {
-		return nil, nil
+		return nil, nil, copyOut
 	}
 	none := func(rel, why string) { notes = append(notes, mounts.NotHeld(src, rel, why)) }
-	set, err := held.Open(hold.Dir, h.id)
-	if err != nil {
-		for _, f := range hold.Folders {
-			none(f, err.Error())
+	set := h.hold[dst]
+	if set == nil {
+		var err error
+		if set, err = held.Open(hold.Dir, h.id); err != nil {
+			for _, f := range hold.Folders {
+				none(f, err.Error())
+			}
+			return nil, notes, copyOut
 		}
-		return nil, notes
+		h.hold[dst] = set
 	}
-	h.hold[dst] = set
 	if set.Temporary {
 		notes = append(notes, "another session in "+src+" has the held folders: what this one writes there is deleted when it ends")
 	}
@@ -37,13 +42,20 @@ func (h *hotMounts) takeHold(dst, src string, ro bool, hold Hold) (layers []moun
 	for _, p := range h.guardOf(hold).Open {
 		open[filepath.Clean(p)] = true
 	}
-	for _, f := range hold.Folders {
-		if open[f] {
+	var out []string
+	copyOut = func() (notes []string) {
+		for _, f := range out {
 			if n, err := h.copyOut(set, src, f); err != nil {
 				notes = append(notes, fmt.Sprintf("what earlier sessions wrote into %s could not be copied to the host: %v", filepath.Join(src, f), err))
 			} else if !n.Empty() {
 				notes = append(notes, fmt.Sprintf("copied what earlier sessions wrote into %s to the host (guard_open): %s", filepath.Join(src, f), planText(n)))
 			}
+		}
+		return notes
+	}
+	for _, f := range hold.Folders {
+		if open[f] {
+			out = append(out, f)
 			h.opened[dst+"/"+f] = true
 			h.folder[dst+"/"+f] = f
 			continue
@@ -56,7 +68,7 @@ func (h *hotMounts) takeHold(dst, src string, ro bool, hold Hold) (layers []moun
 		layers = append(layers, mounts.Hold{Rel: f, Layer: l})
 		h.folder[dst+"/"+f] = f
 	}
-	return layers, notes
+	return layers, notes, copyOut
 }
 
 func planText(p held.Plan) string {
@@ -99,11 +111,6 @@ func (h *hotMounts) dropHold(dst string) {
 	if set := h.hold[dst]; set != nil {
 		set.Close()
 		delete(h.hold, dst)
-	}
-	for p := range h.folder {
-		if filepath.Join(dst, h.folder[p]) == p {
-			delete(h.folder, p)
-		}
 	}
 }
 
@@ -198,6 +205,7 @@ func (h *hotMounts) letOut(ws plan.Entry, rel string, e plan.Entry, agreed strin
 		return c, fmt.Errorf("copying %s to the host failed; it is held again, and trying again finishes the copy: %w", e.Dst, err)
 	}
 	h.opened[e.Dst] = true
+	h.changeAsk(ws.Dst, func(a *Hold) { a.Shut = without(a.Shut, rel) })
 	c.Done = &p
 	return c, nil
 }
@@ -208,7 +216,8 @@ func (h *hotMounts) holdAgain(ws plan.Entry, rel string, force bool) (WriteChang
 	c := WriteChange{Path: dst, Held: true}
 	for _, e := range h.plan.Entries() {
 		if e.Dst == dst {
-			return c, fmt.Errorf("%s is held already", dst)
+			c.Already = true
+			return c, nil
 		}
 	}
 	if err := h.busy(dst, force); err != nil {
@@ -223,5 +232,13 @@ func (h *hotMounts) holdAgain(ws plan.Entry, rel string, force bool) (WriteChang
 		return c, fmt.Errorf("the sandbox's mounts do not match the plan after holding %s; rolled back: %w", dst, err)
 	}
 	delete(h.opened, dst)
+	h.changeAsk(ws.Dst, func(a *Hold) { a.Shut = append(without(a.Shut, rel), rel) })
 	return c, nil
+}
+
+// changeAsk notes what the user changed in the workspace dst, for when it is mounted in another mode.
+func (h *hotMounts) changeAsk(dst string, change func(*Hold)) {
+	a := h.asked[dst]
+	change(&a)
+	h.asked[dst] = a
 }

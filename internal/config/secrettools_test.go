@@ -109,19 +109,23 @@ func TestCommittedConfigCannotAllowOrDefineATool(t *testing.T) {
 
 func TestSecretToolMistakesAreNamed(t *testing.T) {
 	for in, want := range map[string]string{
-		"[secret_tool.\"a/b\"]\n":                           "command name",
-		"[secret_tool.isolait]\n":                           "command name",
-		"[secret_tool.x]\nfiles = [\"/etc/shadow\"]":        "below your home",
-		"[secret_tool.x]\nfiles = [\"~/../y\"]":             "below your home",
-		"[secret_tool.x]\nsecret_env = { \"A B\" = \"c\" }": "variable name",
-		"[secret_tool.x]\nsecret_env = { A = \" \" }":       "variable name",
-		"[secret_tool.request]\n":                           "command name",
-		"[secret_tool.x]\nanswer = \"5s\"":                  "more than 5s",
-		"[secret_tool.x]\nidle = \"soon\"":                  "15m",
-		"[secret_tool.x]\nrefuse = [\"a b\"]":               "one word",
-		"[tool_rules]\ndefault = \"off\"":                   "tool_rules.default",
-		"tool_access = { gh = \"yes\" }":                    "no-ask",
-		"[secret_tool.x]\nsecret = 1":                       "unknown key",
+		"[secret_tool.\"a/b\"]\n":                                "command name",
+		"[secret_tool.isolait]\n":                                "command name",
+		"[secret_tool.x]\nfiles = [\"/etc/shadow\"]":             "below your home",
+		"[secret_tool.x]\nfiles = [\"~/../y\"]":                  "below your home",
+		"[secret_tool.x]\nsecret_env = { \"A B\" = \"c\" }":      "variable name",
+		"[secret_tool.x]\nsecret_env = { A = \" \" }":            "variable name",
+		"[secret_tool.request]\n":                                "command name",
+		"[secret_tool.x]\nanswer = \"5s\"":                       "more than 5s",
+		"answer_delay = \"0s\"":                                  `from "1s" to "30s"`,
+		"answer_delay = \"31s\"":                                 `from "1s" to "30s"`,
+		"answer_delay = \"soon\"":                                `from "1s" to "30s"`,
+		"answer_delay = \"10s\"\n[tool_rules]\nanswer = \"10s\"": "more than 10s",
+		"[secret_tool.x]\nidle = \"soon\"":                       "15m",
+		"[secret_tool.x]\nrefuse = [\"a b\"]":                    "one word",
+		"[tool_rules]\ndefault = \"off\"":                        "tool_rules.default",
+		"tool_access = { gh = \"yes\" }":                         "no-ask",
+		"[secret_tool.x]\nsecret = 1":                            "unknown key",
 	} {
 		if _, err := loadTools(t, in, "", ""); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want %q", in, err, want)

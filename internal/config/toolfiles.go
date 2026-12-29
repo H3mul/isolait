@@ -24,7 +24,7 @@ type toolFile struct {
 	SecretTool map[string]SecretToolLayer `toml:"secret_tool"`
 }
 
-func parseToolFile(src, name string, data []byte) (SecretToolLayer, error) {
+func parseToolFile(src, name string, data []byte, delay *string) (SecretToolLayer, error) {
 	var f toolFile
 	if err := decode(src, data, &f); err != nil {
 		return SecretToolLayer{}, err
@@ -33,11 +33,11 @@ func parseToolFile(src, name string, data []byte) (SecretToolLayer, error) {
 	if !ok || len(f.SecretTool) != 1 {
 		return l, fmt.Errorf("%s: it must have the table [secret_tool.%s] and no other", src, name)
 	}
-	return l, Layer{SecretTool: f.SecretTool}.validateTools(src)
+	return l, Layer{SecretTool: f.SecretTool, AnswerDelay: delay}.validateTools(src)
 }
 
-// readToolFiles reads the definitions. One that is broken is left out with a warning: it must not stop every session.
-func readToolFiles(globalDir string) (tools map[string]SecretToolLayer, bad map[string]string, warn []string) {
+// readToolFiles reads the definitions; delay is answer_delay of the global config. One that is broken is left out with a warning: it must not stop every session.
+func readToolFiles(globalDir string, delay *string) (tools map[string]SecretToolLayer, bad map[string]string, warn []string) {
 	dir := filepath.Join(globalDir, ToolsDir)
 	ents, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -52,7 +52,7 @@ func readToolFiles(globalDir string) (tools map[string]SecretToolLayer, bad map[
 		data, err := readRegular(file)
 		if err == nil {
 			var l SecretToolLayer
-			if l, err = parseToolFile(file, e.Name(), data); err == nil {
+			if l, err = parseToolFile(file, e.Name(), data, delay); err == nil {
 				tools[e.Name()] = l
 				continue
 			}
@@ -82,6 +82,7 @@ type ToolDraft struct {
 	Lines  []string // the whole definition
 	layer  SecretToolLayer
 	before string // the file as it was
+	delay  *string
 }
 
 // ErrToolChanged says that the definition is not the one that the draft was made from.
@@ -121,9 +122,9 @@ func (r Result) DraftTool(name string, settings []string) (ToolDraft, error) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return d, err
 	}
-	d.before = string(data)
+	d.before, d.delay = string(data), r.answerDelay
 	d.layer = over(r.toolFiles[name], set)
-	if err := (Layer{SecretTool: map[string]SecretToolLayer{name: d.layer}}).validateTools("the definition"); err != nil {
+	if err := (Layer{SecretTool: map[string]SecretToolLayer{name: d.layer}, AnswerDelay: r.answerDelay}).validateTools("the definition"); err != nil {
 		return d, err
 	}
 	if _, err := r.catalog.Resolve(d.layer.EgressProviders); err != nil {
@@ -192,7 +193,7 @@ func (d ToolDraft) Write() error {
 	}
 	name := filepath.Base(d.File)
 	text := "# Written by isolait for `isolait allow tool " + name + "`. You can edit it; to drop the tool, delete this file.\n[secret_tool." + tomlKey(name) + "]\n" + strings.Join(d.layer.lines(), "\n") + "\n"
-	if _, err := parseToolFile(d.File, name, []byte(text)); err != nil {
+	if _, err := parseToolFile(d.File, name, []byte(text), d.delay); err != nil {
 		return err
 	}
 	return profile.WriteAtomic(d.File, []byte(text), 0o600)

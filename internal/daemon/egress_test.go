@@ -1,8 +1,10 @@
 package daemon
 
 import (
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/H3mul/isolait/internal/config"
 )
@@ -29,7 +31,7 @@ func egressAt(level string) *sessionState {
 	return &sessionState{egress: newEgressStatus(configEgress(level))}
 }
 
-// The level rules: allow raises (and refuses to narrow), deny lowers to the level below the one named (and refuses the
+// The level rules: allow sets the level, also a lower one (redeclare-grants 2.2), deny lowers to the level below the one named (and refuses the
 // lowest), and a change that is already in effect sends nothing.
 func TestEgressLevelRules(t *testing.T) {
 	tests := []struct {
@@ -41,7 +43,7 @@ func TestEgressLevelRules(t *testing.T) {
 		{"tool", "allow", "safe", "safe", []string{"egress-set safe"}, ""},
 		{"tool", "allow", "lan", "lan", []string{"egress-set lan"}, ""},
 		{"tool", "allow", "tool", "tool", nil, ""},
-		{"internet", "allow", "tool", "internet", nil, "raises the level"},
+		{"internet", "allow", "tool", "tool", []string{"egress-set tool"}, ""},
 		{"internet", "deny", "lan", "internet", nil, ""}, // already narrower than lan
 		{"lan", "deny", "lan", "internet", []string{"egress-set internet"}, ""},
 		{"lan", "deny", "internet", "safe", []string{"egress-set safe"}, ""},
@@ -102,3 +104,50 @@ func TestEgressEntriesAndFailures(t *testing.T) {
 }
 
 func configEgress(level string) config.EgressConfig { return config.EgressConfig{Level: level} }
+
+// redeclare-grants 2.2: what a command denied in this session, the typed allow takes back; a tool and a request of the agent
+// do not, and nothing takes back a denial that the session started with.
+func TestDenialIsTakenBackByTheUserOnly(t *testing.T) {
+	s, f := egressAt("safe"), &fakeEngine{}
+	s.egress.Deny = []string{"settings.example"}
+	do := func(verb, arg string, d time.Duration) error {
+		t.Helper()
+		_, err := s.egressFor(f.send, "s1", verb, arg, d)
+		return err
+	}
+	for _, h := range []string{"cidr:203.0.113.7", "host:a.example", "host:settings.example", "cidr:203.0.113.7"} { // the last is the first one
+		if err := do("deny", h, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(s.egress.Deny) != 3 {
+		t.Fatalf("%v", s.egress.Deny)
+	}
+	edits := s.egress.Edits
+	do("lend", "host:a.example", 0)
+	do("allow", "host:a.example", 0)
+	if len(s.egress.Deny) != 3 || s.egress.Edits != edits {
+		t.Errorf("a tool or a request took back a denial: %+v", s.egress)
+	}
+	if err := do("allow", "host:a.example", time.Minute); err == nil || !strings.Contains(err.Error(), "is denied") {
+		t.Errorf("for a time: %v", err)
+	}
+	for _, h := range []string{"host:a.example", "host:settings.example", "cidr:203.0.113.7", "host:never.example"} {
+		if err := do("undeny", h, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !reflect.DeepEqual(s.egress.Deny, []string{"settings.example"}) || s.egress.Edits != edits+2 {
+		t.Errorf("%+v", s.egress)
+	}
+	if sent := strings.Join(f.sent, "\n"); strings.Count(sent, "egress-undeny") != 2 || strings.Contains(sent, "undeny settings") {
+		t.Errorf("%s", sent)
+	}
+	// and denied again
+	if err := do("deny", "host:a.example", 0); err != nil || len(s.egress.Deny) != 2 {
+		t.Errorf("%v %v", s.egress.Deny, err)
+	}
+	if err := do("allow", "tool", time.Minute); err == nil || s.egress.Level != "safe" {
+		t.Errorf("--for only opens: %v, %s", err, s.egress.Level)
+	}
+}

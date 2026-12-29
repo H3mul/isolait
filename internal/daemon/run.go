@@ -62,6 +62,7 @@ type sessionState struct {
 	bins     sandbox.Binaries
 	envNames []string
 	egress   EgressStatus                      // the policy as the engine was last told, and the changes since start
+	denied   []string                          // the denials that a command made, as the engine writes them
 	refusals func(count string) []netd.Refusal // "" is as many as a status shows
 	limits   limits
 }
@@ -73,7 +74,7 @@ func (s *sessionState) status() Status {
 	st := Status{ID: s.spec.ID, State: s.state(), Profile: s.spec.Profile, ProfileSource: s.spec.ProfileSource, Ephemeral: s.spec.Ephemeral, PID: os.Getpid(), Started: s.spec.Started, Workdir: s.spec.Workdir,
 		Roots: s.bins.Roots, Ports: []int{}, EnvNames: s.envNames, Warnings: append(append([]string{}, s.bins.Warnings...), s.seedWarn...), Links: s.links}
 	st.Network, st.Tools, st.Requests = s.net(), keeper.Tools, keeper.Requests
-	st.RequestsWanted, st.NoClipboard = s.spec.Requests, s.spec.NoClipboard
+	st.RequestsWanted, st.NoClipboard, st.AnswerDelay = s.spec.Requests, s.spec.NoClipboard, s.spec.AnswerDelay
 	st.Guard = s.guard()
 	st.Egress = s.egress
 	if s.refusals != nil {
@@ -239,7 +240,7 @@ func Run(spec Spec) error {
 	hm := &hotMounts{stage: stage, empty: empty, plan: p, deny: deny, opened: map[string]bool{}, hold: map[string]*held.Set{}, folder: map[string]string{}, id: spec.ID, strict: spec.Toolbox != nil,
 		guard: mounts.Guard{Files: spec.GuardFiles, Open: spec.GuardOpen, Git: spec.Git, Home: spec.HostHome}}
 	defer hm.releaseHold()
-	hold, holdNotes := hm.takeHold(sandbox.Workspaces+"/"+spec.Name, spec.Workdir, spec.RO, spec.Hold)
+	hold, holdNotes, copyOut := hm.takeHold(sandbox.Workspaces+"/"+spec.Name, spec.Workdir, spec.RO, spec.Hold)
 	layers, err := mounts.MountWorkspace(stage, spec.Name, spec.Workdir, spec.RO, empty, deny, hm.guardOf(spec.Hold), hold...)
 	if err != nil {
 		return err
@@ -252,6 +253,7 @@ func Run(spec Spec) error {
 	if err := hm.checkHeld(dst); err != nil {
 		return err
 	}
+	holdNotes = append(holdNotes, copyOut()...)
 	bs.Chdir, hm.start = dst, dst
 	if err := about.Update(agentPolicy(spec, p, hm.status(), newEgressStatus(spec.Egress), nil), []agentenv.Denied{}); err != nil {
 		return err
@@ -345,7 +347,7 @@ func Run(spec Spec) error {
 	}
 	go srv.Serve(func(r ctl.Request) (any, error) {
 		defer func() {
-			if !slices.Contains([]string{"ping", "status", "wait-startup", "agent-policy", "ask-open"}, r.Op) {
+			if !slices.Contains([]string{"ping", "status", "wait-startup", "agent-policy", "ask-open", "look-mount"}, r.Op) {
 				changed()
 			}
 		}()
@@ -364,26 +366,15 @@ func Run(spec Spec) error {
 		case "agent-policy": // what `isolait whoami` shows in the leader prompt
 			p, _ := st.about()
 			return p, nil
-		case "mount": // args: absolute source, name (may be empty), "ro" or "rw", and the folders to hold as JSON
-			// and, for one the agent asked for, which file or folder the user was shown
-			var hold Hold
-			only := deny
-			if len(r.Args) == 5 {
-				only = deny.Only(r.Args[4])
-				r.Args = r.Args[:4]
+		case "mount", "look-mount": // args: a MountAsk as JSON
+			var a MountAsk
+			if len(r.Args) != 1 || json.Unmarshal([]byte(r.Args[0]), &a) != nil || !filepath.IsAbs(a.Src) || !slices.Contains([]string{"", "ro", "rw"}, a.Mode) {
+				return nil, fmt.Errorf("%s needs an absolute source and a mode", r.Op)
 			}
-			if len(r.Args) == 4 {
-				if err := json.Unmarshal([]byte(r.Args[3]), &hold); err != nil {
-					return nil, err
-				}
-				r.Args = r.Args[:3]
+			if r.Op == "look-mount" {
+				return hm.lookMount(a)
 			}
-			if len(r.Args) != 3 || !filepath.IsAbs(r.Args[0]) {
-				return nil, fmt.Errorf("mount needs an absolute source, a name and a mode")
-			}
-			st.mu.Lock()
-			defer st.mu.Unlock()
-			return hm.add(r.Args[0], r.Args[1], r.Args[2] == "ro", hold, only)
+			return st.mount(hm, a, deny)
 		case "unmount": // args: name, "force" or ""
 			if len(r.Args) != 2 {
 				return nil, fmt.Errorf("unmount needs a name")
@@ -392,9 +383,7 @@ func Run(spec Spec) error {
 			defer st.mu.Unlock()
 			err := hm.Remove(r.Args[0], r.Args[1] == "force")
 			if err == nil { // nothing is left to close
-				st.limits.on = slices.DeleteFunc(st.limits.on, func(t agentenv.Timed) bool {
-					return t.Kind == "write" && strings.HasPrefix(t.Target, sandbox.Workspaces+"/"+r.Args[0]+"/")
-				})
+				st.limits.dropIn(sandbox.Workspaces + "/" + r.Args[0])
 			}
 			return "unmounted", err
 		case "allow-write", "deny-write": // args: a path in the sandbox, or relative to the starting directory

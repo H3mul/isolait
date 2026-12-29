@@ -37,9 +37,9 @@ type Hooks struct {
 	Changed    func()                                        // a request was granted
 	Saved      func(kind string, targets ...string) []string // how the saved settings would differ with --save
 	SavedMount func(config.Mount) []string
-	SavedIn    string // the file of the saved settings
-	Throwaway  bool   // the session cannot be resumed
-	Mount      func(m config.Mount, same string) (daemon.MountInfo, error)
+	SavedIn    string                                                             // the file of the saved settings
+	Throwaway  bool                                                               // the session cannot be resumed
+	Mount      func(m config.Mount, same, was string) (daemon.MountInfo, error)   // was: the mode of the mount that changes, or ""
 	Tool       func(name string, settings []string, how string) (ToolWish, error) // how it is allowed now, or ""
 	Known      func() (names, off []string)                                       // the tools with a definition, and those that the settings turn off
 }
@@ -372,7 +372,7 @@ func Main(base, id, stateDir, exe string, hooks Hooks) error {
 	}
 	defer l.Close()
 	k := newKeeper(m)
-	k.requests.on = st.RequestsWanted
+	k.requests.on, k.delay = st.RequestsWanted, st.AnswerDelay
 	go toolwire.Serve(l, k.serve)
 	done := make(chan struct{})
 	var once sync.Once
@@ -398,6 +398,8 @@ func Main(base, id, stateDir, exe string, hooks Hooks) error {
 			return k.allowFor(t, r.Args[0], d, -1)
 		case r.Op == "approve" && len(r.Args) == 2: // args: the tool, yes or no
 			return "ok", k.approve(r.Args[0], r.Args[1] == "yes")
+		case r.Op == "leave":
+			return k.leave(), nil
 		case r.Op == "stop":
 			k.end()
 			once.Do(func() { time.AfterFunc(100*time.Millisecond, func() { close(done) }) }) // after the answer is out

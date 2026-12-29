@@ -184,3 +184,14 @@ func TestTheEnginePolicyRefusesTheHostsOwnAddresses(t *testing.T) {
 		t.Errorf("another public address must stay reachable: %v", err)
 	}
 }
+
+// redeclare-grants 2.2: the denial that the user is told about.
+func TestDeniedBy(t *testing.T) {
+	deny := []string{"*.example.com", "a.example", "203.0.113.0/24"}
+	for entry, want := range map[string]string{"api.example.com": "*.example.com", "*.x.example.com": "*.example.com", "*.example.com": "*.example.com", "example.com": "", "A.example": "",
+		"*.a.example": "", "203.0.113.9": "203.0.113.0/24", "203.0.113.0/25": "203.0.113.0/24", "203.0.0.0/16": "", "b.example": "", "": ""} {
+		if got := DeniedBy(deny, entry); got != want {
+			t.Errorf("%s: %q, want %q", entry, got, want)
+		}
+	}
+}
