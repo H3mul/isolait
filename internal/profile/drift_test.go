@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -25,7 +26,9 @@ func TestDecideEveryRow(t *testing.T) {
 		{"both changed", "X", "A", "D", false, StateConflict, ActConflict},
 		{"both changed to the same content", "D", "A", "D", false, StateInSync, ActRecord},
 		{"live exists, nothing applied yet", "X", "", "D", false, StateConflict, ActConflict},
-		{"declared removed, live kept", "X", "A", "", false, StateUndecl, ActKeep},
+		{"declared removed, live edited", "X", "A", "", false, StateUndeclCh, ActKeep},
+		{"declared removed, live kept", "A", "A", "", false, StateUndecl, ActKeep},
+		{"gone from both", "", "A", "", false, StateUndecl, ActNone},
 		{"declared removed, never applied", "", "", "", false, StateUndecl, ActNone},
 	}
 	for _, c := range cases {
@@ -200,6 +203,134 @@ func TestSyncMergeKeyScenarios(t *testing.T) {
 		put(t, filepath.Join(home, ".claude", "settings.json"), `{"theme":"x"}`, 0o644)
 		if r := rowOf(t, dry(t, srcs, home, manifest), ".claude/settings.json#model"); r.State != StateRestored {
 			t.Errorf("%+v", r)
+		}
+	})
+}
+
+// push-delete 1.1 to 1.4
+func TestSyncDelete(t *testing.T) {
+	push := func(t *testing.T, srcs []Source, home, manifest string, o Options) []Row {
+		t.Helper()
+		o.Apply = true
+		rows, _, err := Sync(srcs, Policy{}, home, manifest, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	there := func(path ...string) bool { _, err := os.Lstat(filepath.Join(path...)); return err == nil }
+	del, force := Options{Delete: true}, Options{Delete: true, Prefer: "declared"}
+	setup := func(t *testing.T) (decl string, srcs []Source, home, manifest string) {
+		decl, srcs, home, manifest = layout(t)
+		for _, p := range []string{".bashrc", ".app/deep/a", ".app/deep/b", ".app/c"} {
+			put(t, filepath.Join(decl, "home", p), p+"\n", 0o644)
+		}
+		push(t, srcs, home, manifest, Options{})
+		os.RemoveAll(filepath.Join(decl, "home", ".app"))
+		return
+	}
+
+	t.Run("goes only with Delete, with the directories that it leaves empty", func(t *testing.T) {
+		_, srcs, home, manifest := setup(t)
+		put(t, filepath.Join(home, ".app/own"), "of the agent\n", 0o644)
+		if push(t, srcs, home, manifest, Options{}); !there(home, ".app/deep/a") {
+			t.Fatal("gone without Delete")
+		}
+		rows, _, _ := Sync(srcs, Policy{}, home, manifest, del)
+		if r := rowOf(t, rows, ".app/c"); r.Action != ActDelete || !there(home, ".app/c") {
+			t.Fatalf("dry run: %+v", r)
+		}
+		push(t, srcs, home, manifest, del)
+		if there(home, ".app/deep") || there(home, ".app/c") || !there(home, ".app/own") || !there(home, ".bashrc") {
+			t.Error("not what was declared")
+		}
+		if rows := dry(t, srcs, home, manifest); len(rows) != 1 {
+			t.Errorf("%+v", rows)
+		}
+	})
+	t.Run("what changed stays unless declared is preferred", func(t *testing.T) {
+		_, srcs, home, manifest := setup(t)
+		put(t, filepath.Join(home, ".app/c"), "edited\n", 0o644)
+		os.Remove(filepath.Join(home, ".app/deep/a"))
+		os.Mkdir(filepath.Join(home, ".app/deep/a"), 0o755)
+		os.Remove(filepath.Join(home, ".app/deep/b"))
+		syscall.Mkfifo(filepath.Join(home, ".app/deep/b"), 0o600)
+		push(t, srcs, home, manifest, del)
+		rows := dry(t, srcs, home, manifest)
+		if r := rowOf(t, rows, ".app/c"); r.State != StateUndeclCh || !there(home, ".app/c") || rowOf(t, rows, ".app/deep/b").State != StateNotComp || !there(home, ".app/deep/b") {
+			t.Fatalf("%+v", rows)
+		}
+		push(t, srcs, home, manifest, force)
+		if there(home, ".app/c") || there(home, ".app/deep/b") || !there(home, ".app/deep/a") {
+			t.Error("--prefer declared")
+		}
+	})
+	t.Run("never through a link", func(t *testing.T) {
+		_, srcs, home, manifest := setup(t)
+		os.Rename(filepath.Join(home, ".app"), filepath.Join(home, "mine"))
+		os.Symlink("mine", filepath.Join(home, ".app"))
+		if _, _, err := Sync(srcs, Policy{}, home, manifest, Options{Apply: true, Delete: true, Prefer: "declared"}); err == nil || !there(home, "mine/c") {
+			t.Errorf("removed through a link: %v", err)
+		}
+	})
+	t.Run("gone from both is forgotten by any push", func(t *testing.T) {
+		_, srcs, home, manifest := setup(t)
+		os.RemoveAll(filepath.Join(home, ".app"))
+		if rows := push(t, srcs, home, manifest, Options{}); len(rows) != 1 {
+			t.Errorf("%+v", rows)
+		}
+		put(t, filepath.Join(home, ".app/c"), ".app/c\n", 0o644) // by the agent, anew
+		if push(t, srcs, home, manifest, force); !there(home, ".app/c") {
+			t.Error("a file that is no longer known was removed")
+		}
+	})
+	t.Run("keys", func(t *testing.T) {
+		decl, srcs, home, manifest := layout(t)
+		live := filepath.Join(home, "s.json")
+		put(t, filepath.Join(decl, "home/s.json"), `{"a":1,"b":2,"c":3}`, 0o644)
+		put(t, filepath.Join(decl, "home/x"), "x", 0o644)
+		srcs[0].Merges = []Merge{{Path: "s.json", Keys: []string{"a", "b", "c"}}}
+		push(t, srcs, home, manifest, Options{})
+		put(t, live, `{"a":1,"b":9,"c":3,"own":4}`, 0o644)
+		put(t, filepath.Join(decl, "home/s.json"), `{"c":3}`, 0o644)
+		if rows := push(t, srcs, home, manifest, del); rowOf(t, rows, "s.json#b").State != StateUndeclCh {
+			t.Errorf("%+v", rows)
+		}
+		if s := read(t, live); strings.Contains(s, `"a"`) || !strings.Contains(s, `"b": 9`) || !strings.Contains(s, `"c"`) || !strings.Contains(s, `"own"`) {
+			t.Error(s)
+		}
+		srcs[0].Merges = nil // the whole entry goes
+		os.Remove(filepath.Join(decl, "home/s.json"))
+		if rows := dry(t, srcs, home, manifest); rowOf(t, rows, "s.json#c").State != StateUndecl {
+			t.Errorf("%+v", rows)
+		}
+		push(t, srcs, home, manifest, force)
+		if s := read(t, live); strings.Contains(s, `"b"`) || strings.Contains(s, `"c"`) || !strings.Contains(s, `"own"`) {
+			t.Error(s)
+		}
+		if rows := dry(t, srcs, home, manifest); len(rows) != 1 {
+			t.Errorf("%+v", rows)
+		}
+	})
+	t.Run("refused when a linked home of the chain is empty", func(t *testing.T) {
+		decl, srcs, home, manifest := setup(t)
+		base := filepath.Join(filepath.Dir(decl), "base")
+		drive := filepath.Join(t.TempDir(), "drive")
+		put(t, filepath.Join(drive, "inherited"), "x", 0o644)
+		os.MkdirAll(base, 0o755)
+		os.Symlink(drive, filepath.Join(base, "home"))
+		srcs = append([]Source{{Dir: base}}, srcs...)
+		push(t, srcs, home, manifest, del)
+		os.Remove(filepath.Join(drive, "inherited")) // not mounted
+		if _, _, err := Sync(srcs, Policy{}, home, manifest, force); err == nil || !there(home, "inherited") {
+			t.Errorf("%v", err)
+		}
+	})
+	t.Run("refused when nothing at all is declared", func(t *testing.T) {
+		decl, srcs, home, manifest := setup(t)
+		os.RemoveAll(filepath.Join(decl, "home"))
+		if _, _, err := Sync(srcs, Policy{}, home, manifest, Options{Apply: true, Delete: true}); err == nil || !there(home, ".bashrc") {
+			t.Error(err)
 		}
 	})
 }

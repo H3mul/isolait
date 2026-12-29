@@ -198,3 +198,34 @@ func TestHomeWordMatchesTheSummary(t *testing.T) {
 		t.Errorf("undeclared: %q", w)
 	}
 }
+
+// push-delete 1.5
+func TestProfilePushDelete(t *testing.T) {
+	d, base := testDeps(t)
+	cfg, state := base+"/cfg", base+"/state"
+	run(t, d, "profile", "create", "work")
+	decl, live := profile.DeclaredHome(cfg, "work"), profile.LiveHome(state, "work")
+	os.MkdirAll(decl, 0o755)
+	for _, f := range []string{"a", "b"} {
+		os.WriteFile(filepath.Join(decl, f), []byte(f), 0o644)
+	}
+	run(t, d, "profile", "push", "work", "--yes")
+	os.Remove(filepath.Join(decl, "a"))
+	if out, _ := run(t, d, "profile", "push", "work"); !strings.Contains(out, "`isolait profile push work --delete` removes it") {
+		t.Error(out)
+	}
+	if out, _ := run(t, d, "profile", "push", "work", "--delete", "--prefer", "declared"); !strings.Contains(out, "`isolait profile push work --delete --prefer declared --yes` applies it") || strings.Contains(out, "removes it") {
+		t.Error(out)
+	}
+	if _, err := os.Stat(filepath.Join(live, "a")); err != nil {
+		t.Fatal("a dry run removed it")
+	}
+	os.WriteFile(filepath.Join(live, "a"), []byte("edited"), 0o644)
+	if out, _ := run(t, d, "profile", "push", "work", "--delete"); !strings.Contains(out, "undeclared, changed") || !strings.Contains(out, "--delete --prefer declared` removes it") {
+		t.Error(out)
+	}
+	run(t, d, "profile", "push", "work", "--delete", "--prefer", "declared", "--yes")
+	if _, err := os.Stat(filepath.Join(live, "a")); err == nil {
+		t.Error("still there")
+	}
+}

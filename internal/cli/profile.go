@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -364,7 +365,7 @@ func profileDiffCmd(d deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return syncProfile(cmd, d, name, false, "")
+			return syncProfile(cmd, d, name, profile.Options{})
 		},
 	}
 }
@@ -372,8 +373,9 @@ func profileDiffCmd(d deps) *cobra.Command {
 func profilePushCmd(d deps) *cobra.Command {
 	var dryRun, yes bool
 	var prefer string
+	var del bool
 	cmd := &cobra.Command{
-		Use: "push [NAME] [--yes] [--prefer declared|live]", Short: "Apply declared changes to the live home (a dry run unless --yes)", Args: cobra.MaximumNArgs(1),
+		Use: "push [NAME] [--yes] [--delete] [--prefer declared|live]", Short: "Apply declared changes to the live home (a dry run unless --yes)", Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if dryRun && yes {
 				return fmt.Errorf("--dry-run and --yes contradict each other")
@@ -382,11 +384,12 @@ func profilePushCmd(d deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return syncProfile(cmd, d, name, yes, prefer)
+			return syncProfile(cmd, d, name, profile.Options{Apply: yes, Prefer: prefer, Delete: del})
 		},
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show the plan and change nothing (the default)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "apply the plan")
+	cmd.Flags().BoolVar(&del, "delete", false, "also remove from the live home what is no longer declared and did not change")
 	cmd.Flags().StringVar(&prefer, "prefer", "", "how to resolve a conflict: declared or live (keeps the live content)")
 	return cmd
 }
@@ -437,8 +440,8 @@ func contextOf(d deps, name string) (profileContext, error) {
 	return c, nil
 }
 
-// syncProfile prints the decision table for a profile and, when apply, applies it.
-func syncProfile(cmd *cobra.Command, d deps, name string, apply bool, prefer string) error {
+// syncProfile prints the decision table for a profile and, with o.Apply, applies it.
+func syncProfile(cmd *cobra.Command, d deps, name string, o profile.Options) error {
 	c, err := contextOf(d, name)
 	if err != nil {
 		return err
@@ -448,8 +451,8 @@ func syncProfile(cmd *cobra.Command, d deps, name string, apply bool, prefer str
 	if err != nil {
 		return err
 	}
-	rows, warn, err := profile.Sync(c.srcs, c.pol, profile.LiveHome(p.StateDir, name), profile.ManifestPath(p.StateDir, name),
-		profile.Options{Apply: apply, Prefer: prefer, Base: skel})
+	o.Base = skel
+	rows, warn, err := profile.Sync(c.srcs, c.pol, profile.LiveHome(p.StateDir, name), profile.ManifestPath(p.StateDir, name), o)
 	if err != nil {
 		return err
 	}
@@ -472,9 +475,25 @@ func syncProfile(cmd *cobra.Command, d deps, name string, apply bool, prefer str
 			fmt.Fprintf(w, "\nconflict in %s (live -, declared +):\n%s\n", r.Path, r.Diff)
 		}
 	}
+	has := func(state string) bool {
+		return slices.ContainsFunc(rows, func(r profile.Row) bool { return r.State == state && r.Action == profile.ActKeep })
+	}
 	switch {
-	case !apply:
-		fmt.Fprintf(w, "dry run: nothing written; `isolait profile push %s --yes` applies it\n", name)
+	case has(profile.StateUndecl):
+		fmt.Fprintf(w, "what is no longer declared stays in the live home; `isolait profile push %s --delete` removes it\n", name)
+	case has(profile.StateUndeclCh):
+		fmt.Fprintf(w, "what is no longer declared and changed since stays; `isolait profile push %s --delete --prefer declared` removes it\n", name)
+	}
+	switch {
+	case !o.Apply:
+		flags := ""
+		if o.Delete {
+			flags = " --delete"
+		}
+		if o.Prefer != "" {
+			flags += " --prefer " + o.Prefer
+		}
+		fmt.Fprintf(w, "dry run: nothing written; `isolait profile push %s%s --yes` applies it\n", name, flags)
 	default:
 		fmt.Fprintf(w, "profile %s pushed\n", name)
 	}

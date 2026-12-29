@@ -259,11 +259,16 @@ While you type, the rest of a possible word stands dimmed behind the cursor. Tab
 list, which shows 5 at a time. Names are suggested too: mounts, open ports, tools, files. Enter runs what you typed, not what is
 only suggested. On an empty line, ↑ and ↓ go through the commands that you have run in this session,
 also after `isolait resume`. The agent stays visible above. The result takes the place of the line: a short one for a moment, a longer one
-until you press a key. Escape or Ctrl-C dismisses the prompt. Commands that attach, start
+until you press a key. With the mouse, a click takes a suggestion and the wheel moves in the list. Escape or Ctrl-C dismisses the prompt. Commands that attach, start
 another session or are internal are refused. Agent output is held while the prompt is open and shown after it closes. isolait
 keeps a copy of the agent's screen for this; what was on it before you attached is missing from the copy until the agent draws
 again.
 
+#### The mouse
+
+Every box of isolait takes the mouse: a click on a button or a row does what its key does, and the wheel moves as ↑ and ↓ do. While
+a box is open, hold Shift to select text, as in other programs that use the mouse. Afterwards the agent has the mouse as before.
+Inside `tmux` the mouse needs `set -g mouse on`.
 
 #### Terminal safety
 
@@ -353,7 +358,8 @@ A request for a network level always ends by itself, after 15 minutes when the a
 time. The agent can also ask for a port, hosts, a held folder or a tool with `--for`, but not for a mount.
 
 **For the first 5 seconds the question ignores every key**, and what you type goes nowhere. Then `n`, `1` or Escape denies and `y`
-or `2` allows, when nothing else is typed for half a second before and after it. The arrow keys with Enter work too. Without
+or `2` allows, when nothing else is typed for half a second before and after it. The arrow keys with Enter work too, and so does a click on a
+button, under the same rules, so a double click does nothing. Without
 an attached terminal, `isolait approve request` shows the question in another one (`--no` denies).
 
 | Your answer | Exit status for the agent | What it is told |
@@ -840,6 +846,10 @@ trusted that file (`isolait trust`). `--profile` wins over it, and the start lin
   comparable* and kept; `--prefer declared` replaces a file, never a directory.
 - A file changed on both sides is a *conflict*: push shows the difference and keeps the live copy, unless you pass
   `--prefer declared` or `--prefer live`.
+- A file or key that you removed from the declared part is *undeclared* and stays in the live home. `push --delete` removes it there
+  too, with the folders that this leaves empty. One that changed since the last push stays; `--delete --prefer declared` removes that
+  as well. What is gone from both parts is forgotten by the next push.
+  `--delete` is refused when nothing is declared at all, or when a `home/` in the chain is a link to an empty or missing folder.
 - `isolait profile reset NAME --yes` rebuilds the live home from the declared part; `--keep PATH` keeps a login across
   the reset. It is refused while a session uses the profile.
 - When the declared part changed since the last push, `start` prints one line saying so. Set `hints = false` in the

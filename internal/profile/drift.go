@@ -22,13 +22,15 @@ const (
 	StateRestored = "restored"
 	StateNew      = "new"
 	StateUndecl   = "undeclared"
-	StateNotComp  = "not comparable" // the live path is not a readable regular file within the size limit
+	StateUndeclCh = "undeclared, changed" // since it was applied
+	StateNotComp  = "not comparable"      // the live path is not a readable regular file within the size limit
 	ActNone       = "none"
 	ActRecord     = "record" // the manifest records the declared content as applied; the live file is already right
 	ActCreate     = "create"
 	ActUpdate     = "update"
 	ActKeep       = "keep"
 	ActConflict   = "conflict"
+	ActDelete     = "delete" // see Options.Delete
 )
 
 // Decide is the decision table of push for one managed path (a file, or one key of a merge-json file). l, a and d
@@ -36,8 +38,10 @@ const (
 // means absent. link marks content that comes from a link. Rows: see docs/security-tests.md (home-profiles 4.2).
 func Decide(l, a, d string, link bool) (state, action string) {
 	switch {
-	case d == "" && a == "":
-		return StateUndecl, ActNone
+	case d == "" && (a == "" || l == ""):
+		return StateUndecl, ActNone // nothing is left of it
+	case d == "" && l != a:
+		return StateUndeclCh, ActKeep
 	case d == "":
 		return StateUndecl, ActKeep // no longer declared: the live content stays
 	case l == "" && a == "":
@@ -72,6 +76,7 @@ type Row struct {
 type Options struct {
 	Apply  bool
 	Prefer string
+	Delete bool              // remove from the live home what is no longer declared
 	Base   map[string][]byte // the skeleton, used only when the home is seeded for the first time
 }
 
@@ -84,6 +89,21 @@ func Sync(chain []Source, pol Policy, home, manifestPath string, o Options) ([]R
 	declared, warn, err := Declared(chain, pol)
 	if err != nil {
 		return nil, nil, err
+	}
+	if o.Delete && len(declared) == 0 {
+		return nil, nil, errors.New("--delete: the profile declares no file at all; if its home/ is only missing for now, everything would go. `isolait profile reset` starts anew")
+	}
+	if o.Delete {
+		for _, src := range chain { // such as a drive that is not mounted
+			dir := filepath.Join(src.Dir, "home")
+			fi, err := os.Lstat(dir)
+			if err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+				continue
+			}
+			if ents, err := os.ReadDir(dir); err != nil || len(ents) == 0 {
+				return nil, nil, fmt.Errorf("--delete: %s leads to a folder that is empty or not there, so what it declares is not known", dir)
+			}
+		}
 	}
 	if !seededAt(manifestPath) {
 		rows, err := firstPush(chain, declared, home, manifestPath, pol, o)
@@ -118,7 +138,9 @@ func Sync(chain []Source, pol Policy, home, manifestPath string, o Options) ([]R
 		if err != nil {
 			return nil, nil, err
 		}
-		rows = append(rows, r)
+		if r.Action != ActNone {
+			rows = append(rows, r)
+		}
 	}
 	mrows, err := mergeRows(home, merged, declared, &m, o)
 	if err != nil {
@@ -222,6 +244,14 @@ func copyRow(home, rel string, d Entry, present bool, m *Manifest, o Options) (R
 			action = ActUpdate
 		}
 	}
+	if !present {
+		if notComparable {
+			state, action = StateNotComp, ActKeep
+		}
+		if fi, err := os.Lstat(filepath.Join(home, rel)); err == nil && !fi.IsDir() {
+			action = o.undeclared(state, action)
+		}
+	}
 	r := Row{Path: rel, State: state, Action: action}
 	if state == StateConflict {
 		r.Diff = lineDiff(live, d.Data)
@@ -234,9 +264,41 @@ func copyRow(home, rel string, d Entry, present bool, m *Manifest, o Options) (R
 	return r, nil
 }
 
+// undeclared is the action for what is no longer declared: with Delete it goes, unless it changed.
+func (o Options) undeclared(state, action string) string {
+	if action == ActKeep && o.Delete && (state == StateUndecl || o.Prefer == "declared") {
+		return ActDelete
+	}
+	return action
+}
+
+// removeLive removes a file of the live home and the directories that this leaves empty.
+func removeLive(home, rel string) error {
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.Remove(rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for dir := filepath.Dir(rel); dir != "." && root.Remove(dir) == nil; dir = filepath.Dir(dir) {
+	}
+	return nil
+}
+
 // applyCopy performs one copy row. A conflict is kept unless --prefer says which side wins; either way the
 // manifest then records the declared content as applied (so a kept live edit reads as live-only afterwards).
 func applyCopy(home, rel string, d Entry, dh, action, prefer string, files map[string]Applied) error {
+	if action == ActDelete {
+		if err := removeLive(home, rel); err != nil {
+			return err
+		}
+	}
+	if action == ActDelete || action == ActNone {
+		delete(files, rel)
+		return nil
+	}
 	path := filepath.Join(home, rel)
 	write := action == ActCreate || action == ActUpdate || (action == ActConflict && prefer == "declared")
 	if write {
@@ -260,9 +322,16 @@ func mergeRows(home string, merged map[string]Merge, declared map[string]Entry, 
 	for p := range merged {
 		paths = append(paths, p)
 	}
+	for p, a := range m.Files {
+		_, isMerge := merged[p]
+		if _, isFile := declared[p]; a.Keys != nil && !isMerge && !isFile { // its [[merge]] entry is gone
+			paths = append(paths, p)
+		}
+	}
 	sort.Strings(paths)
 	for _, p := range paths {
-		mg := merged[p]
+		mg, isMerge := merged[p]
+		mg.Path = p
 		want := map[string]json.RawMessage{}
 		if d, ok := declared[p]; ok {
 			var err error
@@ -271,6 +340,9 @@ func mergeRows(home string, merged map[string]Merge, declared map[string]Entry, 
 			}
 		}
 		live, err := liveObject(home, p, maxFile)
+		if err != nil && !isMerge {
+			err = errNotComparable // it must not stop the rest
+		}
 		if errors.Is(err, errNotComparable) {
 			if len(want) == 0 || !replaceable(home, p, o) {
 				rows = append(rows, Row{Path: p, State: StateNotComp, Action: ActKeep})
@@ -291,6 +363,7 @@ func mergeRows(home string, merged map[string]Merge, declared map[string]Entry, 
 		}
 		set := map[string]json.RawMessage{}
 		newKeys := map[string]string{}
+		var gone, remove []string
 		for _, k := range sortedSet(keys) {
 			dv, dok := want[k]
 			dh := ""
@@ -306,12 +379,23 @@ func mergeRows(home string, merged map[string]Merge, declared map[string]Entry, 
 			if !dok && a[k] == "" {
 				continue // not declared and never applied: nothing to say
 			}
+			if !dok {
+				action = o.undeclared(state, action)
+				if action == ActNone || action == ActDelete {
+					gone = append(gone, k)
+				}
+				if action == ActNone {
+					continue
+				}
+			}
 			r := Row{Path: p + "#" + k, State: state, Action: action}
 			if state == StateConflict {
 				r.Diff = lineDiff(canonical(lv, lok), canonical(dv, dok))
 			}
 			rows = append(rows, r)
 			switch {
+			case action == ActDelete:
+				remove = append(remove, k)
 			case action == ActCreate || action == ActUpdate:
 				set[k] = dv
 				newKeys[k] = dh
@@ -325,8 +409,8 @@ func mergeRows(home string, merged map[string]Merge, declared map[string]Entry, 
 			}
 		}
 		if o.Apply {
-			if len(set) > 0 {
-				if _, err := applyMerge(home, mg, set); err != nil {
+			if len(set)+len(remove) > 0 {
+				if _, err := applyMerge(home, mg, set, remove...); err != nil {
 					return nil, err
 				}
 			}
@@ -339,6 +423,12 @@ func mergeRows(home string, merged map[string]Merge, declared map[string]Entry, 
 					app.Keys[k] = h
 				}
 				m.Files[p] = app
+			}
+			for _, k := range gone {
+				delete(m.Files[p].Keys, k)
+			}
+			if a, ok := m.Files[p]; ok && len(a.Keys) == 0 {
+				delete(m.Files, p)
 			}
 		}
 	}
