@@ -141,3 +141,46 @@ func TestMountAgainCommands(t *testing.T) {
 	ends(agent("echo y > /workspaces/api/new || echo refused"), 0, "refused")
 	do("stopped", "stop", sid)
 }
+
+// redeclare-grants 1.3, 2.2, 2.3: what was given for a time, and what is saved.
+func TestWhatIsSaidAgainWithATimeOrSaved(t *testing.T) {
+	e, sid, in := toolTestbed(t, "")
+	do := func(want string, args ...string) {
+		t.Helper()
+		if out, err := e.plain(append([]string{"--sid", sid}, args...)...); err != nil || !strings.Contains(out, want) {
+			t.Errorf("%v: %v\n%s\nwant %q", args, err, out, want)
+		}
+	}
+	lib := e.at("home/dev-lib")
+	gitProject(t, lib)
+	do("mounted", "mount", lib)
+	do("", "deny", "write", "/workspaces/dev-lib/.git/config")
+	do("", "allow", "write", "/workspaces/dev-lib/.git/config", "--for", "4s")
+	do("is read-only now", "mount", "--ro", lib)
+	do("is writable now", "mount", "--rw", lib)
+
+	do("", "allow", "tool", "mytool", "--no-ask", "--for", "1m")
+	do("", "allow", "tool", "mytool") // the way that had a time does not stay
+	if out, _ := e.plain("status", sid); strings.Contains(out, "mytool: no-ask") {
+		t.Errorf("a way for a time stayed: %s", out)
+	}
+	do("", "allow", "tool", "mytool", "--no-ask")
+	do("", "allow", "tool", "mytool")
+	if out, code := in("mytool x"); code != 0 || !strings.Contains(out, "ran: x") {
+		t.Errorf("the way did not stay: %d %s", code, out)
+	}
+
+	do("", "deny", "egress", "host:s.example", "--save")
+	do("egress_deny", "workspace", "saved", e.proj)
+	do("", "allow", "egress", "host:s.example", "--save")
+	if out, _ := e.plain("workspace", "saved", e.proj); strings.Contains(out, "egress_deny") || !strings.Contains(out, "s.example") {
+		t.Errorf("the saved denial: %s", out)
+	}
+	time.Sleep(4 * time.Second)
+	if out, _ := in("(echo x >> /workspaces/dev-lib/.git/config) 2>/dev/null || echo refused; echo y > /workspaces/dev-lib/y && echo wrote"); !strings.Contains(out, "refused") || !strings.Contains(out, "wrote") {
+		t.Errorf("after the time: %s", out)
+	}
+	if out, _ := e.plain("status", sid); strings.Contains(out, "could not be ended") {
+		t.Errorf("%s", out)
+	}
+}
