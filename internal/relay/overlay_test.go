@@ -203,6 +203,113 @@ func TestAQuestionWaitsForThePromptAndForRoom(t *testing.T) {
 	eventually(t, "the question to come back", func() bool { return strings.Count(r.shown.String(), "keys work in") > n || n > 1 })
 }
 
+// full-width-boxes 1.1, 1.2: every box is as wide as the terminal and no higher; a result is wrapped, and says how many lines are missing.
+func TestBoxesUseTheWidth(t *testing.T) {
+	word := strings.Repeat("0123456789", 21)
+	texts := map[string]string{"one": "opened 3000", "long": strings.Repeat("some 日本 words ", 30) + "end", "several": "a\n" + word + "\nb\n  c", "first": word + word + "\nb\nc",
+		"many": strings.Repeat("line\n", 70), "path": "/" + strings.Repeat("日本", 60), "none": ""}
+	e := newEditor()
+	e.feed([]byte("r"))
+	e.offer([]Suggestion{{Line: "ra", Word: "ra", About: word + word}, {Line: "rb", Word: word, About: word}})
+	for _, cols := range []int{34, 35, 80, 100, 200} {
+		for rows := 60; rows > 2; rows-- {
+			boxes := map[string][]string{"running": commandLines("> "+word+word, dimStyle, cols, rows),
+				"notice": (&notice{head: word, lines: []string{word, "日本 " + word}}).box(cols, rows),
+				"list":   (&list{head: word, names: []string{"a", "b"}, rows: []Row{{Cells: []string{word, "日本"}}}}).box(cols, rows)}
+			boxes["prompt"], _, _ = promptLines(&e, cols, rows)
+			if n := len(boxes["prompt"]); rows > 10 && n != 6 {
+				t.Errorf("%dx%d: suggestions on %d rows", cols, rows, n)
+			}
+			for name, text := range texts {
+				stay, draw := resultLines(text, cols, rows)
+				boxes[name] = draw(cols, rows)
+				var m mouse
+				if m.take(boxes[name]); (len(m.places) == 1) != stay {
+					t.Errorf("%s %dx%d: stays %v, %d buttons", name, cols, rows, stay, len(m.places))
+				}
+				flat := strings.NewReplacer("│", "", " ", "", "\n", "").Replace(ansi.Strip(strings.Join(boxes[name], "\n")))
+				if whole := strings.NewReplacer(" ", "", "\n", "").Replace(text); rows == 60 && name != "many" && !strings.Contains(flat, whole) {
+					t.Errorf("%s %dx%d: something is missing: %s", name, cols, rows, flat)
+				}
+			}
+			for name, b := range boxes {
+				if len(b) > rows {
+					t.Errorf("%s: %d rows on %dx%d", name, len(b), cols, rows)
+				}
+				for _, l := range new(mouse).take(b) {
+					if ansi.StringWidth(l) != cols {
+						t.Errorf("%s %dx%d: a row of %d: %s", name, cols, rows, ansi.StringWidth(l), ansi.Strip(l))
+					}
+				}
+			}
+		}
+	}
+	for _, c := range []struct {
+		text       string
+		cols, rows int
+		want       []string
+	}{
+		{"aaa\n" + word + "\nb\nc", 104, 7, []string{"aaa", "… 3 more; run it in a shell to read all of it"}},
+		{"aaa\n" + word + "\nb\nc", 104, 8, []string{"aaa", word[:100], word[:100], word[:10], "… 2 more; run it in a shell to read all of it"}},
+		{"aaa\n" + word + "\nb\nc", 104, 9, []string{"aaa", word[:100], word[:100], word[:10], "b", "c"}},
+		{word + "\nb\nc", 104, 5, []string{word[:99] + "…", "… 2 more; run it in a shell to read all of it"}},
+		{word + word, 104, 6, []string{word[:100], word[:99] + "…", "… more; run it in a shell to read all of it"}},
+	} {
+		_, draw := resultLines(c.text, c.cols, c.rows)
+		b := draw(c.cols, c.rows)
+		for i, w := range c.want {
+			if got := strings.TrimSpace(strings.Trim(ansi.Strip(b[i+1]), "│")); got != w {
+				t.Errorf("%dx%d, row %d: %q, want %q", c.cols, c.rows, i, got, w)
+			}
+		}
+	}
+}
+
+// full-width-boxes 1.3: whatever the size was when a result came, it is whole at the size of now.
+func TestResultFromASmallTerminal(t *testing.T) {
+	_, draw := resultLines("one\ntwo\nthree", 80, 4)
+	if b := draw(80, 4); len(b) != 3 || !strings.Contains(ansi.Strip(b[1]), "one | two | three") {
+		t.Errorf("%q", b)
+	}
+	if b := draw(80, 30); len(b) != 5 || !strings.Contains(ansi.Strip(b[2]), "│ two ") {
+		t.Errorf("%q", b)
+	}
+	if b := draw(80, 5); len(b) != 5 {
+		t.Errorf("%q", b)
+	}
+	_, draw = resultLines(strings.Repeat("line\n", 300), 80, 4)
+	if b := draw(34, 30); len(b) != 30 || !strings.Contains(ansi.Strip(b[28]), "… 273 more") {
+		t.Errorf("%d rows, %q", len(b), b[len(b)-2])
+	}
+}
+
+// full-width-boxes 1.3: a result, and a command that still runs, have the width of the terminal after a resize too.
+func TestResultFollowsTheWindow(t *testing.T) {
+	goOn := make(chan bool)
+	long := strings.Repeat("word ", 30) + "end"
+	r := newTTYRelay(t, func(string) string { <-goOn; return "first\n" + long })
+	fits := func(what, start string, cols, rows int) {
+		t.Helper()
+		pty.SetSize(r.master, cols, rows)
+		r.winch <- syscall.SIGWINCH
+		r.d.frame(attach.Resize)
+		eventually(t, what, func() bool {
+			s := r.look(cols, rows)
+			last := strings.TrimRight(s[rows-1], " ")
+			return strings.HasPrefix(last, "╰") && strings.HasSuffix(last, "╯") && ansi.StringWidth(last) == cols && has(s, start) && (start != "first" || has(s, "end"))
+		})
+	}
+	r.type_("\x1c:")
+	r.waitShown(t, "isolait command")
+	r.type_("st\r")
+	r.call(t)
+	fits("the running command, narrower", "> st", 60, 30)
+	goOn <- true
+	r.waitShown(t, "press a key")
+	fits("the result, narrower", "first", 40, 30)
+	fits("the result, wider", "first", 150, 30)
+}
+
 // popup-controls 1.1, 1.2: the settings go first, then the hint; the command, the counts and the answers stay whole.
 func TestWhatTheBoxKeeps(t *testing.T) {
 	long := "isolait allow write /workspaces/api/" + strings.Repeat("deep/", 12) + "end"
@@ -211,7 +318,7 @@ func TestWhatTheBoxKeeps(t *testing.T) {
 	flat := func(b []string) string {
 		return strings.NewReplacer("│", "", " ", "", "\n", "").Replace(ansi.Strip(strings.Join(b, "\n")))
 	}
-	for _, cols := range []int{100, 80, 34} {
+	for _, cols := range []int{200, 100, 80, 34} {
 		seen := ""
 		for rows := 40; rows > 0; rows-- {
 			b := p.box(cols, rows, now)
@@ -253,6 +360,10 @@ func TestWhatTheBoxKeeps(t *testing.T) {
 	}
 	if b := p.box(80, 24, now); !faint(b, "Esc denies") || faint(b, "[ Deny") || faint(b, "[ Allow") || !faint(b, "only with --save · ~/saved") || !faint(b, "persistent · ") || !faint(b, "ephemeral · ") {
 		t.Errorf("%q", b)
+	}
+	resultLines := func(text string, cols, rows int) ([]string, bool) {
+		stay, draw := resultLines(text, cols, rows)
+		return draw(cols, rows), stay
 	}
 	if b, stay := resultLines("one\ntwo", 60, 24); !stay || !strings.Contains(ansi.Strip(b[0]), "╭─ isolait command ─") {
 		t.Errorf("%s", b[0])

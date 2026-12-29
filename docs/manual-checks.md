@@ -106,3 +106,5 @@ tmux.
    the list of `isolait resume`. Then select text in the agent's screen as before. Inside tmux, `set -g mouse on` (popup-mouse 3.2).
 11. Windows Terminal, and Orca if you use it, with Claude Code: the tab shows `◐` or `◑` while it works and `✳` when it is your turn. After a
    detach and after the end the tab has its old title, or one that makes sense (agent-status 1.6).
+12. In a wide terminal: leader, `:`, `status`, then a request of the agent, and `isolait resume`. The boxes reach both edges, long lines go on in
+   the next row, and an open result follows when you resize the window (full-width-boxes 1.6).

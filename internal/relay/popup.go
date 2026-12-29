@@ -27,14 +27,16 @@ const (
 	headCommand = "isolait command"
 )
 
+// innerCols is the room for text in a box, which is as wide as the terminal.
+func innerCols(cols int) int { return max(cols-4, 1) }
+
 // boxLines frames text, which may be styled, for a terminal of cols columns, with head in the upper border.
 func boxLines(head, text string, cols int) []string {
 	head = plain(head)
-	w := min(cols, 100)
-	b := strings.Split(boxStyle.Width(w).Render(text), "\n")
+	b := strings.Split(boxStyle.Width(cols).Render(text), "\n")
 	edge := lipgloss.NewStyle().Foreground(lipgloss.Yellow)
-	head = ansi.Truncate(head, w-6, "…")
-	b[0] = edge.Render("╭─ ") + boldStyle.Render(head) + edge.Render(" "+strings.Repeat("─", w-5-ansi.StringWidth(head))+"╮")
+	head = ansi.Truncate(head, cols-6, "…")
+	b[0] = edge.Render("╭─ ") + boldStyle.Render(head) + edge.Render(" "+strings.Repeat("─", cols-5-ansi.StringWidth(head))+"╮")
 	return b
 }
 
@@ -267,11 +269,24 @@ func (p *popup) box(cols, rows int, now time.Time) []string {
 }
 
 // commandLines is the box around text, or one plain row when the terminal has no room for it.
-func commandLines(text string, cols, rows int) []string {
+func commandLines(text string, style lipgloss.Style, cols, rows int) []string {
 	if cols < minCols || rows < 3 {
-		return []string{ansi.Truncate(text, max(cols-1, 1), "…")}
+		return []string{style.Render(ansi.Truncate(text, max(cols-1, 1), "…"))}
 	}
-	return boxLines(headCommand, text, cols)
+	lines := cutRows(strings.Split(ansi.Wrap(text, innerCols(cols), ""), "\n"), rows-2, cols)
+	for i, l := range lines {
+		lines[i] = style.Render(l)
+	}
+	return boxLines(headCommand, strings.Join(lines, "\n"), cols)
+}
+
+// cutRows leaves at most room rows, the last one with a mark when some are missing.
+func cutRows(lines []string, room, cols int) []string {
+	if len(lines) > room {
+		lines = lines[:room]
+		lines[room-1] = ansi.Truncate(lines[room-1], innerCols(cols)-1, "") + "…"
+	}
+	return lines
 }
 
 // promptLines draws the leader prompt: the suggestions, when there is room for them, and the line that the user types. The
@@ -281,7 +296,7 @@ func promptLines(e *editor, cols, rows int) (lines []string, column, up int) {
 		row, at := e.row(cols)
 		return []string{row}, at + 1, 0
 	}
-	inner := min(cols, 100) - 4
+	inner := innerCols(cols)
 	row, at := e.row(inner)
 	all := append(e.list(inner), row)
 	if len(all)+2 > rows {
@@ -290,31 +305,55 @@ func promptLines(e *editor, cols, rows int) (lines []string, column, up int) {
 	return boxLines(headCommand, strings.Join(all, "\n"), cols), at + 3, 1
 }
 
-// resultLines shows what a command of the leader prompt printed; a single long line, such as an error, is wrapped. stay says that it is more than one row, which takes a
-// moment to read.
-func resultLines(text string, cols, rows int) (out []string, stay bool) {
+// resultLines shows what a command of the leader prompt printed. stay says that it is more than one row, which takes a moment to
+// read, and draw makes the box, also for another size.
+func resultLines(text string, cols, rows int) (stay bool, draw func(cols, rows int) []string) {
 	var lines []string
 	for _, l := range strings.Split(strings.ReplaceAll(text, "\t", "    "), "\n") {
 		if l = strings.TrimRight(plain(l), " "); l != "" {
 			lines = append(lines, l)
 		}
 	}
-	inner := max(min(cols, 100)-4, 1)
-	room := rows - 3 // the frame and the hint
 	if len(lines) == 0 {
 		lines = []string{"done"}
 	}
-	if len(lines) == 1 && cols >= minCols {
-		lines = strings.Split(ansi.Wrap(lines[0], inner, ""), "\n")
+	small := func(cols, rows int) bool { return cols < minCols || rows < 5 } // the frame, the hint and two rows
+	stay = !small(cols, rows) && (len(lines) > 1 || ansi.StringWidth(lines[0]) > innerCols(cols))
+	draw = func(cols, rows int) []string {
+		if small(cols, rows) {
+			return commandLines(strings.Join(lines, " | "), lipgloss.NewStyle(), cols, rows)
+		}
+		if !stay { // no key closes it
+			return boxLines(headCommand, strings.Join(resultRows(lines, cols, rows-2), "\n"), cols)
+		}
+		return boxLines(headCommand, strings.Join(resultRows(lines, cols, rows-3), "\n")+"\n"+
+			button(dimStyle.Render(ansi.Truncate("press a key or click here to close", innerCols(cols), "…")), "\r"), cols)
 	}
-	if len(lines) < 2 || cols < minCols || room < 2 {
-		return commandLines(strings.Join(lines, " | "), cols, rows), false
-	}
+	return stay, draw
+}
+
+// resultRows wraps lines into at most room rows. When they need more, whole lines are left out at the end.
+func resultRows(lines []string, cols, room int) []string {
+	var all []string
+	fit := 0 // lines that leave a row for the note
 	for i, l := range lines {
-		lines[i] = ansi.Truncate(l, inner, "…")
+		all = append(all, strings.Split(ansi.Wrap(l, innerCols(cols), ""), "\n")...)
+		if len(all) < room {
+			fit = i + 1
+		}
 	}
-	if n := len(lines); n > room {
-		lines = append(lines[:room-1], dimStyle.Render(fmt.Sprintf("… %d more; run it in a shell to read all of it", n-room+1)))
+	if len(all) <= room {
+		return all
 	}
-	return boxLines(headCommand, strings.Join(lines, "\n")+"\n"+button(dimStyle.Render(ansi.Truncate("press a key or click here to close", inner, "…")), "\r"), cols), true
+	first := strings.Split(ansi.Wrap(lines[0], innerCols(cols), ""), "\n")
+	if fit == 0 {
+		all, fit = cutRows(first, room-1, cols), 1
+	} else {
+		all = strings.Split(ansi.Wrap(strings.Join(lines[:fit], "\n"), innerCols(cols), ""), "\n")
+	}
+	note := "… "
+	if n := len(lines) - fit; n > 0 {
+		note = fmt.Sprintf("… %d ", n)
+	}
+	return append(all, dimStyle.Render(ansi.Truncate(note+"more; run it in a shell to read all of it", innerCols(cols), "…")))
 }
