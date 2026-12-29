@@ -265,6 +265,24 @@ func TestBoxesUseTheWidth(t *testing.T) {
 	}
 }
 
+// full-width-boxes 1.3: whatever the size was when a result came, it is whole at the size of now.
+func TestResultFromASmallTerminal(t *testing.T) {
+	_, draw := resultLines("one\ntwo\nthree", 80, 4)
+	if b := draw(80, 4); len(b) != 3 || !strings.Contains(ansi.Strip(b[1]), "one | two | three") {
+		t.Errorf("%q", b)
+	}
+	if b := draw(80, 30); len(b) != 5 || !strings.Contains(ansi.Strip(b[2]), "│ two ") {
+		t.Errorf("%q", b)
+	}
+	if b := draw(80, 5); len(b) != 5 {
+		t.Errorf("%q", b)
+	}
+	_, draw = resultLines(strings.Repeat("line\n", 300), 80, 4)
+	if b := draw(34, 30); len(b) != 30 || !strings.Contains(ansi.Strip(b[28]), "… 273 more") {
+		t.Errorf("%d rows, %q", len(b), b[len(b)-2])
+	}
+}
+
 // full-width-boxes 1.3: a result, and a command that still runs, have the width of the terminal after a resize too.
 func TestResultFollowsTheWindow(t *testing.T) {
 	goOn := make(chan bool)

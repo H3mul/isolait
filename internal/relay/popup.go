@@ -320,8 +320,11 @@ func resultLines(text string, cols, rows int) (stay bool, draw func(cols, rows i
 	small := func(cols, rows int) bool { return cols < minCols || rows < 5 } // the frame, the hint and two rows
 	stay = !small(cols, rows) && (len(lines) > 1 || ansi.StringWidth(lines[0]) > innerCols(cols))
 	draw = func(cols, rows int) []string {
-		if !stay || small(cols, rows) {
+		if small(cols, rows) {
 			return commandLines(strings.Join(lines, " | "), lipgloss.NewStyle(), cols, rows)
+		}
+		if !stay { // no key closes it
+			return boxLines(headCommand, strings.Join(resultRows(lines, cols, rows-2), "\n"), cols)
 		}
 		return boxLines(headCommand, strings.Join(resultRows(lines, cols, rows-3), "\n")+"\n"+
 			button(dimStyle.Render(ansi.Truncate("press a key or click here to close", innerCols(cols), "…")), "\r"), cols)

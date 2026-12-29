@@ -4,8 +4,8 @@
 
 ### Improved: boxes use the whole width
 
-- The boxes of isolait are as wide as the terminal, and follow when you resize it. What a command prints after leader, `:` is wrapped and
-  no longer cut with `…`, and `isolait resume` shows long folders in full when there is room.
+- The boxes of isolait are as wide as the terminal, and follow when you resize it. What a command prints after leader, `:` is wrapped
+  instead of cut at the edge, and `isolait resume` shows long folders in full when there is room.
 
 ### Feature: the terminal shows what the agent does
 
