@@ -24,7 +24,7 @@ func mergedKeys(m Merge, declared []byte) (map[string]json.RawMessage, error) {
 
 // applyMerge writes the managed keys into the live file home/m.Path. A missing live file is created with only
 // those keys; an existing one keeps its other keys. It returns the per-key hashes the manifest records.
-func applyMerge(home string, m Merge, managed map[string]json.RawMessage) (Applied, error) {
+func applyMerge(home string, m Merge, managed map[string]json.RawMessage, remove ...string) (Applied, error) {
 	path := filepath.Join(home, m.Path)
 	obj, err := liveObject(home, m.Path, maxFile)
 	if err != nil {
@@ -38,6 +38,9 @@ func applyMerge(home string, m Merge, managed map[string]json.RawMessage) (Appli
 			return Applied{}, err
 		}
 		a.Keys[k] = Sum(canon)
+	}
+	for _, k := range remove {
+		delete(obj, k)
 	}
 	out, err := json.MarshalIndent(obj, "", "  ")
 	if err != nil {

@@ -52,7 +52,7 @@ func homeWord(rows []profile.Row) string {
 		return "conflict"
 	case seen[profile.StateNotComp]:
 		return profile.StateNotComp
-	case seen[profile.StateLiveOnly] || seen[profile.StateUndecl]:
+	case seen[profile.StateLiveOnly] || seen[profile.StateUndecl] || seen[profile.StateUndeclCh]:
 		return "live-only"
 	case seen[profile.StateBehind] || seen[profile.StateLinkSrc] || seen[profile.StateNew] || seen[profile.StateRestored]:
 		return "behind"
@@ -72,6 +72,7 @@ func homeSummary(rows []profile.Row) string {
 		profile.StateLiveOnly: "live-only",
 		profile.StateConflict: "conflict",
 		profile.StateUndecl:   "undeclared",
+		profile.StateUndeclCh: "undeclared",
 		profile.StateNotComp:  "not comparable",
 	}
 	for _, r := range rows {

@@ -3,32 +3,60 @@
 package cli
 
 import (
+	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 const (
 	allowKey = "y"
 	denyKey  = "\x1b[27u" // Escape, as Claude Code has the terminal send it
+
+	allowButton = "[ Allow (y) ]"
+	denyButton  = "[ Deny (n) ]"
 )
+
+var rowRe = regexp.MustCompile(`\x1b\[(\d+);1H`)
+
+// input is what the terminal sends for a key, or for a click on a button that shows.
+func (user *onPTY) input(key string) string {
+	user.t.Helper()
+	if !strings.HasPrefix(key, "[") {
+		return key
+	}
+	s := user.shown.String()
+	s = s[:max(strings.LastIndex(s, key), 0)]
+	at := rowRe.FindAllStringSubmatchIndex(s, -1)
+	if at == nil {
+		user.t.Fatalf("no button %s", key)
+	}
+	x := at[len(at)-1]
+	where := fmt.Sprintf("\x1b[<0;%d;%s", ansi.StringWidth(s[x[1]:])+1, s[x[2]:x[3]])
+	return where + "M" + where + "m"
+}
 
 // answer waits for the question and answers it as soon as its keys work.
 func (user *onPTY) answer(title, key string) {
 	user.t.Helper()
 	user.waitFor(title)
-	user.type_(key) // too early: ignored
+	time.Sleep(100 * time.Millisecond) // the whole box
+	user.type_(user.input(key))        // too early: ignored
 	n := strings.Count(user.shown.String(), "Esc denies")
 	for i := 0; i < 300 && strings.Count(user.shown.String(), "Esc denies") == n; i++ {
 		time.Sleep(25 * time.Millisecond)
 	}
-	user.type_(key)
+	time.Sleep(50 * time.Millisecond)
+	user.type_(user.input(key))
 }
 
 // agent-requests: the agent asks in a real session, the user answers in its terminal, and the change holds at once.
@@ -94,6 +122,18 @@ func TestRequestsInARealSession(t *testing.T) {
 		t.Error("a yes counted in the first 5 seconds")
 	}
 	quick(0, "isolait request port "+port, "granted already")
+
+	// popup-mouse 3.1: the same with the mouse, under the same guard; nothing in the sandbox can click
+	start = time.Now()
+	p = agent("printf '\\033[<0;9;28M\\033[<0;9;28m'; isolait request port 39201")
+	answered("isolait allow port 39201", allowButton)
+	ends(p, 0, "granted")
+	if time.Since(start) < 5*time.Second {
+		t.Error("a click counted in the first 5 seconds")
+	}
+	p = agent("isolait request port 39202")
+	answered("isolait allow port 39202", denyButton)
+	ends(p, 77)
 
 	// a held folder: what changed after the question appeared is not let out
 	p = agent("echo a > build/new; isolait request write build")

@@ -41,7 +41,7 @@ func (n *notice) box(cols, rows int) []string {
 		all = append(all, strings.Split(ansi.Wrap(plain(l), inner, ""), "\n")...)
 	}
 	room := rows - 4 // the frame, an empty line and the hint
-	hint := "Enter continues · Ctrl-C starts nothing"
+	hint := button("Enter continues", "\r") + " · " + button("Ctrl-C starts nothing", "\x03")
 	n.most = max(len(all)-room, 0)
 	n.top = min(n.top, n.most)
 	if n.most > 0 {
@@ -78,7 +78,7 @@ func ShowHere(tty *os.File, head string, lines []string) error {
 			return nil, errSmall
 		}
 		return b, nil
-	}, n.feed, noTick)
+	}, true, n.feed, noTick)
 }
 
 // Row is a row of a list. One that is Off is shown and cannot be chosen.
@@ -149,14 +149,18 @@ func (l *list) box(cols, rows int) []string {
 		default:
 			s = "  " + s
 		}
-		text += "\n" + s
+		keys := strings.Repeat(wheelUp, max(l.at-i, 0)) + strings.Repeat(wheelDn, max(i-l.at, 0))
+		if i == l.at {
+			keys = "\r"
+		}
+		text += "\n" + button(s, keys)
 	}
 	if len(match) == 0 {
 		text += "\n  nothing matches"
 	}
-	hint := "↑/↓ and Enter · type to filter · Esc"
+	hint := "↑/↓ and " + button("Enter", "\r") + " · type to filter · " + button("Esc", "\x1b")
 	if l.filter != "" {
-		hint = "filter: " + l.filter + " · Esc clears it"
+		hint = "filter: " + l.filter + " · " + button("Esc clears it", "\x1b")
 	}
 	if len(match) > room {
 		hint = fmt.Sprintf("%d of %d · ", l.at+1, len(match)) + hint
@@ -208,7 +212,7 @@ func PickHere(tty *os.File, head string, names []string, rows []Row) (int, error
 			return nil, errSmall
 		}
 		return b, nil
-	}, l.feed, noTick)
+	}, true, l.feed, noTick)
 	if err == nil && l.quit {
 		err = ErrNoAnswer
 	}

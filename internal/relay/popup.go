@@ -29,6 +29,7 @@ const (
 
 // boxLines frames text, which may be styled, for a terminal of cols columns, with head in the upper border.
 func boxLines(head, text string, cols int) []string {
+	head = plain(head)
 	w := min(cols, 100)
 	b := strings.Split(boxStyle.Width(w).Render(text), "\n")
 	edge := lipgloss.NewStyle().Foreground(lipgloss.Yellow)
@@ -229,11 +230,15 @@ func (p *popup) box(cols, rows int, now time.Time) []string {
 	case allow:
 		allowB = barStyle.Render(allowB)
 	}
+	if now.Sub(p.since) >= p.guard { // sooner there is nothing to click, so a press then does not count either
+		denyB, allowB = button(denyB, "n"), button(allowB, "y")
+	}
 	head := boldStyle.Render(plain(p.q.Title))
 	for _, l := range p.q.Lines {
 		head += "\n" + plain(l)
 	}
 	part := func(name, where string, lines []string) string {
+		name = plain(name)
 		if len(lines) == 0 {
 			return ""
 		}
@@ -311,5 +316,5 @@ func resultLines(text string, cols, rows int) (out []string, stay bool) {
 	if n := len(lines); n > room {
 		lines = append(lines[:room-1], dimStyle.Render(fmt.Sprintf("… %d more; run it in a shell to read all of it", n-room+1)))
 	}
-	return boxLines(headCommand, strings.Join(lines, "\n")+"\n"+dimStyle.Render("press a key to close"), cols), true
+	return boxLines(headCommand, strings.Join(lines, "\n")+"\n"+button(dimStyle.Render(ansi.Truncate("press a key or click here to close", inner, "…")), "\r"), cols), true
 }

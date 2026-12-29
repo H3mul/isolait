@@ -202,3 +202,35 @@ func TestParseLeader(t *testing.T) {
 		}
 	}
 }
+
+// popup-mouse 1.3: the agent gets a report in the oldest form whole.
+func TestOldMouseReportsStayWhole(t *testing.T) {
+	f := NewInputFilter(0x1c)
+	if e := f.Write([]byte("\x1b[M :")); len(e) != 0 {
+		t.Fatalf("%+v", e)
+	}
+	if e := f.Write([]byte("dx")); len(e) != 1 || e[0].Kind != EvData || string(e[0].Data) != "\x1b[M :dx" {
+		t.Fatalf("%+v", e)
+	}
+	f.TookTyped()
+	if f.Write([]byte("\x1b[MC!!")); f.TookTyped() {
+		t.Error("the pointer that only moves counts as typing")
+	}
+	f.Capture(true)
+	if e := f.Write([]byte("\x1b]11;y\x1b\\z")); len(e) != 1 || string(e[0].Data) != "z" {
+		t.Errorf("%+v", e)
+	}
+	f.Write([]byte("\x1b]")) // Alt-]
+	if !f.Pending() {
+		t.Error("nobody waits for what follows")
+	}
+	f.Flush()
+	if e := f.Write([]byte("y")); len(e) != 1 || string(e[0].Data) != "y" {
+		t.Errorf("a key after Alt-]: %+v", e)
+	}
+	f.Write([]byte("\x1bP1"))
+	f.Capture(false)
+	if e := f.Write([]byte("k")); len(e) != 1 || e[0].Kind != EvData {
+		t.Errorf("%+v", e)
+	}
+}

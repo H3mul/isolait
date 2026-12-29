@@ -78,6 +78,18 @@
 - **Behaviour change: programs in a session can set your clipboard**, with plain text and only shortly after you did something in the
   session. They can never read it. `clipboard = false` turns it off.
 
+- **The mouse works in all boxes**: click `Allow` or `Deny`, a suggestion of the leader prompt or a session in `isolait resume`, and
+  scroll with the wheel. A question ignores clicks for its first 5 seconds too. To select text while a box is open, hold Shift.
+- **Security fix: a mouse report could count as a yes.** With an agent that uses the oldest form of mouse reports, a report that arrived in two
+  pieces while a question was open could be read as the key `2`.
+- **Fix:** an agent that uses the mouse still has it after a detach and `isolait attach`.
+
+### Feature: remove what is no longer declared
+
+- **`isolait profile push --delete`** removes from the live home the files and keys that you removed from the declared part. What
+  changed since the last push stays unless you add `--prefer declared`. Without `--yes` it only shows what it would do.
+- What is gone from both parts no longer shows up as `undeclared` after a push.
+
 ### Feature: keeping what you change in a session
 
 - **`--save`** on `allow`, `deny`, `mount` and `unmount` keeps the change for each later session in the project. New:

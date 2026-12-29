@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/H3mul/isolait/internal/attach"
+	"github.com/H3mul/isolait/internal/term"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -37,6 +38,8 @@ type overlay struct {
 	heldLen int
 	dropped bool
 	timer   *time.Timer
+	mouse   mouse
+	mousing bool // the terminal reports the mouse to isolait, and not as the agent wants
 }
 
 type kind int
@@ -59,6 +62,16 @@ func (s *state) openLocked(k kind) {
 	} else {
 		s.writeOut([]byte("\x1b7\x1b[?6l")) // rows count from the top of the screen, also when the agent scrolls a part of it
 	}
+	s.mouseLocked(true)
+}
+
+// mouseLocked has the terminal report the mouse for a box that takes the keys, or again as the agent has set it.
+func (s *state) mouseLocked(on bool) {
+	if s.over.mousing = on; on {
+		s.writeOut([]byte(mouseOn))
+	} else {
+		s.writeOut([]byte(term.MouseReset + s.san.Modes().Mouse.On()))
+	}
 }
 
 // drawLocked paints lines on the last rows, and above them the rows of the agent that are no longer covered. column is
@@ -67,6 +80,7 @@ func (s *state) drawLocked(lines []string, column, up int) {
 	if len(lines) > s.rows {
 		lines = lines[len(lines)-s.rows:]
 	}
+	lines = s.over.mouse.take(lines)
 	o, top := &s.over, s.rows-len(lines)
 	from := min(top, s.rows-o.covered)
 	if o.covered < 0 {
@@ -134,6 +148,9 @@ func (s *state) closeLocked() {
 	s.closes++
 	for _, h := range o.held {
 		s.agentOut(h)
+	}
+	if o.mousing {
+		s.mouseLocked(false) // last, as some of the held output may be lost
 	}
 	s.filter.ClosePrompt()
 	s.filter.Capture(false)
@@ -221,11 +238,22 @@ func (s *state) suggestLocked() {
 func (s *state) overlayInput(data []byte, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	switch s.over.kind {
-	case closed:
+	if s.over.kind == closed {
 		if s.o.Prompt == nil { // the leader opened no prompt, so what was typed after it is ordinary input for the agent
 			s.conn.Send(attach.Frame{Type: attach.Data, Payload: data})
 		}
+		return
+	}
+	k, n := s.over.kind, s.closes
+	s.over.mouse.keys(data, s.rows, k == prompt, func(b []byte) bool {
+		s.boxInput(b, now)
+		return s.over.kind != k || s.closes != n // the rest was not meant for what is there now
+	})
+}
+
+// boxInput gives keys to the box that is open.
+func (s *state) boxInput(data []byte, now time.Time) {
+	switch s.over.kind {
 	case prompt:
 		switch act, changed := s.over.editor.feed(data); {
 		case act == actDismiss:
@@ -233,6 +261,7 @@ func (s *state) overlayInput(data []byte, now time.Time) {
 		case act == actRun:
 			s.over.kind = busy
 			s.over.lines = commandLines(dimStyle.Render(ansi.Truncate(mark+plain(s.over.editor.text()), max(min(s.cols, 100)-4, 1), "…")), s.cols, s.rows)
+			s.mouseLocked(false)
 			s.filter.ClosePrompt() // keyboard goes back to the agent while the result is showing
 			go s.runPrompt(s.over.editor.text())
 		case changed:
@@ -280,6 +309,7 @@ func (s *state) runPrompt(line string) {
 	var stay bool
 	if s.over.lines, stay = resultLines(text, s.cols, s.rows); stay {
 		s.over.kind, hold = result, resultWait
+		s.mouseLocked(true)
 		s.filter.Capture(true)
 	}
 	s.redrawLocked()
@@ -367,6 +397,6 @@ func (s *state) resizeLocked(cols, rows int) {
 		s.showLocked()
 		return
 	}
-	s.over.behind, s.over.covered = s.screen.rows(), -1
+	s.over.behind, s.over.covered, s.over.mouse.down = s.screen.rows(), -1, nil
 	s.redrawLocked()
 }

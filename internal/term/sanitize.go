@@ -17,6 +17,7 @@ type Modes struct {
 	BracketedPaste bool // ?2004: the client keeps the real terminal in this mode itself, see Sanitizer
 	CursorHidden   bool // ?25 reset: the agent hid the cursor
 	Keys           Keys // the key encoding
+	Mouse          Mouse
 }
 
 type state int
@@ -221,6 +222,9 @@ func (s *Sanitizer) finishCSI(final byte) {
 				keep = appendParam(keep, param)
 			case "25":
 				s.modes.CursorHidden = !on
+				keep = appendParam(keep, param)
+			case "9", "1000", "1002", "1003", "1005", "1006", "1015", "1016":
+				s.modes.Mouse.follow(string(param), on)
 				keep = appendParam(keep, param)
 			case "2004":
 				s.modes.BracketedPaste = on // consumed: the client owns the real terminal's setting

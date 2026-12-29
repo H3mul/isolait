@@ -199,7 +199,12 @@ func (e *editor) list(inner int) []string {
 		} else {
 			word = "  " + word
 		}
-		out = append([]string{word + "  " + about}, out...)
+		row := word + "  " + about
+		if strings.TrimSpace(e.text()) != "" { // else the arrows bring back past commands
+			keys := strings.Repeat(wheelUp, max(from+i-at, 0)) + strings.Repeat(wheelDn, max(at-from-i, 0))
+			row = button(row, keys+"\t")
+		}
+		out = append([]string{row}, out...)
 	}
 	return out
 }

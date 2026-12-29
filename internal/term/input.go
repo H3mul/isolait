@@ -58,21 +58,22 @@ var (
 // lone Escape keypress is not delayed. Keys in an encoding that the agent switched on are known too: they reach the
 // agent as they came, and isolait's own prompts as a plain terminal would send them.
 type InputFilter struct {
-	leader     byte
-	agentPaste bool
-	inPaste    bool
-	afterLead  bool
-	inPrompt   bool
-	captured   bool         // a question is open: keys go to it, and a paste to nobody
-	swallow    bool         // drop the rest of the paste that is under way
-	pasteSent  bool         // the agent was told that a paste began
-	held       []byte       // the start of an escape sequence, or of the marker that ends a paste
-	eaten      map[int]bool // keys whose press isolait took: the agent does not get their release
-	typed      bool         // the agent got something from the user, not only from the terminal; see TookTyped
-	last       byte         // the byte before, to see where a string of the terminal starts and ends
-	reply      int          // bytes that a string of the terminal may still have
-	alone      bool         // the next bytes start an event of their own
-	events     []Event
+	leader              byte
+	agentPaste          bool
+	inPaste             bool
+	afterLead           bool
+	inPrompt            bool
+	captured            bool         // a question is open: keys go to it, and a paste to nobody
+	swallow             bool         // drop the rest of the paste that is under way
+	pasteSent           bool         // the agent was told that a paste began
+	held                []byte       // the start of an escape sequence, or of the marker that ends a paste
+	eaten               map[int]bool // keys whose press isolait took: the agent does not get their release
+	typed               bool         // the agent got something from the user, not only from the terminal; see TookTyped
+	last                byte         // the byte before, to see where a string of the terminal starts and ends
+	reply               int          // bytes that a string of the terminal may still have
+	str, strNew, strEsc bool         //  a string of the terminal is under way, and nobody gets it
+	alone               bool         // the next bytes start an event of their own
+	events              []Event
 }
 
 // NewInputFilter returns a filter for the given leader byte.
@@ -99,10 +100,11 @@ func (f *InputFilter) Capture(on bool) {
 	if on && f.inPaste {
 		f.swallow = true
 	}
+	f.str, f.strEsc, f.reply = on && (f.str || f.reply > 0), on && f.strEsc, 0
 }
 
 // Pending reports whether bytes are held back waiting to see what they are.
-func (f *InputFilter) Pending() bool { return len(f.held) > 0 }
+func (f *InputFilter) Pending() bool { return len(f.held) > 0 || f.strNew }
 
 // Write feeds keyboard bytes and returns the resulting events, with adjacent data merged.
 func (f *InputFilter) Write(p []byte) []Event {
@@ -117,7 +119,10 @@ func (f *InputFilter) Write(p []byte) []Event {
 // types, and of the marker that ends a paste stay held for the rest: without it a paste would never end.
 func (f *InputFilter) Flush() []Event {
 	f.events = f.events[:0]
-	if !f.inPaste && len(f.held) < 3 {
+	if f.strNew { // nothing followed: the user pressed Alt and this key
+		f.str, f.strNew = false, false
+	}
+	if n := len(f.held); !f.inPaste && n < 3 && (n < 2 || !f.captured) { // a question never gets the rest of a sequence as keys
 		f.release()
 	}
 	return f.take()
@@ -131,9 +136,14 @@ func (f *InputFilter) TookTyped() bool {
 	return t
 }
 
+const oldMouse = "\x1b[M" // three bytes follow: the event, the column and the row
+
 func (f *InputFilter) byUser(b []byte) bool {
 	if len(b) > 2 && b[0] == 0x1b && b[1] == '[' { // one whole sequence
 		f.last = 0
+		if len(b) == 6 && b[2] == 'M' {
+			return (b[3]-32)&35 != 35
+		}
 		switch params, final := b[2:len(b)-1], b[len(b)-1]; {
 		case final == 'M' || final == 'm': // but not the pointer that only moves
 			n, _, _ := strings.Cut(strings.TrimPrefix(string(params), "<"), ";")
@@ -228,7 +238,36 @@ func (f *InputFilter) step(b byte) {
 		f.paste(b)
 		return
 	}
+	if f.str {
+		f.strNew = false
+		switch {
+		case f.strEsc: // ESC and \ end it; anything else begins anew
+			if f.str, f.strEsc = false, false; b == '\\' {
+				return
+			}
+			f.step(0x1b)
+		case b == 0x1b:
+			f.strEsc = true
+			return
+		case b >= 0x20 && b != 0x7f:
+			return
+		default:
+			if f.str = false; b == 0x07 {
+				return
+			}
+		}
+	}
 	switch n := len(f.held); {
+	case n >= 3 && string(f.held[:3]) == oldMouse && b >= 0x20:
+		if f.held = append(f.held, b); n == 5 {
+			seq := f.held
+			f.held = nil
+			f.sequence(seq)
+		}
+	case n == 1 && f.captured && strings.IndexByte("P]_^X", b) >= 0: // an answer of the terminal, which is no key
+		f.held, f.str, f.strNew = nil, true, true
+	case n == 2 && b == 'M':
+		f.held = append(f.held, b)
 	case n == 0 && b != 0x1b:
 		f.plain(b)
 	case n == 0, n == 1 && b == '[', n > 1 && n < maxSeq && b >= 0x20 && b < 0x40:

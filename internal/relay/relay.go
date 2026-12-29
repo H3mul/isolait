@@ -207,7 +207,7 @@ func (s *state) enterTerminal() func() {
 		}
 		seq += keys.Off(false)
 		// leave the terminal usable whatever the agent left on: mouse reporting, keypad modes, hidden cursor, colours
-		seq += "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1l\x1b>\x1b[?25h\x1b[0m"
+		seq += term.MouseReset + "\x1b[?1l\x1b>\x1b[?25h\x1b[0m"
 		s.writeOut([]byte(seq))
 		pty.Restore(fd, old)
 	}

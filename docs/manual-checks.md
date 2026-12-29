@@ -102,3 +102,5 @@ tmux.
    closes it. The lines around the input field of Claude Code are as before (leader-command 4.3).
 9. Change a few things in a session with Claude Code, quit it, and run `isolait resume claude -r` in another directory. The session is easy to
    find in the list, the box shows its settings, and Claude Code offers the conversation (session-resume 3.3).
+10. With the mouse: click `Allow`, also when the click brings the window to the front; take a suggestion after leader, `:`; turn the wheel in
+   the list of `isolait resume`. Then select text in the agent's screen as before. Inside tmux, `set -g mouse on` (popup-mouse 3.2).
