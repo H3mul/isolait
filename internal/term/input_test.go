@@ -28,6 +28,8 @@ func render(evs []Event) string {
 			fmt.Fprintf(&sb, "[D:%s]", strings.Trim(fmt.Sprintf("%q", e.Data), `"`))
 		case EvPromptInput:
 			fmt.Fprintf(&sb, "[P:%s]", strings.Trim(fmt.Sprintf("%q", e.Data), `"`))
+		case EvPaste:
+			fmt.Fprintf(&sb, "[path:%s]", e.Data)
 		case EvDetach:
 			sb.WriteString("<detach>")
 		case EvPrompt:
@@ -141,6 +143,7 @@ func TestSplitInputGivesTheSameEvents(t *testing.T) {
 		"\x1b[200~paste " + leader + "d here\x1b[201~" + leader + "d",
 		"\x1b[A" + leader + leader + "\x1b[200~x\x1b[201~y",
 		leader + "\x1b[200~z\x1b[201~" + "\x1b[201~" + "\x1b[20x",
+		"\x1b[200~/tmp/a b.png\x1b[201~k" + leader + "d",
 		"héllo\x1b[B" + leader + "q" + leader + ":" + "é",
 	}
 	for _, agentPaste := range []bool{false, true} {
@@ -232,5 +235,45 @@ func TestOldMouseReportsStayWhole(t *testing.T) {
 	f.Capture(false)
 	if e := f.Write([]byte("k")); len(e) != 1 || e[0].Kind != EvData {
 		t.Errorf("%+v", e)
+	}
+}
+
+// paste-images 1.2: a paste that begins as a path does comes in one piece, and every other one as before.
+func TestAPasteThatCanBeAPath(t *testing.T) {
+	const on, off = "\x1b[200~", "\x1b[201~"
+	long := "/" + strings.Repeat("a", 5000)
+	for in, want := range map[string]string{
+		on + "/tmp/x.png" + off + "k":                   "[path:/tmp/x.png][D:k]",
+		on + "'/a b'" + off:                             "[path:'/a b']",
+		on + "see /tmp/x.png" + off:                     "[D:see /tmp/x.png]",
+		on + long + off:                                 "[D:" + long + "]",
+		on + off + "/k":                                 "[D:/k]",
+		"/tmp/x.png":                                    "[D:/tmp/x.png]",
+		on + "/never":                                   "[D:/never]",
+		leader + ":" + on + "/tmp/x.png" + off:          "<prompt>[P:/tmp/x.png]",
+		on + "/a" + off + on + "b" + off + leader + "d": "[path:/a][D:b]<detach>",
+	} {
+		if got := run(NewInputFilter(0x1c), in); got != want {
+			t.Errorf("%.40q: %.80s, want %.80s", in, got, want)
+		}
+	}
+	f := NewInputFilter(0x1c)
+	f.SetAgentPaste(true)
+	if got := run(f, on+"/x"+off); got != `[D:\x1b[200~][path:/x][D:\x1b[201~]` {
+		t.Errorf("with markers: %s", got)
+	}
+	if !f.TookTyped() {
+		t.Error("the paste is no action of the user")
+	}
+	f = NewInputFilter(0x1c) // one that stops: the agent gets it after the silence, and the rest as it comes
+	f.Write([]byte(on + "/slow"))
+	if !f.Pending() || render(f.Flush()) != "[D:/slow]" || render(f.Write([]byte("/x.png"+off))) != "[D:/x.png]" {
+		t.Error("a slow paste")
+	}
+	f = NewInputFilter(0x1c) // a question comes in the middle: what came before is no whole path
+	f.Write([]byte(on + "/tmp/x.png"))
+	f.Capture(true)
+	if got := render(f.Write([]byte("y" + off))); got != "[D:/tmp/x.png]" {
+		t.Errorf("behind a question: %s", got)
 	}
 }

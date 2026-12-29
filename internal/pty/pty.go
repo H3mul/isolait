@@ -3,10 +3,13 @@
 package pty
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"syscall"
 	"unsafe"
+
+	"golang.org/x/sys/unix"
 )
 
 // ioctl numbers shared by amd64 and arm64.
@@ -49,4 +52,19 @@ func SetSize(f *os.File, cols, rows int) error {
 		return e
 	}
 	return nil
+}
+
+// Foreground returns the process group in the foreground of the terminal and the leader of its session, asked on the master,
+// which another goroutine may close meanwhile.
+func Foreground(master *os.File) (group, leader int, err error) {
+	c, err := master.SyscallConn()
+	if err != nil {
+		return 0, 0, err
+	}
+	var err1, err2 error
+	err = c.Control(func(fd uintptr) {
+		group, err1 = unix.IoctlGetInt(int(fd), unix.TIOCGPGRP)
+		leader, err2 = unix.IoctlGetInt(int(fd), unix.TIOCGSID)
+	})
+	return group, leader, errors.Join(err, err1, err2)
 }

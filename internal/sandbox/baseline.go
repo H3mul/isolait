@@ -40,6 +40,7 @@ type Spec struct {
 	Bwrap       string   // path to bwrap; empty means look it up on PATH
 	StandIns    string   // host directory bound read-only at /isolait/stand-ins: the secret tools that the user allowed
 	EnvDir      string   // host directory bound read-only at /isolait/env: what the agent may know about the session
+	PastedDir   string   // host directory bound read-only at /isolait/pasted: the images that the user pastes; empty means none
 	NotesDir    string   // host directory with the instructions for agents, bound below /etc; empty means none
 	ResolvConf  string   // host path of the generated resolver config bound at /etc/resolv.conf; empty means none
 
@@ -52,6 +53,9 @@ type Spec struct {
 
 // Workspaces is where the broker mounts workspaces inside the sandbox.
 const Workspaces = "/workspaces"
+
+// PastedDir is where the sandbox sees the images that the user pastes.
+const PastedDir = "/isolait/pasted"
 
 // InitPath is where the isolait binary appears inside the sandbox to run as PID 1; AgentLinkDir holds the
 // symlink that lets the agent be started by name.
@@ -146,6 +150,11 @@ func BuildPlan(s Spec) (*plan.Plan, error) {
 	}
 	if s.EnvDir != "" {
 		if err := add(plan.Entry{Kind: plan.RoBind, Src: s.EnvDir, Dst: "/isolait/env"}); err != nil {
+			return nil, err
+		}
+	}
+	if s.PastedDir != "" {
+		if err := add(plan.Entry{Kind: plan.RoBind, Src: s.PastedDir, Dst: PastedDir}); err != nil {
 			return nil, err
 		}
 	}

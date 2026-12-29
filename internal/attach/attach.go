@@ -23,6 +23,9 @@ const (
 	Exit   byte = 'x' // daemon to client: JSON ExitInfo; the process is gone
 	Ask    byte = 'q' // daemon to client: JSON Question to put to the user; one without an ID takes the open one back
 	Answer byte = 'a' // client to daemon: JSON AnswerMsg
+
+	Settings byte = 's' // daemon to client: JSON SettingsMsg, after the user reloaded the config
+	Name     byte = 'n' // daemon to client: the name of the program in the foreground of the agent's terminal
 )
 
 // MaxPayload bounds a frame so a broken peer cannot make the other side allocate without limit.
@@ -122,6 +125,13 @@ type AnswerMsg struct {
 	ID      string `json:"id"`
 	Yes     bool   `json:"yes"`
 	Unshown bool   `json:"unshown,omitempty"` // it does not fit the terminal
+}
+
+// SettingsMsg are the settings of the attached terminal.
+type SettingsMsg struct {
+	Leader    string `json:"leader"` // as the config writes it
+	Clipboard bool   `json:"clipboard"`
+	Titles    bool   `json:"titles"`
 }
 
 // Conn writes frames safely from several goroutines.

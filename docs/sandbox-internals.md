@@ -21,6 +21,8 @@ runs in the sandbox:
   `tools` in the [config](docs/config.md)); symlinks whose targets would not be mounted produce a warning.
 - **What is granted**, read-only in `/isolait/env`, and `isolait` itself on the `PATH` for `isolait whoami`
   (README, [What the agent knows](../README.md#what-the-agent-knows)).
+- **Images that you paste**, as copies, read-only in `/isolait/pasted` (README, [Terminal safety](../README.md#terminal-safety)). It is
+  not the `/tmp` of the host: other programs keep their control sockets there, and a read-only mount does not stop a connection to one.
 - **An explicit environment**: only `HOME`, `USER`, `LOGNAME`, `PATH`, the locale (`LANG`, `LC_*`, default `LANG=C.UTF-8`), `COLORTERM`, `ISOLAIT=1`,
   `ISOLAIT_SESSION`, `ISOLAIT_ENV` and the variables you declare. A host
   secret such as `AWS_SECRET_ACCESS_KEY` is absent unless you pass it.

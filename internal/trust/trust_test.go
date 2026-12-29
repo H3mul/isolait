@@ -3,6 +3,7 @@ package trust
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -58,4 +59,37 @@ func TestBadStores(t *testing.T) {
 			}
 		})
 	}
+}
+
+// reload-config 3.1: a no is remembered beside the yes, never takes one back, and gives way to a later one.
+func TestRefuse(t *testing.T) {
+	dir := t.TempDir()
+	s := Open(dir)
+	if err := s.Refuse("a", "p"); err != nil {
+		t.Fatal(err)
+	}
+	is := func(sum string, trusted, known bool) {
+		t.Helper()
+		y, err1 := s.IsTrusted(sum)
+		k, err2 := s.Known(sum)
+		if y != trusted || k != known || err1 != nil || err2 != nil {
+			t.Errorf("%s: trusted %v, known %v, %v %v", sum, y, k, err1, err2)
+		}
+	}
+	is("a", false, true)
+	is("b", false, false)
+	if err := s.Add("a", "p"); err != nil {
+		t.Fatal(err)
+	}
+	is("a", true, true)
+	if b, _ := os.ReadFile(filepath.Join(dir, "trust.json")); strings.Contains(string(b), "refused") {
+		t.Errorf("both: %s", b)
+	}
+	os.WriteFile(filepath.Join(dir, "trust.json"), []byte(`{"version":1,"entries":{"old":{"path":"p"}}}`), 0o600)
+	is("old", true, true)
+	if err := s.Refuse("new", "p"); err != nil {
+		t.Fatal(err)
+	}
+	is("old", true, true)
+	is("new", false, true)
 }

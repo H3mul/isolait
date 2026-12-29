@@ -292,7 +292,7 @@ func (k *Keeper) missedHosts(t config.SecretTool, hosts []string) string {
 		}
 	}
 	verb, who := "allow", "The user can add it"
-	if k.requests.on {
+	if k.asks.Load() {
 		verb, who = "request", "If it belongs to the tool, ask the user to add it"
 	}
 	return fmt.Sprintf("%s was not let to %s. %s: isolait %s tool %s %s", t.Name, strings.Join(hosts, ", "), who, verb, t.Name, agentenv.Quote(config.Line("egress_allow", all)))

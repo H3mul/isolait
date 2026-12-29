@@ -38,6 +38,7 @@ type terminals struct {
 	done     chan struct{} // closed when the agent has exited and its client has been told
 	exit     attach.ExitInfo
 	started  time.Time // when the agent was started
+	typed    string    // the program as the user typed it: argv has the file that it leads to
 
 	mu       sync.Mutex
 	agent    *proc
@@ -442,7 +443,10 @@ func (t *terminals) serveAgent(c *client, h attach.HelloMsg) {
 	}
 	c.gate.Unlock()
 
+	left := make(chan struct{})
+	go t.follow(c, a, left)
 	t.pump(c, a)
+	close(left)
 	t.mu.Lock()
 	if t.attached == c {
 		t.attached = nil

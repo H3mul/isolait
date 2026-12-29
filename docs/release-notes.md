@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Feature: change settings while a session runs
+
+- **`isolait reload-config`**, also after leader, `:`, applies `leader`, `answer_delay`, `clipboard`, `agent_status` and `agent_requests` to the
+  running session and names the other keys that changed. A session of an older isolait has to be stopped and resumed first.
+- **Behaviour change: a new or changed `.isolait/config` of the project is shown in a question** at `start`, `resume` and `reload-config`, where
+  there was only a warning. A no is remembered for that content.
+
+### Feature: paste images
+
+- Pasting the path of an image, as a terminal does with a screenshot, brings a copy of the image into the sandbox.
+
+### Feature: the terminal knows which program runs
+
+- **Behaviour change: while attached, isolait's process is listed as the program in the session**, such as `claude`. Its short name stays
+  `isolait`. `agent_status = false` turns this and the window title off.
+
 ### Improved: boxes use the whole width
 
 - The boxes of isolait are as wide as the terminal, and follow when you resize it. What a command prints after leader, `:` is wrapped

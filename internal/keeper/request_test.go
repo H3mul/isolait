@@ -14,7 +14,7 @@ func init() { requestWait = 3 * time.Second }
 
 func asking(t *testing.T) (*Keeper, *fake, func(target string) toolwire.Result) {
 	k, f, _ := setup(t, config.ToolAsk)
-	k.requests.on = true
+	k.asks.Store(true)
 	return k, f, func(target string) toolwire.Result {
 		return k.request(toolwire.Ask{Kind: "port", Target: target}, nil)
 	}
@@ -60,7 +60,7 @@ func TestRequestOutcomes(t *testing.T) {
 		t.Errorf("log: %+v", e)
 	}
 
-	k.requests.on = false
+	k.asks.Store(false)
 	want(t, ask("6"), 1, "off in this session")
 	if k.status().Requests == daemon.RequestsOn {
 		t.Error("requests are off, and the status says on")

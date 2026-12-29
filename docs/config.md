@@ -29,8 +29,8 @@ is read: never sub-directories, never directories added later with `isolait moun
 | `mounts` | list of tables | none | More directories that a session starts with: `path`, and optionally `ro = true` and `as = "name"`, as `isolait mount` takes them. One that cannot be mounted gives a warning. Global config and policy file only |
 | `agent_notes` | bool | `true` | Tell Claude Code and OpenCode, through their files under `/etc` in the sandbox, to ask `isolait whoami` before they take a refusal for a bug. Not in a workspace config |
 | `agent_requests` | bool | `true` | The agent may ask you, in the session's terminal, for one port, host names, a wider network, one held folder, one file or folder of your machine, or a tool (see the README, [Requests of the agent](../README.md#requests-of-the-agent)). `false`: it can only tell you the command. A workspace config can only say `false` |
-| `answer_delay` | string | `"5s"` | How long a question of isolait ignores keys and clicks, so that nothing you are typing answers it: from `1s` to `30s`. A change holds for sessions that start afterwards (global config only) |
-| `agent_status` | bool | `true` | The window title that the agent sets is that of your terminal while you are attached. A workspace config can only say `false` |
+| `answer_delay` | string | `"5s"` | How long a question of isolait ignores keys and clicks, so that nothing you are typing answers it: from `1s` to `30s`. Global config only |
+| `agent_status` | bool | `true` | The window title that the agent sets is that of your terminal while you are attached, and the process of isolait there is listed under the name of the program that runs in the session. A workspace config can only say `false` |
 | `clipboard` | bool | `true` | Programs in the session may put text on your clipboard, shortly after you pressed a key or used the mouse there; they can never read it. A workspace config can only say `false` |
 | `snapshots` | string | `auto` | The copy of a git project that each start makes (see the README, [A way back](../README.md#a-way-back)): `auto` saves projects with less git data than `snapshots_auto_limit`, `on` always, `off` never. Global config and policy file only |
 | `snapshots_auto_limit` | string | `"2G"` | Up to how much git data `snapshots = "auto"` saves a project; ignored, untracked and Git LFS files do not count (global config only) |
@@ -100,6 +100,19 @@ idle = "15m"
 max = "8h"
 answer = "60s"
 ```
+
+### Changing the config while a session runs
+
+`isolait reload-config [SID]` reads the files again for a running session; after the leader key and `:` it is `reload-config`. The agent works on.
+
+- **Applied at once:** `leader`, `answer_delay`, `clipboard`, `agent_status` and `agent_requests`.
+- **Named, and held from the next start:** every other key whose value differs from the start of the session. `hints`, `tool_rules` and
+  `secret_tool` are read whenever they are used and are not named.
+- **Never changed:** what the session can reach. Ports, mounts, hosts and tools have their own commands (`isolait allow`, `isolait mount`).
+
+The session keeps its profile. A file with an error changes nothing. Nothing in a sandbox can reload, and isolait never does it by itself.
+When the project's `.isolait/config` changed, you are asked first, see [Trust](#trust). While that file is not trusted, a reload does not
+turn on `clipboard`, `agent_status` or `agent_requests`.
 
 ## Your policy for one project
 
@@ -270,8 +283,12 @@ It prints the file, then a block marked `>` listing the keys that decide what th
 (`egress`, `egress_allow`, `egress_deny`, `profile`, `tools`, `env`), then records the SHA-256 of its content in `$XDG_STATE_HOME/isolait/trust.json`
 (default `~/.local/state/isolait/`, mode 0600). Trust is bound to content, not path: editing the file, or
 replacing it with different content at the same path, makes it untrusted again until you re-run `trust`.
-Identical content in another workspace is trusted too. `isolait start` prints a warning when it ignores an
-untrusted config. `trust` refuses a file that would not load.
+Identical content in another workspace is trusted too.
+
+You need not run the command yourself: `isolait start`, `isolait resume` and `isolait reload-config` show a file that is new or changed in a
+question, and go on after your answer. A yes trusts exactly the content that was shown. A no goes on without the file and is remembered for
+that content; `isolait trust` still works afterwards. Without a terminal, with `-d`, or when the file does not fit in the window, nothing is
+asked and a warning says that the file is ignored. `trust` refuses a file that would not load.
 
 ## Isolation of the config itself
 

@@ -18,6 +18,9 @@ import (
 // ErrNoAnswer says that the question was left open or ended elsewhere.
 var ErrNoAnswer = errors.New("not answered here")
 
+// ErrTooSmall says that the question was not shown.
+var ErrTooSmall = errors.New("this terminal is too small for the question")
+
 // AskHere puts q on a terminal that is not attached to its session, in the same popup with the same guard. open is asked
 // each second whether the question still waits. Ctrl-C leaves it open.
 func AskHere(tty *os.File, q attach.Question, guard time.Duration, open func() bool) (yes bool, err error) {
@@ -26,7 +29,7 @@ func AskHere(tty *os.File, q attach.Question, guard time.Duration, open func() b
 	err = onScreen(tty, func(cols, rows int) ([]string, error) {
 		b := p.box(cols, rows, time.Now())
 		if b == nil {
-			return nil, errors.New("this terminal is too small for the question")
+			return nil, ErrTooSmall
 		}
 		return b, nil
 	}, false, func(b []byte, now time.Time) (done bool) {

@@ -85,8 +85,11 @@ func (s *sessionState) keeper() (ks KeeperStatus) {
 			json.Unmarshal(resp.Data, &ks)
 		}
 	}
+	s.mu.Lock()
+	wanted := s.spec.Requests
+	s.mu.Unlock()
 	switch {
-	case !s.spec.Requests:
+	case !wanted:
 		ks.Requests = "off (agent_requests)"
 	case ks.Requests == "":
 		ks.Requests = "off: the process that asks is not there"

@@ -154,6 +154,7 @@ func (s *state) closeLocked() {
 	}
 	s.filter.ClosePrompt()
 	s.filter.Capture(false)
+	s.titlesLocked()
 	if o.kind != question {
 		s.showLocked()
 	}
@@ -289,6 +290,11 @@ func (s *state) boxInput(data []byte, now time.Time) {
 }
 
 func (s *state) answerLocked(yes bool) {
+	if f := s.over.pop.own; f != nil {
+		s.closeLocked()
+		s.settleLocked(f, yes, true)
+		return
+	}
 	s.sendAnswer(attach.AnswerMsg{ID: s.over.pop.q.ID, Yes: yes})
 	s.asked = nil
 	s.closeLocked()
@@ -303,9 +309,19 @@ func (s *state) runPrompt(line string) {
 	text := s.o.Prompt(line) // outside the lock: it may talk to the daemon
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	select {
+	case s.follow = <-s.o.FollowUp:
+	default:
+	}
 	if s.over.kind != busy {
+		s.showLocked()
 		return
 	}
+	s.resultLocked(text)
+}
+
+// resultLocked shows what a command printed, in place of the command.
+func (s *state) resultLocked(text string) {
 	hold := s.o.ResultHold
 	stay, draw := resultLines(text, s.cols, s.rows)
 	if s.over.draw = draw; stay {
@@ -337,24 +353,65 @@ func (s *state) ask(q attach.Question) {
 		return
 	}
 	s.asked = nil
-	if s.over.kind == question {
+	if s.over.kind == question && s.over.pop.own == nil {
 		s.closeLocked()
 	}
 	if q.ID != "" {
 		s.asked = &q
 		s.writeOut([]byte("\a"))
-		s.showLocked()
 	}
+	s.showLocked()
+}
+
+// FollowUp is a question of isolait itself after a command of the prompt. It is asked in this terminal only: the daemon does not
+// know of it, and it is gone when the terminal detaches.
+type FollowUp struct {
+	Question attach.Question
+	// Answer goes on with the answer and returns what there is to show. shown is false when the question did not fit.
+	Answer func(yes, shown bool) string
+}
+
+// settleLocked ends the question f.
+func (s *state) settleLocked(f *FollowUp, yes, shown bool) {
+	s.follow = nil
+	go func() {
+		text := f.Answer(yes, shown) // outside the lock: it talks to the daemon
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.note = text
+		s.showLocked()
+	}()
+	s.showLocked()
 }
 
 // showLocked shows the question that waits, if there is one and nothing else is open. One that does not fit is
-// given back at once.
+// given back at once. After it comes one of isolait itself, and then what came of that.
 func (s *state) showLocked() {
-	if s.asked == nil || s.over.kind != closed {
+	if s.over.kind != closed {
 		return
 	}
-	p := &popup{q: *s.asked, since: time.Now(), guard: cmp.Or(s.asked.Guard, s.o.AskGuard)}
+	p := &popup{since: time.Now()}
+	switch {
+	case s.asked != nil:
+		p.q = *s.asked
+	case s.follow != nil:
+		p.q, p.own = s.follow.Question, s.follow
+	case s.note != "":
+		text := s.note
+		s.note = ""
+		s.openLocked(busy)
+		s.mouseLocked(false)
+		s.resultLocked(text)
+		return
+	default:
+		return
+	}
+	p.guard = cmp.Or(p.q.Guard, s.o.AskGuard)
 	if p.box(s.cols, s.rows, p.since) == nil {
+		if p.own != nil {
+			s.settleLocked(p.own, false, false)
+			return
+		}
 		s.sendAnswer(attach.AnswerMsg{ID: s.asked.ID, Unshown: true})
 		s.asked = nil
 		return

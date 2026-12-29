@@ -34,7 +34,7 @@ const completeWithin = time.Second // later, nobody waits for a suggestion
 func argNames(d deps) map[string]names {
 	sid, prof := first(d.sessions), first(d.profiles)
 	return map[string]names{
-		"attach": sid, "status": sid, "stop": sid, "egress status": sid, "egress log": sid, "egress suggest": sid,
+		"attach": sid, "status": sid, "stop": sid, "egress status": sid, "egress log": sid, "egress suggest": sid, "reload-config": sid,
 		"unmount": first(d.mounted), "deny port": first(d.openPorts), "allow port": none,
 		"allow egress": d.egressToAllow, "deny egress": d.egressToDeny,
 		"allow tool": first(d.toolsToAllow), "deny tool": first(d.toolsNow), "approve": first(d.toolsToApprove),

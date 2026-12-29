@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/H3mul/isolait/internal/agentenv"
+	"github.com/H3mul/isolait/internal/attach"
 	"github.com/H3mul/isolait/internal/config"
 	"github.com/H3mul/isolait/internal/ctl"
 	"github.com/H3mul/isolait/internal/held"
@@ -219,11 +220,18 @@ func Run(spec Spec) error {
 	if spec.NoAgentNotes {
 		notes = ""
 	}
+	pasted := ""
+	if spec.Toolbox == nil { // a tool has no use for what the user pastes to the agent
+		pasted = PastedDir(spec.RuntimeBase, spec.ID)
+		if err := os.Mkdir(pasted, 0o700); err != nil {
+			return err
+		}
+	}
 	standIns := StandInDir(spec.RuntimeBase, spec.ID) // the keeper fills it when the user allows a tool
 	if err := os.Mkdir(standIns, 0o700); err != nil {
 		return err
 	}
-	bs := sandbox.Spec{StandIns: standIns, ResolvConf: resolv, EnvDir: envDir, NotesDir: notes, HostHome: spec.HostHome, AgentHome: home, Stage: stage, AllowUserns: spec.AllowUserns,
+	bs := sandbox.Spec{StandIns: standIns, ResolvConf: resolv, EnvDir: envDir, PastedDir: pasted, NotesDir: notes, HostHome: spec.HostHome, AgentHome: home, Stage: stage, AllowUserns: spec.AllowUserns,
 		Env: env, UID: spec.UID, GID: spec.GID, InitExe: spec.InitExe, InitArgs: spec.InitArgs, Bwrap: spec.Bwrap}
 	p, err := sandbox.BuildPlan(bs)
 	if err != nil {
@@ -276,6 +284,7 @@ func Run(spec Spec) error {
 
 	argv := append([]string{bins.AgentPath}, spec.Agent[1:]...)
 	tm := newTerminals(cl, argv, env, dst)
+	tm.typed = spec.Agent[0]
 	tm.onUse = func() { session.Touch(spec.RuntimeBase, spec.ID) }
 	if spec.Toolbox != nil {
 		// nothing runs before the keeper sends a command
@@ -431,6 +440,14 @@ func Run(spec Spec) error {
 			return st.portsFor(engine, r.Op == "allow-ports", r.Args[0], d)
 		case "ask", "ask-end", "ask-open", "ask-answer":
 			return tm.questionOp(r)
+		case "reload": // args: a Live as JSON
+			var l Live
+			if len(r.Args) != 1 || json.Unmarshal([]byte(r.Args[0]), &l) != nil {
+				return nil, fmt.Errorf("reload needs the settings")
+			}
+			old := st.reload(l)
+			tm.tellAll(attach.Settings, attach.SettingsMsg{Leader: l.Leader, Clipboard: l.Clipboard, Titles: l.Status})
+			return old, nil
 		case "wait-startup":
 			waiters.Add(1)
 			defer waiters.Done()

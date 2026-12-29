@@ -97,7 +97,7 @@ func (k *Keeper) request(a toolwire.Ask, gone <-chan struct{}) toolwire.Result {
 		k.h.log(entry{Tool: "request", Args: args, Decision: decision, Exit: r.Code})
 		return r
 	}
-	if !k.requests.on {
+	if !k.asks.Load() {
 		return toolwire.Refused(1, "requests are off in this session; `isolait whoami check` has the command for the user")
 	}
 	if a.For == 0 && a.Kind == "egress" {
