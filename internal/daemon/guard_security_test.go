@@ -273,13 +273,23 @@ func TestAllowAndDenyWrite(t *testing.T) {
 	check("refused")
 	set(true, ".git/config", "")
 	check("ok")
-	set(true, ".git/config", "not guarded")
+	already := func(allow bool, p string) {
+		t.Helper()
+		if c, err := SetWrite(e.base, spec.ID, allow, p, "", false); err != nil || !c.Already {
+			t.Errorf("%v %s holds already: %+v, %v", allow, p, c, err)
+		}
+	}
+	already(true, ".git/config")
 	set(false, "/workspaces/proj/.git/config", "")
+	check("refused")
+	already(false, ".git/config")
 	check("refused")
 
 	set(true, ".git", "cannot be opened as a whole")
 	set(true, ".claude", "cannot be opened as a whole")
-	set(true, "a.txt", "is not guarded")
+	already(true, "a.txt")
+	set(true, "link", "symlink")
+	set(false, ".isolait", "stays hidden")
 	set(true, "nope", "does not exist")
 	set(true, ".vscode/tasks.json", "as part of /workspaces/proj/.vscode")
 	set(true, ".isolait", "stays hidden")
@@ -288,7 +298,8 @@ func TestAllowAndDenyWrite(t *testing.T) {
 	set(false, "nope", "does not exist")
 	set(false, "link", "symlink")
 	set(false, ".git", "holds guarded paths")
-	set(false, ".vscode/tasks.json", "guarded already")
+	already(false, ".vscode/tasks.json")
+	set(false, ".vscode/nope", "does not exist")
 
 	set(false, "libs/sub/a.txt", "") // another path, with the directories above it
 	if out := run("(echo x > libs/sub/a.txt) 2>/dev/null || echo f=refused; mv libs l2 2>/dev/null || echo d=refused; echo x > libs/n && echo n=ok"); line(out, "f") != "refused" || line(out, "d") != "refused" || line(out, "n") != "ok" {

@@ -325,6 +325,11 @@ func (m *machine) lookMount(p agentenv.Policy, target string, rw bool) (*change,
 	if !path.IsAbs(target) {
 		return refused("mount needs a path from the root, as it is on the user's machine")
 	}
+	st, err := daemon.Query(m.base, m.id)
+	if err != nil {
+		return refused("the session did not answer; try again")
+	}
+	target = OnMachine(st.Mounts, target)
 	src, err := mounts.Requestable(target, m.hooks.Home, m.hooks.Own, profile.LooksLikeCredential)
 	if err != nil || src.Path != clean(src.Path, 1000) {
 		return refused("%s cannot be requested: it is not there, or only the user can choose to mount it. Tell them what you need and why; they can type: isolait mount %s", target, agentenv.Quote(target))
@@ -335,10 +340,7 @@ func (m *machine) lookMount(p agentenv.Policy, target string, rw bool) (*change,
 	case rw && src.Windows:
 		return refused("a folder of Windows can be requested read-only only; ask without --rw")
 	}
-	st, err := daemon.Query(m.base, m.id)
-	if err != nil {
-		return refused("the session did not answer; try again")
-	}
+	var now *daemon.MountInfo // the mount of this very folder, when it is to become writable
 	for _, w := range st.Mounts {
 		rel, err := filepath.Rel(w.Src, src.Path)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
@@ -346,9 +348,15 @@ func (m *machine) lookMount(p agentenv.Policy, target string, rw bool) (*change,
 		}
 		at := filepath.Join(w.Path, rel)
 		if rw && w.Mode == "ro" {
-			return refused("it is there already, read-only: %s. Only the user can change that", at)
+			if rel == "." && now == nil {
+				now = &w
+			}
+			continue // a folder in it can be a mount of its own
 		}
 		return nil, toolwire.Result{Text: "granted already: it is " + at}
+	}
+	if now != nil {
+		return m.writableMount(*now, src), toolwire.Result{}
 	}
 	name, as := mounts.NameFor(src.Path), ""
 	for n := 2; slices.ContainsFunc(p.Mounts, func(mt agentenv.Mount) bool { return mt.Path == "/workspaces/"+name }); n++ {
@@ -370,13 +378,48 @@ func (m *machine) lookMount(p agentenv.Policy, target string, rw bool) (*change,
 	c := &change{keeps: keeps, ends: ends, fix: "mount " + how + agentenv.Quote(shown), saved: m.hooks.SavedMount(mount)}
 	c.name = strings.TrimSuffix("mount "+strings.TrimPrefix(how, "--ro "), " ") + " " + src.Path
 	c.do = func() toolwire.Result {
-		mi, err := m.hooks.Mount(mount, src.Same)
+		mi, err := m.hooks.Mount(mount, src.Same, "")
 		if err != nil {
 			return m.failed(c, err)
 		}
 		return toolwire.Result{Text: "granted: it is " + mi.Path + " now"}
 	}
 	return c, toolwire.Result{}
+}
+
+// OnMachine is the path on the machine for one that the agent sees, below /workspaces.
+func OnMachine(ms []daemon.MountInfo, p string) string {
+	for _, w := range ms {
+		if rel, ok := strings.CutPrefix(path.Clean(p)+"/", w.Path+"/"); ok {
+			return filepath.Join(w.Src, rel)
+		}
+	}
+	return p
+}
+
+// writableMount is the change that makes the read-only mount w writable, whose folder is src.
+func (m *machine) writableMount(w daemon.MountInfo, src mounts.Source) *change {
+	mount := config.Mount{Path: src.Path}
+	how := "mount --rw "
+	if name := strings.TrimPrefix(w.Path, "/workspaces/"); name != mounts.NameFor(src.Path) {
+		mount.As = name
+		how += "--as " + name + " "
+	}
+	keeps, ends := mountGroups(Tilde(src.Path, m.hooks.Home), true)
+	c := &change{name: how + src.Path, fix: how + agentenv.Quote(src.Path+"/"), keeps: keeps, ends: append(ends, "it is mounted read-only now"), saved: m.hooks.SavedMount(mount)}
+	c.do = func() toolwire.Result {
+		_, err := m.hooks.Mount(mount, src.Same, "ro")
+		if err == nil {
+			return toolwire.Result{Text: "granted: " + w.Path + " is writable now; a program that is in there already has to enter it again"}
+		}
+		st, e := daemon.Query(m.base, m.id)
+		is, e2 := mounts.Requestable(src.Path, m.hooks.Home, m.hooks.Own, profile.LooksLikeCredential)
+		if e == nil && (e2 != nil || is.Same != src.Same || !slices.ContainsFunc(st.Mounts, func(x daemon.MountInfo) bool { return x.Path == w.Path && x.Src == w.Src && x.Mode == w.Mode })) {
+			return toolwire.Refused(statusAway, "the user agreed, but the mount or its folder was changed after they were asked, so nothing was done. Look with isolait whoami, and ask again if you still need it")
+		}
+		return m.failed(c, err)
+	}
+	return c
 }
 
 // failed is for a yes that could not be carried out. The reason can name things of the host, so it is for the user only.

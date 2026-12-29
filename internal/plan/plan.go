@@ -102,6 +102,30 @@ func (p *Plan) RemoveTree(dst string) {
 	p.entries = keep
 }
 
+// ReplaceTree puts entries in the place of dst and what is below it.
+func (p *Plan) ReplaceTree(dst string, entries []Entry) error {
+	next := &Plan{}
+	for _, e := range p.entries {
+		if strings.HasPrefix(e.Dst, dst+"/") {
+			continue
+		}
+		in := []Entry{e}
+		if e.Dst == dst {
+			in = entries
+		}
+		for _, x := range in {
+			if err := next.Add(x); err != nil {
+				return err
+			}
+		}
+	}
+	p.entries = next.entries
+	return nil
+}
+
+// Copy returns a plan that does not change with p.
+func (p Plan) Copy() Plan { return Plan{p.Entries()} }
+
 // Entries returns a copy of the planned entries in order.
 func (p Plan) Entries() []Entry { return append([]Entry(nil), p.entries...) }
 

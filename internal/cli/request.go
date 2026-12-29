@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -158,7 +159,7 @@ func approveRequest(cmd *cobra.Command, d deps, base, id string, no bool) error 
 		if err != nil {
 			return err
 		}
-		yes, err := relay.AskHere(in, *q, attach.AskGuard, func() bool {
+		yes, err := relay.AskHere(in, *q, cmp.Or(q.Guard, attach.AskGuard), func() bool {
 			now, err := daemon.OpenQuestion(base, id)
 			return err == nil && now != nil && now.ID == q.ID
 		})

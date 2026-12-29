@@ -130,8 +130,17 @@ func TestDifferenceInWords(t *testing.T) {
 	if d := difference(settings(), settings(), "/x/api", ""); d != nil {
 		t.Errorf("no difference: %q", d)
 	}
-	flags := flagLines(config.Config{}, config.Config{InheritEnv: true, InheritPath: true, AllowUserns: true, Env: []string{"FOO"}, Egress: config.EgressConfig{Providers: []config.ProviderUse{{Name: "npm"}}}}, "main", "work", true)
-	if s := strings.Join(flags, "\n"); len(flags) != 7 || !strings.Contains(s, "profile work") || !strings.Contains(s, "FOO") || !strings.Contains(s, "npm") || !strings.Contains(s, "- write") {
+	ro := settings()
+	ro.RO = true
+	if a, b := difference(settings(), ro, "/x/api", ""), difference(ro, settings(), "/x/api", ""); len(a) != 1 || a[0] != "- write · the session's folder is read-only" || len(b) != 1 || b[0] != "+ write · the session's folder is writable" {
+		t.Errorf("the session's folder: %q, %q", a, b)
+	}
+	// redeclare-grants 1.4: a change of the mode comes back, whatever the start said
+	if !again(settings(), ro, settings()).RO || again(ro, settings(), ro).RO || !again(ro, ro, ro).RO {
+		t.Error("the mode of the session's folder does not come back as it was at the end")
+	}
+	flags := flagLines(config.Config{}, config.Config{InheritEnv: true, InheritPath: true, AllowUserns: true, Env: []string{"FOO"}, Egress: config.EgressConfig{Providers: []config.ProviderUse{{Name: "npm"}}}}, "main", "work")
+	if s := strings.Join(flags, "\n"); len(flags) != 6 || !strings.Contains(s, "profile work") || !strings.Contains(s, "FOO") || !strings.Contains(s, "npm") {
 		t.Errorf("flags: %s", s)
 	}
 }

@@ -121,14 +121,22 @@ func (d *DenyList) Only(same string) *DenyList {
 	return &c
 }
 
-// mountFile mounts the single file open as fd at stage/name, always read-only.
-func mountFile(stage, name, src string, fd int, deny *DenyList) error {
+// mountFile mounts the single file open as fd at stage/name, always read-only; with replace in place of the mount there.
+func mountFile(stage, name, src string, fd int, deny *DenyList, replace bool) error {
 	if deny != nil {
 		if err := deny.checkFile(fd, src); err != nil {
 			return err
 		}
 	}
 	dst := filepath.Join(stage, name)
+	if replace {
+		tree, err := clone(fd, src, true)
+		if err != nil {
+			return err
+		}
+		defer unix.Close(tree)
+		return swap(tree, "", dst)
+	}
 	f, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL, 0o444)
 	if err != nil {
 		if os.IsExist(err) {

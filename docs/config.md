@@ -29,6 +29,7 @@ is read: never sub-directories, never directories added later with `isolait moun
 | `mounts` | list of tables | none | More directories that a session starts with: `path`, and optionally `ro = true` and `as = "name"`, as `isolait mount` takes them. One that cannot be mounted gives a warning. Global config and policy file only |
 | `agent_notes` | bool | `true` | Tell Claude Code and OpenCode, through their files under `/etc` in the sandbox, to ask `isolait whoami` before they take a refusal for a bug. Not in a workspace config |
 | `agent_requests` | bool | `true` | The agent may ask you, in the session's terminal, for one port, host names, a wider network, one held folder, one file or folder of your machine, or a tool (see the README, [Requests of the agent](../README.md#requests-of-the-agent)). `false`: it can only tell you the command. A workspace config can only say `false` |
+| `answer_delay` | string | `"5s"` | How long a question of isolait ignores keys and clicks, so that nothing you are typing answers it: from `1s` to `30s`. A change holds for sessions that start afterwards (global config only) |
 | `clipboard` | bool | `true` | Programs in the session may put text on your clipboard, shortly after you pressed a key or used the mouse there; they can never read it. A workspace config can only say `false` |
 | `snapshots` | string | `auto` | The copy of a git project that each start makes (see the README, [A way back](../README.md#a-way-back)): `auto` saves projects with less git data than `snapshots_auto_limit`, `on` always, `off` never. Global config and policy file only |
 | `snapshots_auto_limit` | string | `"2G"` | Up to how much git data `snapshots = "auto"` saves a project; ignored, untracked and Git LFS files do not count (global config only) |
@@ -49,7 +50,7 @@ is read: never sub-directories, never directories added later with `isolait moun
 | `tool_rules.default` | string | `ask` | What `isolait allow tool NAME` and a request of the agent for a known tool mean: `ask`, `ask-always`, `no-ask` or `direct` (global config only) |
 | `tool_rules.idle` | string | none | A tool asks again after this time without use, such as `"15m"` (global config only) |
 | `tool_rules.max` | string | none: a yes holds until the session ends | A tool asks again after this time at the latest, such as `"8h"` (global config only) |
-| `tool_rules.answer` | string | `"60s"` | How long a command waits for your answer, more than `5s` (global config only) |
+| `tool_rules.answer` | string | `"60s"` | How long a command waits for your answer, more than `answer_delay` (global config only) |
 | `secret_tool` | table: tool name to its definition | `gh`, `kubectl` and `ssh` are known | Adds a tool that needs a credential, or changes a known one (global config, or a file for each tool in `tools/` beside it; keys in [secret-tools.md](secret-tools.md)) |
 | `egress_provider` | table: provider name to `description` and `hosts` | none | Adds a provider, or extends a shipped one with more hosts (global config only; hosts follow the `egress_allow` grammar, no user-content platforms) |
 
@@ -68,6 +69,7 @@ ports = [3000]
 mounts = [{ path = "/home/me/work/lib", ro = true }]
 agent_notes = true
 agent_requests = true
+answer_delay = "5s"
 clipboard = true
 snapshots = "auto"
 snapshots_auto_limit = "2G"
@@ -125,7 +127,7 @@ The start line names the file when one applies.
 | the choice of a profile (`profile`) | yes | yes | no | yes |
 | `egress = "lan"`, private `egress_allow`, `inherit_path`, `egress_tool_providers`, `agent_notes`, `tool_access`, `agent_requests` and `clipboard` (`.isolait/config` may only turn a tool `off` and the other two to `false`) | no | yes | yes | yes |
 | `allow_userns`, `inherit_env`, `guard_open`, `snapshots`, `ports`, `mounts` | no | yes | no | yes |
-| `leader`, `hints`, `allow_sensitive_link`, `egress_allow_wildcards_ok`, `egress_provider`, `snapshots_auto_limit`, `tool_rules`, `secret_tool` | no | no | no | yes |
+| `leader`, `answer_delay`, `hints`, `allow_sensitive_link`, `egress_allow_wildcards_ok`, `egress_provider`, `snapshots_auto_limit`, `tool_rules`, `secret_tool` | no | no | no | yes |
 
 A key in a file that does not accept it is an error naming the file and the key.
 
@@ -211,7 +213,7 @@ exactly in `egress_allow_wildcards_ok` in the global config. Exact host names ar
 (repeatable). They are checked like a file's values.
 
 **Changing a running session** uses `isolait allow egress` and `isolait deny egress` (see the README's Network egress
-section). `allow egress` raises the level or adds an entry; `deny egress LEVEL` lowers the level to the one below
+section). `allow egress` sets the level or adds an entry, and takes back a denial of that entry made in the session; `deny egress LEVEL` lowers the level to the one below
 LEVEL; `deny egress host:NAME` and `cidr:RANGE` add a deny entry. They change the session only; `--save` keeps
 them.
 

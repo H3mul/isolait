@@ -38,10 +38,11 @@ type Spec struct {
 	Hold               Hold                // the starting workspace's folders that keep what is written in them
 	Egress             config.EgressConfig // the session's egress policy, validated by the CLI and again by the engine
 	AllowUserns        bool
-	Leader             string // the leader key as configured, for the commands the agent is told
-	NoAgentNotes       bool   // agent_notes = false: no instructions for agents under /etc
-	Requests           bool   // agent_requests: the agent may ask the user for a port, a host name, a held folder, or a file or folder
-	NoClipboard        bool   // clipboard = false: nothing in the sandbox sets the clipboard
+	Leader             string        // the leader key as configured, for the commands the agent is told
+	NoAgentNotes       bool          // agent_notes = false: no instructions for agents under /etc
+	Requests           bool          // agent_requests: the agent may ask the user for a port, a host name, a held folder, or a file or folder
+	AnswerDelay        time.Duration // answer_delay: how long a question ignores keys and clicks
+	NoClipboard        bool          // clipboard = false: nothing in the sandbox sets the clipboard
 	HostHome           string
 	HostPath           string
 	User               string
@@ -76,7 +77,11 @@ type MountInfo struct {
 	Src  string `json:"src"`
 	Mode string `json:"mode"` // rw or ro
 
-	Notes []string `json:"notes,omitempty"` // answer to a mount: listed files in it that could not be guarded
+	// in the answer to a mount
+	Notes   []string `json:"notes,omitempty"`   // what the user should know, such as listed files that could not be guarded
+	Was     string   `json:"was,omitempty"`     // its mode before; empty: it is new
+	Already bool     `json:"already,omitempty"` // it was so before, and nothing was done
+	Late    string   `json:"late,omitempty"`    // it is read-only now, and these programs can still write to it
 }
 
 // ToolStatus is one secret tool as status and whoami show it.
@@ -124,6 +129,7 @@ type Status struct {
 	Egress         EgressStatus     `json:"egress"`             // the egress policy now, and the changes since start
 	Tools          []ToolStatus     `json:"tools,omitempty"`    // the secret tools that are allowed
 	RequestsWanted bool             `json:"requests_wanted"`    // agent_requests
+	AnswerDelay    time.Duration    `json:"answer_delay"`       // how long a question ignores keys and clicks
 	NoClipboard    bool             `json:"no_clipboard"`       // clipboard = false
 	Requests       string           `json:"requests"`           // whether the agent may ask the user: on, or why not
 	Refusals       []netd.Refusal   `json:"refusals,omitempty"` // the most recent names and addresses the policy refused

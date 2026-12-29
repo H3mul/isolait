@@ -169,6 +169,39 @@ func TestSecretToolStaysOutsideTheAgentsSandbox(t *testing.T) {
 	}
 }
 
+// redeclare-grants 1.2: a tool's own sandbox does not go on with a mount that became read-only.
+func TestToolsSeeAMountThatBecameReadOnly(t *testing.T) {
+	e, sid, in := toolTestbed(t, `tool_access = { mytool = "no-ask" }`)
+	lib := filepath.Join(e.at("home"), "dev/lib")
+	os.MkdirAll(lib, 0o755)
+	mount := func(mode string) (string, error) { return e.plain("mount", mode, lib, "--sid", sid) }
+	if out, err := mount("--rw"); err != nil {
+		t.Fatal(err, out)
+	}
+	if out, code := in("mytool run 'echo a > /workspaces/lib/tool'"); code != 0 {
+		t.Fatalf("writable: %d %s", code, out)
+	}
+	if out, err := mount("--ro"); err != nil { // its sandbox is still there, and idle
+		t.Fatal(err, out)
+	}
+	if out, code := in("mytool run 'echo b > /workspaces/lib/tool'"); code == 0 || !strings.Contains(out, "ead-only") {
+		t.Errorf("the tool still writes: %d %s", code, out)
+	}
+	mount("--rw")
+	p := e.onPTY("--sid", sid, "exec", "--", "sh", "-c", "mytool run 'echo c > /workspaces/lib/tool; echo at-work; sleep 6'")
+	p.waitFor("at-work")
+	if out, err := mount("--ro"); err == nil || !strings.Contains(out, "mytool works in a sandbox of its own") {
+		t.Errorf("while the tool works: %v %s", err, out)
+	}
+	if out, _ := e.plain("status", sid); !strings.Contains(out, "/workspaces/lib              rw") {
+		t.Errorf("changed all the same: %s", out)
+	}
+	p.exitCode()
+	if out, err := mount("--ro"); err != nil {
+		t.Errorf("after it ended: %v %s", err, out)
+	}
+}
+
 // secret-tools 1.6: direct gives the agent the tool and the secret, and everything is taken back.
 func TestSecretToolDirectAndBack(t *testing.T) {
 	e, sid, in := toolTestbed(t, `tool_access = { mytool = "direct" }`)
@@ -190,7 +223,10 @@ func TestSecretToolDirectAndBack(t *testing.T) {
 		t.Fatal(err, out)
 	}
 	e.plain("allow", "egress", "host:mine.example", "--sid", sid)
-	out, err := e.plain("allow", "tool", "mytool", "--sid", sid)
+	if out, err := e.plain("allow", "tool", "mytool", "--sid", sid); err != nil || !strings.Contains(out, "your credential for it") || strings.Contains(out, "may have kept") {
+		t.Errorf("no way named: %v %s", err, out)
+	}
+	out, err := e.plain("allow", "tool", "mytool", "--ask", "--sid", sid)
 	if err != nil || !strings.Contains(out, "may have kept it") {
 		t.Errorf("leaving direct: %v %s", err, out)
 	}

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/H3mul/isolait/internal/netd"
 	"github.com/H3mul/isolait/internal/profile"
@@ -45,6 +46,8 @@ type Layer struct {
 	// auto saves (global only)
 	Snapshots          *string `toml:"snapshots"`
 	SnapshotsAutoLimit *string `toml:"snapshots_auto_limit"`
+
+	AnswerDelay *string `toml:"answer_delay"` // how long a question ignores keys and clicks (global only)
 
 	Clipboard     *bool `toml:"clipboard"`      // false: nothing in the sandbox sets the clipboard (a workspace config can only say false)
 	AgentRequests *bool `toml:"agent_requests"` // false: the agent cannot ask the user (a workspace config can only say false)
@@ -107,6 +110,7 @@ type Config struct {
 	Ports                 []int
 	Mounts                []Mount
 	Snapshots             string // auto, on or off
+	AnswerDelay           time.Duration
 	Clipboard             bool   // programs in the sandbox may set the clipboard, never read it
 	AgentRequests         bool   // the agent may ask the user for a port, a host name or a held folder
 	AgentNotes            bool   // tell Claude Code and OpenCode how the sandbox answers
@@ -138,7 +142,7 @@ type ProviderUse struct {
 // Defaults returns the built-in configuration. Memory and CPU stay unset: a default cap would kill
 // legitimate builds, so it is the user's decision.
 func Defaults() Config {
-	return Config{Leader: `ctrl-\`, Limits: Limits{Pids: 4096}, Hints: true, AgentRequests: true, Clipboard: true, AgentNotes: true, Snapshots: "auto", SnapshotsAutoLimit: "2G", Egress: EgressConfig{Level: string(netd.DefaultLevel)}}
+	return Config{Leader: `ctrl-\`, Limits: Limits{Pids: 4096}, Hints: true, AnswerDelay: defaultAnswerDelay, AgentRequests: true, Clipboard: true, AgentNotes: true, Snapshots: "auto", SnapshotsAutoLimit: "2G", Egress: EgressConfig{Level: string(netd.DefaultLevel)}}
 }
 
 // Resolve applies layers in order (lowest precedence first) on top of the defaults: a set scalar replaces
@@ -160,6 +164,9 @@ func Resolve(layers ...Layer) Config {
 		}
 		if l.Hints != nil {
 			c.Hints = *l.Hints
+		}
+		if l.AnswerDelay != nil {
+			c.AnswerDelay, _ = time.ParseDuration(*l.AnswerDelay) // validated with the file
 		}
 		if l.Clipboard != nil {
 			c.Clipboard = *l.Clipboard
@@ -310,6 +317,11 @@ func (l Layer) validate(src string) error {
 	for _, a := range l.AllowSensitiveLink {
 		if !filepath.IsAbs(a) || filepath.Clean(a) != a {
 			return bad("allow_sensitive_link", fmt.Sprintf("%q must be a clean absolute path", a))
+		}
+	}
+	if s := l.AnswerDelay; s != nil {
+		if d, err := time.ParseDuration(*s); err != nil || d < time.Second || d > 30*time.Second {
+			return bad("answer_delay", `must be a time from "1s" to "30s"`)
 		}
 	}
 	if s := l.Snapshots; s != nil && *s != "auto" && *s != "on" && *s != "off" {

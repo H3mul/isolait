@@ -331,7 +331,10 @@ func runStart(cmd *cobra.Command, d deps, o startOptions) error {
 	}
 	var back opened // the settings of a resumed session
 	if o.resume != nil {
-		back = again(o.resume.Start, o.resume.End, openedBy(res.Config, eg, access, wd))
+		now := openedBy(res.Config, eg, access, wd)
+		now.RO = ro
+		back = again(o.resume.Start, o.resume.End, now)
+		ro = back.RO // --ro is that of the first start; the mount can have changed since
 		if eg.Level != back.Level {
 			eg.Level, eg.LevelFrom = back.Level, "the session"
 		}
@@ -416,6 +419,7 @@ func runStart(cmd *cobra.Command, d deps, o startOptions) error {
 		spec.SystemdRun = sd
 	}
 	spec.Leader, spec.NoAgentNotes, spec.Requests, spec.NoClipboard = res.Config.Leader, !res.Config.AgentNotes, res.Config.AgentRequests, !res.Config.Clipboard
+	spec.AnswerDelay = res.Config.AnswerDelay
 	spec.GuardFiles, spec.GuardOpen = res.Config.GuardFiles, res.Config.GuardOpen
 	if git, err := exec.LookPath("git"); err == nil {
 		spec.Git = git
@@ -452,7 +456,7 @@ func runStart(cmd *cobra.Command, d deps, o startOptions) error {
 		fmt.Fprintf(cmd.ErrOrStderr(), "held in the sandbox, not on the host: %s (isolait allow write DIR lets one out)\n", printable(strings.Join(st.Guard.Held, ", ")))
 	}
 	for _, m := range res.Config.Mounts {
-		if _, err := addMount(cmd, p, base, id, m, "", func(name string, h *daemon.Hold) {
+		if _, err := addMount(cmd, p, base, id, asked(m), func(name string, h *daemon.Hold) {
 			if o.resume != nil {
 				changedIn(o.resume.changes, back, name, h)
 			}
@@ -755,15 +759,21 @@ func mountCmd(d deps) *cobra.Command {
 	var ro, rw bool
 	var as string
 	cmd := &cobra.Command{
-		Use: "mount [--ro] [--as name] <dir|file>", Short: "Mount a host directory, or one file, into the running session at /workspaces/<name>", Args: cobra.ExactArgs(1),
-		Long: "Mounts a directory at /workspaces/<name>, writable unless --ro is given, or a single file, always read-only. A program that\n" +
-			"replaces the file on the host, as many editors do, leaves the session with the old one: unmount it and mount it again.",
+		Use: "mount [--ro|--rw] [--as name] <dir|file>", Short: "Mount a host directory, or one file, into the running session at /workspaces/<name>, or change how it is mounted", Args: cobra.ExactArgs(1),
+		Long: "Mounts a directory at /workspaces/<name>, writable unless --ro is given, or a single file, always read-only.\n\n" +
+			"For a directory that is mounted already, --ro or --rw changes the mount; without them it stays as it is. It becomes\n" +
+			"read-only only when no program in the sandbox uses it. A program that replaces a mounted file on the host, as many\n" +
+			"editors do, leaves the session with the old one: mount it again to get the new one.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			base, id, err := target(cmd, d, nil)
 			if err != nil {
 				return err
 			}
-			src, err := filepath.Abs(args[0])
+			st, err := daemon.Query(base, id)
+			if err != nil {
+				return err
+			}
+			src, err := filepath.Abs(keeper.OnMachine(st.Mounts, args[0]))
 			if err != nil {
 				return err
 			}
@@ -771,63 +781,101 @@ func mountCmd(d deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if fi, err := os.Stat(src); err == nil && !fi.IsDir() {
-				if rw {
-					return errors.New("a single file is mounted read-only; mount its directory to write to it")
-				}
-				ro = true
+			if fi, err := os.Stat(src); err == nil && !fi.IsDir() && rw {
+				return errors.New("a single file is mounted read-only; mount its directory to write to it")
 			}
-			mi, err := addMount(cmd, p, base, id, config.Mount{Path: src, RO: ro, As: as}, "")
+			ask := daemon.MountAsk{Src: src, As: as}
+			if ro {
+				ask.Mode = "ro"
+			} else if rw {
+				ask.Mode = "rw"
+			}
+			mi, err := daemon.LookMount(base, id, ask)
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "mounted %s at %s (%s) in session %s\n", mi.Src, mi.Path, mi.Mode, id)
-			return changed(cmd, d, base, id, nil, func(s *config.Saved, others config.Grants) {
-				saveMount(s, others, config.Mount{Path: mi.Src, RO: ro, As: as}, true)
-			})
+			w := cmd.OutOrStdout()
+			if mi.Already {
+				fmt.Fprintf(w, "%s is mounted at %s (%s) already in session %s\n", mi.Src, mi.Path, mi.Mode, id)
+			} else {
+				ask.Mode, ask.Was = mi.Mode, mi.Was
+				if mi, err = addMount(cmd, p, base, id, ask); err != nil {
+					return err
+				}
+				switch {
+				case mi.Was == "":
+					fmt.Fprintf(w, "mounted %s at %s (%s) in session %s\n", mi.Src, mi.Path, mi.Mode, id)
+				case mi.Was == mi.Mode:
+					fmt.Fprintf(w, "%s shows the present %s now (%s) in session %s\n", mi.Path, mi.Src, mi.Mode, id)
+				default:
+					fmt.Fprintf(w, "%s is %s now in session %s (%s)\n", mi.Path, map[string]string{"ro": "read-only", "rw": "writable"}[mi.Mode], id, mi.Src)
+				}
+			}
+			var late, refused error
+			if mi.Late != "" {
+				late = fmt.Errorf("%s began to use %s while it was changed and can still write to it: end it", printable(mi.Late), mi.Path)
+			}
+			if save, _ := cmd.Flags().GetBool("save"); save && mi.Path == rootOf(st.Workdir) {
+				cmd.Flags().Set("save", "false")
+				refused = errors.New("the change holds for this session, but no setting says how the session's own directory is mounted: start with or without --ro")
+			}
+			m := config.Mount{Path: mi.Src, RO: mi.Mode == "ro", As: as}
+			if n := filepath.Base(mi.Path); as == "" && n != mounts.NameFor(mi.Src) {
+				m.As = n
+			}
+			return errors.Join(late, refused, changed(cmd, d, base, id, nil, func(s *config.Saved, others config.Grants) { saveMount(s, others, m, true) }))
 		},
 	}
 	cmd.Flags().BoolVar(&ro, "ro", false, "mount read-only")
-	cmd.Flags().BoolVar(&rw, "rw", false, "mount writable (the default for a directory)")
+	cmd.Flags().BoolVar(&rw, "rw", false, "mount writable (the default for a new directory)")
 	cmd.MarkFlagsMutuallyExclusive("ro", "rw")
 	cmd.Flags().StringVar(&as, "as", "", "name under /workspaces (default: the name of the directory or file)")
 	return withSave(cmd)
 }
 
-// addMount adds a directory to a running session, with a record for review, a snapshot and held folders of its own. same is
-// for one that the user was shown, see daemon.AddShown.
-func addMount(cmd *cobra.Command, p config.Paths, base, id string, m config.Mount, same string, more ...func(name string, h *daemon.Hold)) (daemon.MountInfo, error) {
-	fi, err := os.Stat(m.Path)
+// rootOf is where the sandbox has the session's own directory.
+func rootOf(workdir string) string { return "/workspaces/" + mounts.NameFor(workdir) }
+
+// addMount adds a directory to a running session or changes its mount to a mode that a names. One that becomes writable gets a
+// record for review, a snapshot and held folders of its own.
+func addMount(cmd *cobra.Command, p config.Paths, base, id string, a daemon.MountAsk, more ...func(name string, h *daemon.Hold)) (daemon.MountInfo, error) {
+	fi, err := os.Stat(a.Src)
 	if err != nil {
 		return daemon.MountInfo{}, err
 	}
-	m.RO = m.RO || !fi.IsDir()
-	var hold daemon.Hold
-	if !m.RO {
+	if !fi.IsDir() {
+		a.Mode = "ro"
+	}
+	if a.Mode != "ro" {
 		st, err := daemon.Query(base, id)
 		if err != nil {
 			return daemon.MountInfo{}, err
 		}
 		egress := config.EgressConfig{Level: st.Egress.Level, Allow: st.Egress.Allow}
 		files := guardFiles(p, st.Workdir)
-		if note := recordProject(p, m.Path, files, egress, false, func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), s) }); note != "" {
+		if note := recordProject(p, a.Src, files, egress, false, func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), s) }); note != "" {
 			fmt.Fprintln(cmd.ErrOrStderr(), "review:", review.Printable(note))
 		}
-		saveSnapshot(p, m.Path, snapshotSettings(p, m.Path), func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), printable(s)) })
+		saveSnapshot(p, a.Src, snapshotSettings(p, a.Src), func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), printable(s)) })
 		var notes []string
-		hold, notes = holdFolders(p, m.Path, files)
+		a.Hold, notes = holdFolders(p, a.Src, files)
 		for _, n := range notes {
 			fmt.Fprintln(cmd.ErrOrStderr(), "warning:", printable(n))
 		}
 	}
 	for _, f := range more {
-		f(cmp.Or(m.As, mounts.NameFor(m.Path)), &hold)
+		f(cmp.Or(a.As, mounts.NameFor(a.Src)), &a.Hold)
 	}
-	mi, err := daemon.AddShown(base, id, m.Path, m.As, m.RO, same, hold)
+	mi, err := daemon.Mount(base, id, a)
 	for _, n := range mi.Notes {
 		fmt.Fprintln(cmd.ErrOrStderr(), "warning:", printable(n))
 	}
 	return mi, err
+}
+
+// asked is m as a new mount.
+func asked(m config.Mount) daemon.MountAsk {
+	return daemon.MountAsk{Src: m.Path, As: m.As, Mode: map[bool]string{true: "ro", false: "rw"}[m.RO]}
 }
 
 func unmountCmd(d deps) *cobra.Command {
@@ -962,6 +1010,12 @@ func writeCmd(d deps, allow bool) *cobra.Command {
 		}
 		p := printable(c.Path)
 		switch {
+		case c.Already && allow:
+			fmt.Fprintf(w, "%s is writable already in session %s\n", p, id)
+		case c.Already && c.Held:
+			fmt.Fprintf(w, "%s is held already in session %s\n", p, id)
+		case c.Already:
+			fmt.Fprintf(w, "%s is read-only already in session %s\n", p, id)
 		case !allow && c.Held:
 			fmt.Fprintf(w, "%s is held in session %s: what is written there stays in the sandbox\n", p, id)
 		case !allow:
@@ -987,8 +1041,18 @@ func writeCmd(d deps, allow bool) *cobra.Command {
 			cmd.Flags().Set("save", "false") // it is still listed at the end
 			refused = fmt.Errorf("the change holds for this session, but only paths in the session's own directory can be saved, and %s is not", p)
 		}
-		added := !allow && !slices.Contains(before.Guard.Opened, c.Path)
+		if allow && c.Already && !slices.Contains(before.Guard.Opened, c.Path) {
+			if save, _ := cmd.Flags().GetBool("save"); save {
+				cmd.Flags().Set("save", "false")
+				fmt.Fprintln(w, "nothing was saved: no setting guards it")
+			}
+		}
+		added := !allow && !c.Already && !slices.Contains(before.Guard.Opened, c.Path)
 		return errors.Join(refused, changed(cmd, d, base, id, func(now *changes) {
+			if !allow && c.Already {
+				added = slices.Contains(now.End.Guard, c.Path) // the user guarded it before, in this session
+				return
+			}
 			now.End.Guard = without(now.End.Guard, []string{c.Path})
 			if added || !allow && !c.Held && len(rel) == 0 { // in a directory that was added, no setting says it
 				now.End.Guard = append(now.End.Guard, c.Path)
@@ -1041,7 +1105,11 @@ func denyCmd(d deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "closed %s; open ports: %s\n", portList(r.Changed), orNone(intsToStrings(r.Open)))
+			if len(r.Changed) == 0 {
+				fmt.Fprintf(cmd.OutOrStdout(), "%s is not open; open ports: %s\n", args[0], orNone(intsToStrings(r.Open)))
+			} else {
+				fmt.Fprintf(cmd.OutOrStdout(), "closed %s; open ports: %s\n", portList(r.Changed), orNone(intsToStrings(r.Open)))
+			}
 			return changed(cmd, d, base, id, nil, savesPorts(args[0], false))
 		},
 	}))
@@ -1058,7 +1126,7 @@ func egressChangeCmd(d deps, verb string) *cobra.Command {
 	c := &cobra.Command{
 		Use: "egress [level|provider|host:NAME|cidr:RANGE]...", Short: short, Args: cobra.ArbitraryArgs,
 		Long: "Changes the network policy of a running session, without a restart. A level is tool, safe, internet or lan:\n" +
-			"`allow egress LEVEL` raises the level; `deny egress LEVEL` lowers it to the level below LEVEL (`deny egress lan`\n" +
+			"`allow egress LEVEL` sets the level; `deny egress LEVEL` lowers it to the level below LEVEL (`deny egress lan`\n" +
 			"returns to internet). `host:NAME` and `cidr:RANGE` add an allow entry (or a deny entry with deny); a provider name\n" +
 			"(`isolait egress providers`) adds each host of its set. Changes are\n" +
 			"logged with the session and shown by `isolait status`.",
@@ -1082,7 +1150,19 @@ func egressChangeCmd(d deps, verb string) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			set := func(arg string) (daemon.EgressStatus, error) {
+				st, err := daemon.EgressFor(base, id, verb, arg, limit)
+				if err != nil || verb != "allow" || limit != 0 || !strings.Contains(arg, ":") {
+					return st, err
+				}
+				return daemon.EgressChange(base, id, "undeny", arg) // only what is typed here takes back a denial, once it was accepted
+			}
 			w := cmd.OutOrStdout()
+			stays := func(entry string, st daemon.EgressStatus) {
+				if by := netd.DeniedBy(st.Deny, entry); verb == "allow" && by != "" {
+					fmt.Fprintf(w, "warning: %s stays closed in this session: %s is denied, and a denial wins over every allow\n", entry, by)
+				}
+			}
 			var saves []func(s *config.Saved, others config.Grants)
 			defer func() { // what was done before an error counts too
 				if len(saves) == 0 {
@@ -1101,9 +1181,10 @@ func egressChangeCmd(d deps, verb string) *cobra.Command {
 				if pr, ok := cat.Lookup(a); ok { // a provider name: one host entry per host of the set
 					var st daemon.EgressStatus
 					for _, h := range pr.Hosts {
-						if st, err = daemon.EgressFor(base, id, verb, "host:"+h.Text, limit); err != nil {
+						if st, err = set("host:" + h.Text); err != nil {
 							return err
 						}
+						stays(h.Text, st)
 					}
 					saves = append(saves, func(s *config.Saved, others config.Grants) {
 						was := slices.Contains(s.EgressProviders, a)
@@ -1129,7 +1210,7 @@ func egressChangeCmd(d deps, verb string) *cobra.Command {
 					}
 					continue
 				}
-				st, err := daemon.EgressFor(base, id, verb, a, limit)
+				st, err := set(a)
 				if err != nil {
 					return err
 				}
@@ -1154,8 +1235,8 @@ func egressChangeCmd(d deps, verb string) *cobra.Command {
 						sayLimits(w, base, id, "egress", a)
 					}
 				}
-				if _, entry, _ := strings.Cut(a, ":"); verb == "allow" && slices.Contains(st.Deny, entry) {
-					fmt.Fprintf(w, "warning: %s stays closed in this session: it was denied, and a denial wins over every allow\n", entry)
+				if _, entry, ok := strings.Cut(a, ":"); ok {
+					stays(entry, st)
 				}
 				if r, err := netd.ParseRule(strings.TrimPrefix(a, "cidr:")); verb == "allow" && err == nil {
 					if n := r.AllowNote(netd.HostAddresses()); n != "" {

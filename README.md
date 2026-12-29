@@ -357,7 +357,7 @@ the change for later sessions.
 A request for a network level always ends by itself, after 15 minutes when the agent does not say how long; the question shows the
 time. The agent can also ask for a port, hosts, a held folder or a tool with `--for`, but not for a mount.
 
-**For the first 5 seconds the question ignores every key**, and what you type goes nowhere. Then `n`, `1` or Escape denies and `y`
+**For the first 5 seconds (`answer_delay` in the global config, `1s` to `30s`) the question ignores every key**, and what you type goes nowhere. Then `n`, `1` or Escape denies and `y`
 or `2` allows, when nothing else is typed for half a second before and after it. The arrow keys with Enter work too, and so does a click on a
 button, under the same rules, so a double click does nothing. Without
 an attached terminal, `isolait approve request` shows the question in another one (`--no` denies).
@@ -390,12 +390,14 @@ nothing. And an agent that was misled can still persuade you, so look at the nam
 
 ### Mounting more directories
 
-While a session runs you can add and remove directories without restarting the agent. Run these from a shell,
+While a session runs you can add, change and remove directories without restarting the agent. A command says what should hold
+from now on, so you can give it again with another mode, and what holds already is no error. Run these from a shell,
 or type them in the leader prompt:
 
 ```sh
 isolait mount ../shared-lib              # at /workspaces/shared-lib, read-write
 isolait mount --ro --as docs ~/notes     # at /workspaces/docs, read-only
+isolait mount --rw ~/notes               # the same mount, writable now; --ro changes it back
 isolait mount ~/Downloads/spec.pdf       # a single file, always read-only
 isolait unmount docs                     # refuses while a process uses it
 isolait unmount --force docs             # detach anyway
@@ -403,8 +405,12 @@ isolait unmount --force docs             # detach anyway
 
 `isolait status` lists every mount. The agent sees a new mount immediately; a read-only mount is never visible
 as writable, and every mount is `nosuid` and `nodev`. Names follow the directory's name unless you pass `--as`,
-and a name that is taken is an error. A program that replaces a mounted file on the host, as many editors do, leaves the session
-with the old one: unmount it and mount it again.
+and a name that belongs to another directory is an error. A program that replaces a mounted file on the host, as many editors do,
+leaves the session with the old one: mount it again.
+
+A change to read-only fails while a program in the sandbox uses the directory, because it could go on writing; the message names
+the program. For the starting directory that is usually the agent itself. After a change to writable, a program that is in the
+directory has to enter it again (`cd`). Changing a mount needs Linux 6.5; on an older kernel unmount it first.
 
 What is refused: the filesystem root, your home directory and every directory that contains it (but not
 directories inside it), and isolait's own config, state and runtime directories and anything inside them or
@@ -735,9 +741,12 @@ unless the global config names that entry in `egress_allow_wildcards_ok`.
 $ isolait allow egress host:registry.npmjs.org     # open a name now
 $ isolait deny egress host:example.com             # close it; a connection open through it ends
 $ isolait allow egress cidr:203.0.113.0/24         # an address range
-$ isolait allow egress safe                        # raise the level
+$ isolait allow egress safe                        # set the level, wider or narrower
 $ isolait deny egress lan                          # lower it to the level below lan (internet)
 ```
+
+`allow egress host:NAME` also takes back your own `deny` of that name in this session. A denial from your settings, or a wider
+one such as `*.example.com`, still wins, and the command names it.
 
 A change applies to the next connection and the next DNS answer. A narrowing also closes the open connections the new
 policy no longer permits. Each change is logged with the session, and `isolait status` lists the current policy and the

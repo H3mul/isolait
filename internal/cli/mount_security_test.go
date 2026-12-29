@@ -40,7 +40,7 @@ func TestMountAndUnmountCommands(t *testing.T) {
 	p.exitCode()
 
 	// errors reach the user as text and a failing status
-	if out, err := e.plain("--sid", sid, "mount", "--as", "docs", lib); err == nil || !strings.Contains(out, "already exists") {
+	if out, err := e.plain("--sid", sid, "mount", "--as", "docs", e.proj); err == nil || !strings.Contains(out, "already exists") {
 		t.Errorf("collision: %v\n%s", err, out)
 	}
 	if out, err := e.plain("--sid", sid, "unmount", "nothing"); err == nil || !strings.Contains(out, "no mount named") {

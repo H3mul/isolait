@@ -1,6 +1,7 @@
 package keeper
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"fmt"
@@ -49,8 +50,9 @@ func (m *machine) ask(ctx context.Context, q attach.Question) answer {
 // this is the check on this side.
 func (k *Keeper) shown(ctx context.Context, q attach.Question) answer {
 	start := k.h.now()
+	q.Guard = cmp.Or(k.delay, attach.AskGuard)
 	a := k.h.ask(ctx, q)
-	if a == yes && k.h.now().Sub(start) < attach.AskGuard {
+	if a == yes && k.h.now().Sub(start) < q.Guard {
 		<-ctx.Done()
 		return unanswered
 	}

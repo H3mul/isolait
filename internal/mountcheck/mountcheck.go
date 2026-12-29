@@ -19,6 +19,7 @@ import (
 
 // Mount is one line of /proc/<pid>/mountinfo.
 type Mount struct {
+	ID     uint64
 	Dev    string // major:minor of the underlying filesystem
 	Root   string // path of the mount's root within that filesystem
 	Point  string // mount point, relative to the reading process's root
@@ -43,7 +44,8 @@ func Parse(r io.Reader) ([]Mount, error) {
 		if sep < 6 || len(f) < sep+2 {
 			return nil, fmt.Errorf("mountinfo: malformed line %q", sc.Text())
 		}
-		m := Mount{Dev: f[2], Root: unescape(f[3]), Point: unescape(f[4]), FSType: f[sep+1], Opts: map[string]bool{}}
+		id, _ := strconv.ParseUint(f[0], 10, 64)
+		m := Mount{ID: id, Dev: f[2], Root: unescape(f[3]), Point: unescape(f[4]), FSType: f[sep+1], Opts: map[string]bool{}}
 		for _, o := range strings.Split(f[5], ",") {
 			m.Opts[o] = true
 		}

@@ -38,7 +38,8 @@ what would change, not why: say that in the chat before. Send one request at a t
   isolait request write dist                  let a held folder out. The files that you wrote in it are copied to the
                                               user's disk at once and stay there; the question shows how many
   isolait request mount ~/dev/shared-lib      a file or folder of the user's machine, to read; prints where it is in here
-  isolait request mount --rw ~/dev/shared-lib  a folder, to write too; what you write there stays
+  isolait request mount --rw ~/dev/shared-lib  a folder, to write too; what you write there stays;
+                                              also for one that is mounted read-only: /workspaces/NAME
   isolait request tool gh                     a program of the user that needs a login
 
 Everything else ends with the session, and comes back when the user resumes it.

@@ -39,7 +39,9 @@ func egressSession(t *testing.T, base string, st daemon.EgressStatus) (id string
 			return status, nil
 		case "egress":
 			mu.Lock()
-			seen = append(seen, r.Args)
+			if r.Args[0] != "undeny" { // before each entry that is typed: TestDenialIsTakenBackByTheUserOnly
+				seen = append(seen, r.Args)
+			}
 			mu.Unlock()
 			return st, nil
 		}

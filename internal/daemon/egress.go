@@ -41,9 +41,10 @@ func newEgressStatus(e config.EgressConfig) EgressStatus {
 		Allow: append([]string{}, e.Allow...), Deny: append([]string{}, e.Deny...)}
 }
 
-// changeEgress applies one `allow egress` or `deny egress` argument to the running engine. A level raises the policy with
-// allow and lowers it with deny (one level below the one named); host:NAME and cidr:RANGE add an allow or deny entry. The
-// engine validates every value. The new status is recorded only once the engine has accepted the change. The caller
+// changeEgress applies one `allow egress` or `deny egress` argument to the running engine. A level becomes the policy with
+// allow, and deny lowers it (one level below the one named); host:NAME and cidr:RANGE add an allow or deny entry. The
+// engine validates every value. An allow does not take back a denial, since a tool or a request of the agent can cause it;
+// undeny does, of what was denied in this session, and only the typed command sends it. The new status is recorded only once the engine has accepted the change. The caller
 // holds the session's lock.
 func (s *sessionState) changeEgress(send func(line string) (string, error), id, verb, arg string) (EgressStatus, error) {
 	cur, err := netd.ParseLevel(s.egress.Level)
@@ -78,14 +79,18 @@ func (s *sessionState) changeEgress(send func(line string) (string, error), id, 
 		}
 		cmd, what = "egress-allow "+entry, "allow "+arg
 		next.Allow, next.Lent = append(next.Allow, entry), append(next.Lent, entry)
+	case verb == "undeny" && strings.HasPrefix(arg, "host:") || verb == "undeny" && strings.HasPrefix(arg, "cidr:"): // typed by the user
+		entry := ruleText(arg[strings.IndexByte(arg, ':')+1:])
+		if !slices.Contains(s.denied, entry) {
+			return s.egress, nil
+		}
+		cmd, what = "egress-undeny "+entry, "take back the denial of "+arg
+		next.Deny = slices.DeleteFunc(next.Deny, func(a string) bool { return ruleText(a) == entry })
 	case verb != "allow" && verb != "deny":
 		return s.egress, fmt.Errorf("unknown egress change %q", verb)
 	case isLevelName(arg):
 		want, _ := netd.ParseLevel(arg)
 		if verb == "allow" {
-			if want.Rank() < cur.Rank() {
-				return s.egress, fmt.Errorf("allow egress raises the level, and the level is %s already wider than %s; use deny egress to narrow it", cur, want)
-			}
 			if want == cur {
 				return s.egress, nil
 			}
@@ -111,8 +116,10 @@ func (s *sessionState) changeEgress(send func(line string) (string, error), id, 
 				cmd = ""
 			}
 		} else {
-			cmd = "egress-deny " + entry
-			next.Deny = appendUnique(next.Deny, entry)
+			if !slices.Contains(ruleTexts(next.Deny), ruleText(entry)) {
+				cmd = "egress-deny " + entry
+				next.Deny = append(next.Deny, entry)
+			}
 		}
 		what = verb + " " + arg
 	default:
@@ -123,13 +130,34 @@ func (s *sessionState) changeEgress(send func(line string) (string, error), id, 
 			return s.egress, err
 		}
 	}
+	switch {
+	case verb == "undeny":
+		s.denied = without(s.denied, ruleText(arg[strings.IndexByte(arg, ':')+1:]))
+	case verb == "deny" && cmd != "" && !isLevelName(arg):
+		s.denied = append(s.denied, ruleText(arg[strings.IndexByte(arg, ':')+1:]))
+	}
 	next.note(time.Now(), verb+" egress", arg)
-	if verb == "deny" || isLevelName(arg) {
+	if verb == "deny" || verb == "undeny" || isLevelName(arg) {
 		next.Edits++
 	}
 	s.egress = next
 	fmt.Fprintf(os.Stderr, "egress: session %s: %s: now %s, %d allowed, %d denied\n", id, what, s.egress.Level, len(s.egress.Allow), len(s.egress.Deny))
 	return s.egress, nil
+}
+
+// ruleText is an entry as the engine writes it: two spellings of one host are one rule.
+func ruleText(entry string) string {
+	if r, err := netd.ParseRule(entry); err == nil {
+		return r.Text
+	}
+	return entry
+}
+
+func ruleTexts(entries []string) (out []string) {
+	for _, e := range entries {
+		out = append(out, ruleText(e))
+	}
+	return out
 }
 
 func isLevelName(s string) bool {

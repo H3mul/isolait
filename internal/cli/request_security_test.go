@@ -192,7 +192,7 @@ func TestRequestsInARealSession(t *testing.T) {
 	answered("isolait mount --ro '"+lib+"/'", allowKey)
 	ends(p, 0, "granted: it is /workspaces/my-lib now", "in-the-lib", "read-only")
 	quick(0, "isolait request mount ~/dev/link/a.txt", "granted already: it is /workspaces/my-lib/a.txt")
-	quick(1, "isolait request mount ~/dev/link --rw", "read-only")
+	quick(1, "isolait whoami check path /workspaces/my-lib/a.txt", "isolait request mount --rw /workspaces/my-lib")
 	if out, err := e.plain("unmount", "--sid", sid, "my-lib"); err != nil {
 		t.Fatal(err, out)
 	}

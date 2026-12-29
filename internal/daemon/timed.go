@@ -41,6 +41,11 @@ func (l *limits) drop(kind, target string) {
 	})
 }
 
+// dropIn forgets the limits of paths in the mount dst, which has gone or is another one now.
+func (l *limits) dropIn(dst string) {
+	l.on = slices.DeleteFunc(l.on, func(t agentenv.Timed) bool { return t.Kind == "write" && strings.HasPrefix(t.Target, dst+"/") })
+}
+
 // wallClock is without the clock that stands still while the machine sleeps.
 func wallClock() time.Time { return time.Now().Round(0) }
 
@@ -125,6 +130,14 @@ func (s *sessionState) egressFor(send func(string) (string, error), id, verb, ar
 				return s.egress, err
 			}
 			s.limits.drop(kind, target)
+		}
+	}
+	if verb == "allow" && d > 0 {
+		cur, _ := netd.ParseLevel(level)
+		if want, err := netd.ParseLevel(arg); err == nil && want.Rank() < cur.Rank() {
+			return s.egress, fmt.Errorf("the level is %s, wider than %s, and --for only opens something for a time; without it the level becomes %s", cur, want, want)
+		} else if kind == "host" && slices.Contains(ruleTexts(s.egress.Deny), ruleText(target)) {
+			return s.egress, fmt.Errorf("%s is denied, and --for would not bring the denial back at its end; allow it without --for", target)
 		}
 	}
 	if verb == "allow" && kind == "host" && d > 0 && slices.Contains(s.egress.Lent, target) { // it stays lent to the tool
@@ -228,16 +241,16 @@ func (s *sessionState) openWriteFor(hm *hotMounts, p, agreed string, force bool,
 		switch t := s.limits.at("write", dst); {
 		case t != nil && d == 0:
 			s.limits.drop("write", dst)
-			return WriteChange{Path: dst, Held: held}, nil
+			return WriteChange{Path: dst, Held: held, Already: true}, nil
 		case t != nil:
 			s.limits.set(agentenv.Timed{Kind: "write", Target: dst, Until: wallClock().Add(d)})
 			return WriteChange{Path: dst, Held: held}, nil
 		case d > 0: // open without a limit, and stays so
-			return WriteChange{Path: dst, Held: held}, nil
+			return WriteChange{Path: dst, Held: held, Already: true}, nil
 		}
 	}
 	c, err := hm.OpenWrite(p, agreed, force)
-	if err == nil && c.Ask == nil && d > 0 {
+	if err == nil && c.Ask == nil && !c.Already && d > 0 {
 		s.limits.set(agentenv.Timed{Kind: "write", Target: c.Path, Until: wallClock().Add(d)})
 	}
 	return c, err

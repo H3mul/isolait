@@ -56,7 +56,9 @@ type Result struct {
 	tiers   []tier        // the layers, lowest precedence first (see Result.Egress)
 	catalog *netd.Catalog // the provider table in force
 
-	globalDir string
+	globalDir   string
+	answerDelay *string // as the global config has it
+
 	toolFiles map[string]SecretToolLayer // the definitions in ToolsDir
 	toolBad   map[string]string          // why a file there cannot be used: its tool is left out
 }
@@ -90,7 +92,7 @@ func load(p Paths, workdir string, flags Layer, tr *trust.Store, saved *Saved) (
 		if err != nil {
 			return Result{}, err
 		}
-		global = &l
+		global, res.answerDelay = &l, l.AnswerDelay
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Result{}, err
 	}
@@ -157,7 +159,7 @@ func load(p Paths, workdir string, flags Layer, tr *trust.Store, saved *Saved) (
 	}
 	var warn, more []string
 	res.globalDir = p.GlobalDir
-	res.toolFiles, res.toolBad, warn = readToolFiles(p.GlobalDir)
+	res.toolFiles, res.toolBad, warn = readToolFiles(p.GlobalDir, res.answerDelay)
 	_, _, _, more, _ = res.secretTools() // an error is for those who need the tools
 	res.Warnings = append(append(res.Warnings, warn...), more...)
 	return res, nil

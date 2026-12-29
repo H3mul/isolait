@@ -7,6 +7,7 @@
 package mounts
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -92,6 +93,40 @@ func HasIsolaitDir(src string) (bool, error) {
 	return err == nil, err
 }
 
+// beneath is MOVE_MOUNT_BENEATH of Linux 6.5, which x/sys does not have.
+const beneath = 0x200
+
+// swap puts the mount at from, or the detached tree open as fd with an empty from, beneath the one at dst, and takes that
+// one off. At no moment is dst without a mount, and nothing below it has a mount too many afterwards.
+func swap(fd int, from, dst string) error {
+	flags := beneath
+	if from == "" {
+		flags |= unix.MOVE_MOUNT_F_EMPTY_PATH
+	}
+	if err := unix.MoveMount(fd, from, unix.AT_FDCWD, dst, flags); err == unix.EINVAL {
+		return errors.New("this kernel cannot change a mount in its place, for which it needs Linux 6.5; unmount it and mount it again")
+	} else if err != nil {
+		return fmt.Errorf("move_mount beneath %s: %w", dst, err)
+	}
+	return Unmount(dst)
+}
+
+// Keep returns a detached copy of what is mounted at dst, with all its layers, for PutBack. The caller closes it.
+func Keep(dst string) (int, error) {
+	tree, err := unix.OpenTree(unix.AT_FDCWD, dst, unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC|unix.AT_RECURSIVE)
+	if err != nil {
+		return -1, fmt.Errorf("open_tree %s: %w", dst, err)
+	}
+	if err := unix.MountSetattr(tree, "", unix.AT_EMPTY_PATH|unix.AT_RECURSIVE, &unix.MountAttr{Propagation: unix.MS_PRIVATE}); err != nil {
+		unix.Close(tree)
+		return -1, fmt.Errorf("mount_setattr %s: %w", dst, err)
+	}
+	return tree, nil
+}
+
+// PutBack replaces what is mounted at dst with a tree of Keep.
+func PutBack(tree int, dst string) error { return swap(tree, "", dst) }
+
 // Unmount lazily detaches dst and everything mounted below it (a workspace with its .isolait mask stacked
 // on it cannot be removed with a plain umount; see spike 1.9).
 func Unmount(dst string) error { return syscall.Unmount(dst, syscall.MNT_DETACH) }
@@ -103,6 +138,16 @@ func Unmount(dst string) error { return syscall.Unmount(dst, syscall.MNT_DETACH)
 // cannot keep an unguarded directory open. On any failure nothing stays mounted. An existing stage/name is a collision
 // error. A src that is a regular file is mounted as stage/name, read-only.
 func MountWorkspace(stage, name, src string, ro bool, emptyDir string, deny *DenyList, guard Guard, hold ...Hold) (m Mounted, err error) {
+	return mountWorkspace(stage, name, src, ro, emptyDir, deny, guard, hold, false)
+}
+
+// ReplaceWorkspace is MountWorkspace for a stage/name that has a mount, which the new one replaces. On any failure the old one
+// stays.
+func ReplaceWorkspace(stage, name, src string, ro bool, emptyDir string, deny *DenyList, guard Guard, hold ...Hold) (m Mounted, err error) {
+	return mountWorkspace(stage, name, src, ro, emptyDir, deny, guard, hold, true)
+}
+
+func mountWorkspace(stage, name, src string, ro bool, emptyDir string, deny *DenyList, guard Guard, hold []Hold, replace bool) (m Mounted, err error) {
 	if !ValidName(name) {
 		return m, fmt.Errorf("invalid workspace name %q", name)
 	}
@@ -117,7 +162,7 @@ func MountWorkspace(stage, name, src string, ro bool, emptyDir string, deny *Den
 		if !ro {
 			return m, fmt.Errorf("%s is a file, and a single file is mounted read-only", src)
 		}
-		return m, mountFile(stage, name, src, fd, deny)
+		return m, mountFile(stage, name, src, fd, deny, replace)
 	}
 	if deny != nil {
 		if err := deny.Check(fd); err != nil {
@@ -140,26 +185,30 @@ func MountWorkspace(stage, name, src string, ro bool, emptyDir string, deny *Den
 		return m, err
 	}
 	dst := filepath.Join(stage, name)
-	if err := os.Mkdir(dst, 0o755); err != nil {
-		if os.IsExist(err) {
-			return m, fmt.Errorf("workspace name %q is already in use", name)
+	if !replace {
+		if err := os.Mkdir(dst, 0o755); err != nil {
+			if os.IsExist(err) {
+				return m, fmt.Errorf("workspace name %q is already in use", name)
+			}
+			return m, err
 		}
-		return m, err
+		defer func() {
+			if err != nil {
+				os.Remove(dst)
+			}
+		}()
 	}
 	build, err := os.MkdirTemp(filepath.Dir(stage), "build")
 	if err != nil {
-		os.Remove(dst)
 		return m, err
 	}
 	defer os.Remove(build)
 	if err := attachFD(fd, src, build, ro); err != nil {
-		os.Remove(dst)
 		return m, err
 	}
 	defer func() {
 		if err != nil {
 			Unmount(build)
-			os.Remove(dst)
 		}
 	}()
 	root, err := unix.Open(build, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
@@ -188,6 +237,9 @@ func MountWorkspace(stage, name, src string, ro bool, emptyDir string, deny *Den
 			return m, fmt.Errorf("masking .isolait: %w", err)
 		}
 		m.Layers = append(m.Layers, plan.Entry{Kind: plan.Mask, Src: emptyDir, Dst: ".isolait", RO: true})
+	}
+	if replace {
+		return m, swap(unix.AT_FDCWD, build, dst)
 	}
 	if err := unix.Mount(build, dst, "", unix.MS_MOVE, ""); err != nil {
 		return m, fmt.Errorf("moving %s into place: %w", src, err)

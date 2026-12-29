@@ -75,6 +75,7 @@ type fake struct {
 	hows      []string // what the questions say about how long
 	changes   int
 	asked     []attach.Question
+	looked    func() // runs once, after the next look at the session
 }
 
 type fakeBox struct {
@@ -126,8 +127,13 @@ func (f *fake) secret(config.SecretTool) ([]string, error) {
 }
 func (f *fake) workspaces() (daemon.ToolBase, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.like, nil
+	like, looked := f.like, f.looked
+	f.looked = nil
+	f.mu.Unlock()
+	if looked != nil {
+		looked()
+	}
+	return like, nil
 }
 func (f *fake) open(_ config.SecretTool, env []string, _ daemon.ToolBase) (box, error) {
 	f.mu.Lock()

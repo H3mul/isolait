@@ -126,6 +126,7 @@ func TestKeyPlacement(t *testing.T) {
 		"clipboard":                 {`false`, both}, // true: below
 		"agent_notes":               {`false`, policyOnly},
 		"snapshots_auto_limit":      {`"1G"`, neither},
+		"answer_delay":              {`"2s"`, neither},
 		"egress_tool_providers":     {`{ aider = ["openai"] }`, policyOnly},
 		"allow_userns":              {`true`, policyOnly},
 		"inherit_env":               {`true`, policyOnly},

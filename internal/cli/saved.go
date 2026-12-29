@@ -31,6 +31,7 @@ type opened struct {
 	Mounts      []config.Mount
 	Open, Guard []string
 	Tools       map[string]string
+	RO          bool // the session's own directory
 }
 
 // changes is what isolait keeps about a session outside of it: to list what was not saved when the session has ended, and
@@ -52,7 +53,8 @@ func openedNow(st daemon.Status) opened {
 	o.Open = without(o.Open, timedTargets(st, "write"))
 	o.Ports = slices.DeleteFunc(slices.Clone(o.Ports), func(p int) bool { return slices.Contains(timedTargets(st, "port"), fmt.Sprint(p)) })
 	for _, m := range st.Mounts {
-		if m.Path == "/workspaces/"+mounts.NameFor(st.Workdir) {
+		if m.Path == rootOf(st.Workdir) {
+			o.RO = m.Mode == "ro"
 			continue
 		}
 		c := config.Mount{Path: m.Src, RO: m.Mode == "ro"}
@@ -147,6 +149,9 @@ func noteEnd(p config.Paths, base string, st daemon.Status, note func(c *changes
 	guard := c.End.Guard
 	c.End = openedNow(st)
 	c.End.Guard = guard
+	if c.End.RO && !c.Start.RO { // what was writable in it is not said to be closed: it is again when the directory is writable
+		c.End.Open = append(c.End.Open, without(pathsIn(rootOf(c.Workdir), c.Start.Open), c.End.Open)...)
+	}
 	if note != nil {
 		note(&c)
 	}
@@ -382,6 +387,9 @@ func notSaved(c changes, now config.Grants, own config.Layer, saved config.Saved
 		}
 		add(config.Line("egress", l), remark)
 	}
+	if c.End.RO != c.Start.RO {
+		add(map[bool]string{true: "# the session's directory was made read-only: start with --ro", false: "# the session's directory was made writable: start without --ro"}[c.End.RO], "")
+	}
 	// what was allowed and denied again is as before, where only named hosts are open
 	allowed := without(c.End.Allow, c.Start.Allow)
 	denied := without(c.End.Deny, c.Start.Deny, now.Deny)
@@ -509,6 +517,10 @@ func inProject(workdir string, paths []string) (rel, others []string) {
 	return rel, others
 }
 
+func pathsIn(dir string, paths []string) []string {
+	return slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return !strings.HasPrefix(p, dir+"/") })
+}
+
 func without[T comparable](list []T, drop ...[]T) []T {
 	var out []T
 	for _, x := range list {
@@ -586,6 +598,7 @@ func saveWrite(s *config.Saved, others config.Grants, path string, open, added b
 	mine := slices.Contains(s.GuardFiles, path) && !slices.Contains(others.GuardFiles, path)
 	s.GuardOpen, s.GuardFiles, s.Without.GuardOpen = without(s.GuardOpen, one), without(s.GuardFiles, one), without(s.Without.GuardOpen, one)
 	elsewhere := slices.Contains(others.GuardOpen, path)
+	added = added || !open && mine
 	switch {
 	case open && !mine && !elsewhere:
 		s.GuardOpen = append(s.GuardOpen, path)

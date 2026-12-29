@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -352,7 +353,7 @@ func (s *state) showLocked() {
 	if s.asked == nil || s.over.kind != closed {
 		return
 	}
-	p := &popup{q: *s.asked, since: time.Now(), guard: s.o.AskGuard}
+	p := &popup{q: *s.asked, since: time.Now(), guard: cmp.Or(s.asked.Guard, s.o.AskGuard)}
 	if p.box(s.cols, s.rows, p.since) == nil {
 		s.sendAnswer(attach.AnswerMsg{ID: s.asked.ID, Unshown: true})
 		s.asked = nil
