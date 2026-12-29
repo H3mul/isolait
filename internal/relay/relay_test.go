@@ -105,7 +105,7 @@ func runRelay(t *testing.T, conn net.Conn, mutate func(*Options)) *running {
 	t.Helper()
 	inR, inW := io.Pipe()
 	r := &running{res: make(chan Result, 1), err: make(chan error, 1), inW: inW, out: &syncBuf{}, conn: conn}
-	o := Options{Conn: conn, Hello: attach.HelloMsg{Mode: attach.ModeAgent, Term: "xterm"}, Leader: 0x1c, In: inR, Out: r.out, EscapeWait: 20 * time.Millisecond}
+	o := Options{Titles: true, Conn: conn, Hello: attach.HelloMsg{Mode: attach.ModeAgent, Term: "xterm"}, Leader: 0x1c, In: inR, Out: r.out, EscapeWait: 20 * time.Millisecond}
 	if mutate != nil {
 		mutate(&o)
 	}

@@ -429,6 +429,9 @@ func (t *terminals) serveAgent(c *client, h attach.HelloMsg) {
 		} else if modes.Keys.Has(true) {
 			on += "\x1b[?1049h" + modes.Keys.On(true) + "\x1b[?1049l"
 		}
+		if modes.Title != "" {
+			on += term.SetTitle(modes.Title)
+		}
 		if on += modes.Mouse.On(); on != "" {
 			c.conn.Send(attach.Frame{Type: attach.Data, Payload: []byte(on)})
 		}

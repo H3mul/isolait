@@ -294,7 +294,7 @@ func TestOutputTailKeepsOnlyTheLast2KiB(t *testing.T) {
 }
 
 func TestDetachKeepsAgentRunningAndReattachRestoresModes(t *testing.T) {
-	tm := newTerms(t, `trap 'printf winched' WINCH; printf '\033[?1049h\033[?1003h\033[?1006h'; printf ready; while true; do sleep 0.1; done`)
+	tm := newTerms(t, `trap 'printf winched' WINCH; printf '\033[?1049h\033[?1003h\033[?1006h\033]0;at work\007\033]2;bad\001\007'; printf ready; while true; do sleep 0.1; done`)
 	c := dial(t, tm, agentHello())
 	c.mustSee("ready")
 	c.conn.Send(attach.Frame{Type: attach.Detach})
@@ -304,8 +304,8 @@ func TestDetachKeepsAgentRunningAndReattachRestoresModes(t *testing.T) {
 	if !c2.reply.OK || c2.reply.Restarted {
 		t.Fatalf("reattach to a running agent: %+v", c2.reply)
 	}
-	c2.mustSee("\x1b[?1049h\x1b[?1003h\x1b[?1006h") // the fresh terminal is put back into the alternate screen the agent is in, with its mouse
-	c2.mustSee("winched")                           // and the agent was asked to repaint
+	c2.mustSee("\x1b[?1049h\x1b]2;at work\a\x1b[?1003h\x1b[?1006h") // the fresh terminal is put back into the alternate screen the agent is in, with its title and mouse
+	c2.mustSee("winched")                                           // and the agent was asked to repaint
 	if tm.State() != "attached" {
 		t.Errorf("state %s", tm.State())
 	}

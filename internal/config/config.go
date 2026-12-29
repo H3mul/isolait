@@ -49,6 +49,7 @@ type Layer struct {
 
 	AnswerDelay *string `toml:"answer_delay"` // how long a question ignores keys and clicks (global only)
 
+	AgentStatus   *bool `toml:"agent_status"`   // false: the agent does not set the window title (a workspace config can only say false)
 	Clipboard     *bool `toml:"clipboard"`      // false: nothing in the sandbox sets the clipboard (a workspace config can only say false)
 	AgentRequests *bool `toml:"agent_requests"` // false: the agent cannot ask the user (a workspace config can only say false)
 	AgentNotes    *bool `toml:"agent_notes"`    // false: agents are not told about the sandbox (not in a workspace config)
@@ -111,6 +112,7 @@ type Config struct {
 	Mounts                []Mount
 	Snapshots             string // auto, on or off
 	AnswerDelay           time.Duration
+	AgentStatus           bool   // the agent may set the title of the terminal
 	Clipboard             bool   // programs in the sandbox may set the clipboard, never read it
 	AgentRequests         bool   // the agent may ask the user for a port, a host name or a held folder
 	AgentNotes            bool   // tell Claude Code and OpenCode how the sandbox answers
@@ -142,7 +144,7 @@ type ProviderUse struct {
 // Defaults returns the built-in configuration. Memory and CPU stay unset: a default cap would kill
 // legitimate builds, so it is the user's decision.
 func Defaults() Config {
-	return Config{Leader: `ctrl-\`, Limits: Limits{Pids: 4096}, Hints: true, AnswerDelay: defaultAnswerDelay, AgentRequests: true, Clipboard: true, AgentNotes: true, Snapshots: "auto", SnapshotsAutoLimit: "2G", Egress: EgressConfig{Level: string(netd.DefaultLevel)}}
+	return Config{Leader: `ctrl-\`, Limits: Limits{Pids: 4096}, Hints: true, AnswerDelay: defaultAnswerDelay, AgentRequests: true, AgentStatus: true, Clipboard: true, AgentNotes: true, Snapshots: "auto", SnapshotsAutoLimit: "2G", Egress: EgressConfig{Level: string(netd.DefaultLevel)}}
 }
 
 // Resolve applies layers in order (lowest precedence first) on top of the defaults: a set scalar replaces
@@ -167,6 +169,9 @@ func Resolve(layers ...Layer) Config {
 		}
 		if l.AnswerDelay != nil {
 			c.AnswerDelay, _ = time.ParseDuration(*l.AnswerDelay) // validated with the file
+		}
+		if l.AgentStatus != nil {
+			c.AgentStatus = *l.AgentStatus
 		}
 		if l.Clipboard != nil {
 			c.Clipboard = *l.Clipboard

@@ -56,14 +56,19 @@ id, says `no sessions running` and succeeds when there are none, and fails only 
 
 ## Terminal safety
 
-Agent output is filtered before it reaches your terminal. Window and icon title changes,
-colour and other terminal queries (every OSC except hyperlinks), device control strings (DCS, such as sixel),
+Agent output is filtered before it reaches your terminal. Icon titles, notifications,
+colour and other terminal queries (every OSC except hyperlinks and the two below), device control strings (DCS, such as sixel),
 application and privacy strings (APC, PM, SOS), window manipulation and its reports (`CSI ... t`) and the
 answerback request are dropped; colours, cursor movement, hyperlinks and the alternate screen pass unchanged.
 Text for the clipboard (OSC 52) passes when it is plain text of at most 100 KB and you pressed a key or used the mouse in the session
 in the last 2 seconds; answers of the terminal and keys for a question do not count. isolait writes the sequence anew. The query that
 reads the clipboard never passes. While you type, an agent can still replace what you copied elsewhere, so look at a command before
 you paste it into a shell. In tmux this needs `set-clipboard on`.
+
+A window title (OSC 0 and 2) passes as plain text of at most 200 characters, unless `agent_status = false`. isolait writes the sequence
+anew, without invisible characters and those that change the text direction, and drops a title with a control character. What makes a
+terminal type its title into the session never passes. The daemon keeps the last title for the next attach. The terminal is asked to
+keep its own title (`CSI 22;2 t`) and to take it back at the end (`CSI 23;2 t`); one that cannot is left with an empty title.
 
 The key encoding that an agent switches on (kitty keyboard protocol, `modifyOtherKeys`) is undone when you detach and set again when
 you attach.

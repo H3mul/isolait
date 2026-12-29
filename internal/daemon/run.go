@@ -74,7 +74,7 @@ func (s *sessionState) status() Status {
 	st := Status{ID: s.spec.ID, State: s.state(), Profile: s.spec.Profile, ProfileSource: s.spec.ProfileSource, Ephemeral: s.spec.Ephemeral, PID: os.Getpid(), Started: s.spec.Started, Workdir: s.spec.Workdir,
 		Roots: s.bins.Roots, Ports: []int{}, EnvNames: s.envNames, Warnings: append(append([]string{}, s.bins.Warnings...), s.seedWarn...), Links: s.links}
 	st.Network, st.Tools, st.Requests = s.net(), keeper.Tools, keeper.Requests
-	st.RequestsWanted, st.NoClipboard, st.AnswerDelay = s.spec.Requests, s.spec.NoClipboard, s.spec.AnswerDelay
+	st.RequestsWanted, st.NoClipboard, st.NoTitles, st.AnswerDelay = s.spec.Requests, s.spec.NoClipboard, s.spec.NoTitles, s.spec.AnswerDelay
 	st.Guard = s.guard()
 	st.Egress = s.egress
 	if s.refusals != nil {

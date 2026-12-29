@@ -26,7 +26,7 @@ func TestResolvePrecedenceAndLists(t *testing.T) {
 		Limits:      Limits{Pids: 300},
 		Hints:       true,
 		AnswerDelay: 5 * time.Second,
-		AgentNotes:  true, AgentRequests: true, Clipboard: true,
+		AgentNotes:  true, AgentRequests: true, AgentStatus: true, Clipboard: true,
 		Snapshots: "auto", SnapshotsAutoLimit: "2G",
 		Egress: EgressConfig{Level: "tool"},
 	}

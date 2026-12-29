@@ -42,6 +42,7 @@ type Spec struct {
 	NoAgentNotes       bool          // agent_notes = false: no instructions for agents under /etc
 	Requests           bool          // agent_requests: the agent may ask the user for a port, a host name, a held folder, or a file or folder
 	AnswerDelay        time.Duration // answer_delay: how long a question ignores keys and clicks
+	NoTitles           bool          // agent_status = false: the window title of the agent does not reach the terminal
 	NoClipboard        bool          // clipboard = false: nothing in the sandbox sets the clipboard
 	HostHome           string
 	HostPath           string
@@ -130,6 +131,7 @@ type Status struct {
 	Tools          []ToolStatus     `json:"tools,omitempty"`    // the secret tools that are allowed
 	RequestsWanted bool             `json:"requests_wanted"`    // agent_requests
 	AnswerDelay    time.Duration    `json:"answer_delay"`       // how long a question ignores keys and clicks
+	NoTitles       bool             `json:"no_titles"`          // agent_status = false
 	NoClipboard    bool             `json:"no_clipboard"`       // clipboard = false
 	Requests       string           `json:"requests"`           // whether the agent may ask the user: on, or why not
 	Refusals       []netd.Refusal   `json:"refusals,omitempty"` // the most recent names and addresses the policy refused

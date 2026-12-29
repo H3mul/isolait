@@ -210,6 +210,9 @@ func ParseWorkspace(src string, data []byte) (Layer, error) {
 	if l.AgentRequests != nil && *l.AgentRequests {
 		return Layer{}, fmt.Errorf("%s: key %q: a workspace config can only turn requests off (false); %s", src, "agent_requests", instead)
 	}
+	if l.AgentStatus != nil && *l.AgentStatus {
+		return Layer{}, fmt.Errorf("%s: key %q: a workspace config can only turn it off (false); %s", src, "agent_status", instead)
+	}
 	if l.Clipboard != nil && *l.Clipboard {
 		return Layer{}, fmt.Errorf("%s: key %q: a workspace config can only turn it off (false); %s", src, "clipboard", instead)
 	}
