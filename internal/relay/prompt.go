@@ -414,6 +414,7 @@ func (s *state) showLocked() {
 		}
 		s.sendAnswer(attach.AnswerMsg{ID: s.asked.ID, Unshown: true})
 		s.asked = nil
+		s.showLocked() // what waits behind it
 		return
 	}
 	s.openLocked(question)

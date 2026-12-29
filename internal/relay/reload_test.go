@@ -191,3 +191,23 @@ func TestPasteIsPutInPlace(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// A question of the agent that does not fit does not hide the one behind it.
+func TestFollowUpBehindAQuestionThatDoesNotFit(t *testing.T) {
+	next := make(chan *FollowUp, 1)
+	var r *ttyRelay
+	r = newRelayWith(t, func(o *Options) {
+		o.FollowUp = next
+		o.Prompt = func(string) string {
+			r.d.conn.SendJSON(attach.Ask, attach.Question{ID: "9", Title: "big", Lines: make([]string, 40)})
+			time.Sleep(50 * time.Millisecond)
+			next <- &FollowUp{Question: attach.Question{ID: "trust", Title: "isolait trust y"}, Answer: func(bool, bool) string { return "" }}
+			return "it follows"
+		}
+	})
+	r.type_(leader + ":x\r")
+	if a := r.answer(t); a.ID != "9" || !a.Unshown {
+		t.Errorf("%+v", a)
+	}
+	r.waitLook(t, "the question behind it", func(l []string) bool { return has(l, "isolait trust y") })
+}

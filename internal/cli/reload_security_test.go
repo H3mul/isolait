@@ -140,6 +140,11 @@ func TestReloadAsksForTrust(t *testing.T) {
 		}
 	}
 	off(true, "start")
+	p.type_("rm -rf .isolait; mv .isolait x; (echo '#' > .isolait/config); echo tri\"\"ed\r") // the sandbox cannot take it away
+	p.waitFor("tried")
+	if b, err := os.ReadFile(filepath.Join(e.proj, ".isolait/config")); string(b) != "clipboard = false\n" {
+		t.Errorf("the sandbox changed the config: %q %v", b, err)
+	}
 
 	e.projectConfig("agent_status = false\n")
 	out := e.must("reload-config") // nobody can be asked

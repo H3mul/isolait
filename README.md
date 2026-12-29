@@ -289,6 +289,7 @@ that. The short name stays `isolait`, and `agent_status = false` turns this off.
 path too. The sandbox does not see that file, so isolait copies it to `/isolait/pasted`, which is read-only there, and pastes the path of the copy. It does so
 only when the paste is nothing but the path of a PNG, JPEG, GIF or WebP file of at most 20 MB, never for what you type or for
 a path that a program in the session put on your clipboard. The last 20 copies are kept until the session ends.
+A path that you select on the agent's screen and paste yourself does bring its image, so look at what you copy from there.
 
 This narrows what an agent can do to your terminal; it is a filter, not a terminal
 emulator, and does not claim to eliminate terminal injection. Full list: [docs/sandbox-internals.md](docs/sandbox-internals.md#terminal-safety).
