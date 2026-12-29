@@ -77,15 +77,15 @@ func TestForeignTextMakesNoButton(t *testing.T) {
 	}
 	count("question, too early", p.box(100, 60, time.Unix(0, 0)), 0)
 	count("question", p.box(100, 60, time.Unix(9, 0)), 2)
-	lines, _ := resultLines(evil+"\n"+evil, 100, 60)
-	count("result", lines, 1)
-	count("command", commandLines(plain(evil), 100, 60), 0)
+	_, draw := resultLines(evil+"\n"+evil, 100, 60)
+	count("result", draw(100, 60), 1)
+	count("command", commandLines(plain(evil), dimStyle, 100, 60), 0)
 	count("notice", (&notice{head: evil, lines: []string{evil}}).box(100, 60), 2)
 	count("list", (&list{head: evil, names: []string{"a"}, rows: []Row{{Cells: []string{evil}}}}).box(100, 60), 3)
 	e := newEditor()
 	e.feed([]byte("r"))
 	e.offer([]Suggestion{{Line: "ra", Word: evil, About: evil}, {Line: "rb", Word: evil, About: evil}, {Line: "r" + evil}})
-	lines, _, _ = promptLines(&e, 100, 60)
+	lines, _, _ := promptLines(&e, 100, 60)
 	count("suggestions", lines, 2)
 }
 

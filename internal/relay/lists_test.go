@@ -38,6 +38,12 @@ func TestList(t *testing.T) {
 	if b := strings.Join(l.box(200, 50), ""); strings.Contains(b, "\x1b[2J") || strings.Contains(b, "\u202e") {
 		t.Error("the name of a folder controls the terminal")
 	}
+	// full-width-boxes 1.4
+	deep := "~/dev/a/folder/that/needs/more/than/32/columns/api"
+	wide := &list{names: []string{"session", "folder", "changes"}, rows: []Row{{Cells: []string{"api-1", deep, "port 3000"}}}}
+	if !strings.Contains(shows(t, wide.box(200, 24), 200, 24), deep) || strings.Contains(shows(t, wide.box(60, 24), 60, 24), deep) {
+		t.Error("a folder is cut although there is room, or takes the room of the other columns")
+	}
 	if l.box(20, 24) != nil || l.box(80, 5) != nil {
 		t.Error("drawn where it does not fit")
 	}

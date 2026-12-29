@@ -10,7 +10,6 @@ import (
 
 	"github.com/H3mul/isolait/internal/attach"
 	"github.com/H3mul/isolait/internal/term"
-	"github.com/charmbracelet/x/ansi"
 )
 
 // maxHeld bounds the agent output kept while an overlay is open; beyond it chunks are dropped and the agent is
@@ -29,10 +28,10 @@ const resultWait = 30 * time.Second
 // the agent is asked to repaint. Agent output is held while an overlay is open so it cannot draw over it.
 type overlay struct {
 	kind    kind
-	own     bool     // opened on the alternate screen
-	behind  []string // the agent's screen when the overlay opened; nil: unknown
-	covered int      // rows drawn at the bottom; -1: the whole screen has to be drawn
-	lines   []string // of a result
+	own     bool                          // opened on the alternate screen
+	behind  []string                      // the agent's screen when the overlay opened; nil: unknown
+	covered int                           // rows drawn at the bottom; -1: the whole screen has to be drawn
+	draw    func(cols, rows int) []string // the command that runs, or its result
 	pop     *popup
 	editor  editor
 	held    [][]byte
@@ -111,7 +110,7 @@ func (s *state) redrawLocked() {
 	case prompt:
 		s.drawLocked(promptLines(&s.over.editor, s.cols, s.rows))
 	case busy, result:
-		s.drawLocked(s.over.lines, 0, 0)
+		s.drawLocked(s.over.draw(s.cols, s.rows), 0, 0)
 	case question:
 		if b := s.over.pop.box(s.cols, s.rows, time.Now()); b != nil {
 			s.drawLocked(b, 0, 0)
@@ -261,7 +260,8 @@ func (s *state) boxInput(data []byte, now time.Time) {
 			s.closeLocked()
 		case act == actRun:
 			s.over.kind = busy
-			s.over.lines = commandLines(dimStyle.Render(ansi.Truncate(mark+plain(s.over.editor.text()), max(min(s.cols, 100)-4, 1), "…")), s.cols, s.rows)
+			line := mark + plain(s.over.editor.text())
+			s.over.draw = func(cols, rows int) []string { return commandLines(line, dimStyle, cols, rows) }
 			s.mouseLocked(false)
 			s.filter.ClosePrompt() // keyboard goes back to the agent while the result is showing
 			go s.runPrompt(s.over.editor.text())
@@ -307,8 +307,8 @@ func (s *state) runPrompt(line string) {
 		return
 	}
 	hold := s.o.ResultHold
-	var stay bool
-	if s.over.lines, stay = resultLines(text, s.cols, s.rows); stay {
+	stay, draw := resultLines(text, s.cols, s.rows)
+	if s.over.draw = draw; stay {
 		s.over.kind, hold = result, resultWait
 		s.mouseLocked(true)
 		s.filter.Capture(true)

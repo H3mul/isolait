@@ -35,7 +35,7 @@ func (n *notice) box(cols, rows int) []string {
 	if cols < minCols || rows < minRows {
 		return nil
 	}
-	inner := min(cols, 100) - 4
+	inner := innerCols(cols)
 	var all []string
 	for _, l := range n.lines {
 		all = append(all, strings.Split(ansi.Wrap(plain(l), inner, ""), "\n")...)
@@ -112,11 +112,20 @@ func (l *list) box(cols, rows int) []string {
 	if cols < minCols || rows < minRows {
 		return nil
 	}
-	inner := min(cols, 100) - 4
+	inner := innerCols(cols)
 	width := make([]int, len(l.names))
 	for _, r := range append([]Row{{Cells: l.names}}, l.rows...) {
 		for i, c := range r.Cells {
-			width[i] = min(max(width[i], ansi.StringWidth(plain(c))), 32)
+			width[i] = max(width[i], ansi.StringWidth(plain(c)))
+		}
+	}
+	all := 2 * len(width) // the mark in front, and between the columns
+	for _, w := range width {
+		all += w
+	}
+	if all > inner {
+		for i, w := range width {
+			width[i] = min(w, 32)
 		}
 	}
 	line := func(cells []string) string {
