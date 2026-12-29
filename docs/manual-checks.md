@@ -85,7 +85,7 @@ In a git project with a held folder, start `isolait start claude` (then the same
 tmux.
 
 1. Ask the agent to open port 3000 of your machine. It says why in the chat, and the question appears at the bottom. The agent stays
-   visible above it, and nothing you type in the first 5 seconds has an effect.
+   visible above it, and nothing you type in the first 5 seconds (`answer_delay`) has an effect.
 2. Allow it with `y`. The screen is as before, and the agent says that it can go on. Ask for a host name and press Escape: the agent goes on
    without it and does not ask again.
 3. Make the terminal smaller and larger while a question is open. The box stays at the bottom and stays readable.

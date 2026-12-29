@@ -106,6 +106,9 @@ func TestMountAgainCommands(t *testing.T) {
 	do("2 denied", "deny", "egress", "host:a.example")
 	do("!is denied", "allow", "egress", "host:a.example", "--for", "1m")
 	do("1 denied", "allow", "egress", "host:a.example")
+	do("2 denied", "deny", "egress", "host:*.github.io")
+	do("!anyone can publish", "allow", "egress", "host:*.github.io") // it fails, so the denial stays
+	do("*.github.io", "status")
 	do("settings.example is denied", "allow", "egress", "host:settings.example")
 	do("a.txt is writable already", "allow", "write", "a.txt", "--save")
 	do("nothing was saved", "allow", "write", "a.txt", "--save")

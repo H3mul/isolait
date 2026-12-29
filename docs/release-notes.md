@@ -9,7 +9,8 @@
 - A change to read-only fails while a program uses the directory, because that program could go on writing. The message names it.
 - **The agent can ask to write** to a folder that is mounted read-only: `isolait request mount --rw /workspaces/NAME`.
 - **Behaviour change: what holds already is no error** for `allow write`, `deny write` and `deny port`.
-- **Behaviour change: `allow egress safe` also lowers the level**, and `allow egress host:NAME` takes back your own denial of that name.
+- **Behaviour change: `allow egress safe` also lowers the level**, and `allow egress host:NAME` takes back a denial of that name
+  that you typed in the same session.
 - **Behaviour change: `allow tool NAME` without an option keeps how the tool asks now.** `--ask` goes back to asking.
 - **`answer_delay`** in the global config: how long a question ignores your keys and clicks, `"5s"` unless you change it.
 - Sessions that an older isolait started refuse `isolait mount` from this version. Stop and resume them.
@@ -21,7 +22,7 @@
   request`, the row `requests` in `isolait status`, and a process of isolait on the host in every session where requests are on
   (README, "Requests of the agent").
 - **Behaviour change: questions about tools appear in the terminal, not in a window.** `pinentry` is no longer used. A question
-  ignores every key for its first 5 seconds. `answer` in `tool_rules` must be more than `5s`.
+  ignores every key for its first 5 seconds (`answer_delay`). `answer` in `tool_rules` must be more than that.
 - **The leader prompt covers only the last row**, and the agent stays visible above it. A result of several lines gets a box that
   stays until you press a key.
 

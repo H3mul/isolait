@@ -70,3 +70,17 @@ func TestLeave(t *testing.T) {
 		t.Error("the wrong sandbox was ended")
 	}
 }
+
+// 1.2: what a command read of the session before a mount changed is not used after it.
+func TestNoToolStartsWithAnOldMount(t *testing.T) {
+	k, f, _ := setup(t, config.ToolNoAsk)
+	f.looked = func() {
+		f.mu.Lock()
+		f.like.Workspaces = []daemon.Workspace{{Name: "now-read-only"}}
+		f.mu.Unlock()
+		k.leave()
+	}
+	if r := use(k, "gh", "x"); r.Code != 7 || len(f.opened) != 1 {
+		t.Errorf("%+v, %d sandboxes: one was made with the old mount", r, len(f.opened))
+	}
+}

@@ -768,6 +768,10 @@ M = [
      './internal/keeper', 'TestDelayOfAnswer', False, 60),
     ('M376', 'internal/initshim/shim.go', 'err = os.Chdir("/")', 'err = nil',
      './internal/daemon', 'TestStartDirectoryChangesItsMode|TestMountChangesItsMode', True, 120),
+    ('M377', 'internal/cli/session.go', 'if err != nil || verb != "allow" || limit != 0 ||', 'if verb != "allow" || limit != 0 ||',
+     './internal/cli', 'TestMountAgainCommands', True, 180),
+    ('M378', 'internal/keeper/keeper.go', 'if leaves != k.leaves {', 'if leaves < 0 {',
+     './internal/keeper', 'TestNoToolStartsWithAnOldMount', False, 60),
     ('M335', 'internal/cli/resume.go', 'return nothingStarted(cmd)\n\t\t}\n\t\tif err != nil {', 'return nil\n\t\t}\n\t\tif err != nil {',
      './internal/cli', 'TestResumeBringsBackWhatChanged', True, 180),
 ]

@@ -1151,12 +1151,11 @@ func egressChangeCmd(d deps, verb string) *cobra.Command {
 				return err
 			}
 			set := func(arg string) (daemon.EgressStatus, error) {
-				if verb == "allow" && limit == 0 && strings.Contains(arg, ":") { // only what is typed here takes back a denial
-					if _, err := daemon.EgressChange(base, id, "undeny", arg); err != nil {
-						return daemon.EgressStatus{}, err
-					}
+				st, err := daemon.EgressFor(base, id, verb, arg, limit)
+				if err != nil || verb != "allow" || limit != 0 || !strings.Contains(arg, ":") {
+					return st, err
 				}
-				return daemon.EgressFor(base, id, verb, arg, limit)
+				return daemon.EgressChange(base, id, "undeny", arg) // only what is typed here takes back a denial, once it was accepted
 			}
 			w := cmd.OutOrStdout()
 			stays := func(entry string, st daemon.EgressStatus) {

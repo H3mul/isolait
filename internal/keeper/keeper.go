@@ -117,6 +117,7 @@ type Keeper struct {
 
 	left    map[*running]string // sandboxes that were replaced and still run a command, with the tool
 	closing int                 // sandboxes that are ending
+	leaves  int                 // calls of leave: what was read of the session before one can be out of date
 
 	requests requests
 	off      map[string]bool  // tools that the user turned off in this session
@@ -168,6 +169,7 @@ func (k *Keeper) leave() []string {
 	busy := map[string]bool{}
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	k.leaves++
 	for _, name := range k.left {
 		busy[name] = true
 	}
@@ -622,6 +624,9 @@ func (k *Keeper) question(t *tool, command string) {
 // boxFor returns the tool's sandbox, made now if there is none or the session's directories changed.
 func (k *Keeper) boxFor(t *tool, stop <-chan struct{}) (*running, error) {
 	for {
+		k.mu.Lock()
+		leaves := k.leaves
+		k.mu.Unlock()
 		base, err := k.h.workspaces() // each time: they can change while a sandbox is made
 		if err != nil {
 			return nil, err
@@ -633,6 +638,10 @@ func (k *Keeper) boxFor(t *tool, stop <-chan struct{}) (*running, error) {
 			k.mu.Unlock()
 			return nil, errors.New("locked")
 		default:
+		}
+		if leaves != k.leaves {
+			k.mu.Unlock()
+			continue
 		}
 		if t.box != nil && t.box.base == like {
 			t.box.runs++
