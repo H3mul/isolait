@@ -1,16 +1,22 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/H3mul/isolait/internal/containers"
 	"github.com/H3mul/isolait/internal/ctl"
 	"github.com/H3mul/isolait/internal/initshim"
 	"github.com/H3mul/isolait/internal/plan"
@@ -27,7 +33,18 @@ type Toolbox struct {
 	Files    []string // files below the user's home that are copied
 	SSHAgent string   // the user's SSH agent socket, or ""
 	Keeper   string   // the keeper's control socket: the toolbox ends when nobody answers there
+	Engine   *Engine  // for `docker`; only the keeper sets it, and no setting of a tool leads here
 }
+
+// Engine is the container engine that `docker` in a toolbox uses: one of its own in gVisor, which needs the weaker rules of
+// sandbox.Spec.Engine, or that of the host.
+type Engine struct {
+	Limit  uint64            // bytes that its own engine may store
+	Socket string            // the socket of the host's engine; "": one of its own
+	Dirs   map[string]string // with Socket: the host's folder for each one below /workspaces
+}
+
+func (t *Toolbox) ownEngine() bool { return t != nil && t.Engine != nil && t.Engine.Socket == "" }
 
 // Workspace is a mounted directory with what is needed to mount it again.
 type Workspace struct {
@@ -44,6 +61,9 @@ type ToolBase struct {
 
 // sshAgentAt is where a tool's sandbox has the SSH agent.
 const sshAgentAt = "/isolait/ssh-agent"
+
+// dockerSocketAt is where it has the socket of the host's container engine.
+const dockerSocketAt = "/isolait/docker.sock"
 
 // RunPath is where a toolbox takes commands.
 func RunPath(base, id string) string { return filepath.Join(session.Dir(base, id), "run.sock") }
@@ -65,6 +85,12 @@ func Base(base, id string) (ToolBase, error) {
 	}
 	var b ToolBase
 	return b, json.Unmarshal(resp.Data, &b)
+}
+
+// Alive says whether a toolbox can take commands. For one with a container engine that starts it waits.
+func Alive(base, id string) error {
+	_, err := ctl.CallWait(session.SocketPath(base, id), ctl.Request{Op: "alive"}, containers.ReadyWait+10*time.Second)
+	return err
 }
 
 func (t *Toolbox) fillHome(hostHome, home string) error {
@@ -101,10 +127,103 @@ func CopySecret(src, dst string) error {
 }
 
 func (t *Toolbox) addTo(p *plan.Plan) error {
-	if t.SSHAgent == "" {
+	if t.SSHAgent != "" {
+		if err := p.Add(plan.Entry{Kind: plan.RoBind, Src: t.SSHAgent, Dst: sshAgentAt}); err != nil {
+			return err
+		}
+	}
+	if t.Engine == nil || t.Engine.Socket == "" {
 		return nil
 	}
-	return p.Add(plan.Entry{Kind: plan.RoBind, Src: t.SSHAgent, Dst: sshAgentAt})
+	if err := p.Add(plan.Entry{Kind: plan.RoBind, Src: t.Engine.Socket, Dst: dockerSocketAt}); err != nil {
+		return err
+	}
+	for _, at := range t.Engine.links() {
+		if err := p.Add(plan.Entry{Kind: plan.Symlink, Src: at, Dst: t.Engine.Dirs[at]}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// links are the projects that the toolbox also has where the host has them: what `docker` makes of a relative path in a file
+// is then right for the host's engine. A project in another one, or in a folder of the system, has no link.
+func (e *Engine) links() (out []string) {
+	done := append([]string{sandbox.Workspaces, "/etc"}, sandbox.SystemDirs...)
+	for _, at := range slices.SortedFunc(maps.Keys(e.Dirs), func(a, b string) int { return strings.Compare(e.Dirs[a], e.Dirs[b]) }) {
+		src := e.Dirs[at]
+		if !slices.ContainsFunc(done, func(d string) bool { return src == d || strings.HasPrefix(src, d+"/") }) {
+			out, done = append(out, at), append(done, src)
+		}
+	}
+	return out
+}
+
+// startEngine starts the container engine in the sandbox. alive waits until it is up or has failed, and says from then on
+// whether it runs. gone is called when it ends after it was up.
+func (t *Toolbox) startEngine(dir string, limitMB uint64, tm *terminals, gone func()) (alive func() error, err error) {
+	logName := filepath.Join(dir, "engine.log")
+	logf, err := os.OpenFile(logName, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	defer logf.Close()
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		return nil, err
+	}
+	defer null.Close()
+	run := func(args ...string) (<-chan initshim.Event, error) {
+		_, exited, err := tm.spawnWith(append([]string{sandbox.InitPath, "_engine"}, args...), tm.environ(""), "/", [3]*os.File{null, logf, logf})
+		return exited, err
+	}
+	ended, err := run("run", strconv.FormatUint(limitMB, 10))
+	if err != nil {
+		return nil, err
+	}
+	answers, err := run("ready")
+	if err != nil {
+		return nil, err
+	}
+	started, over := make(chan struct{}), make(chan struct{})
+	var failed error
+	go func() {
+		defer close(started)
+		select {
+		case e := <-answers:
+			if e.Code == 0 && e.Signal == 0 {
+				return
+			}
+		case <-over:
+		}
+		failed = fmt.Errorf("the container engine did not start: %s", lastLine(logName))
+	}()
+	go func() {
+		<-ended
+		close(over)
+		if <-started; failed == nil { // else the keeper reads the reason first, and ends this
+			gone()
+		}
+	}()
+	return func() error {
+		if <-started; failed != nil {
+			return failed
+		}
+		select {
+		case <-over:
+			return errors.New("the container engine ended")
+		default:
+			return nil
+		}
+	}, nil
+}
+
+// lastLine is the end of a log, where the reason stands.
+func lastLine(path string) string {
+	b, _ := os.ReadFile(path)
+	b = bytes.TrimSpace(b)
+	b = b[bytes.LastIndexByte(b, '\n')+1:]
+	return string(b[max(0, len(b)-1000):])
 }
 
 // serve takes the keeper's commands until the toolbox ends. argv0 is the tool; a request cannot name another program.
@@ -125,7 +244,19 @@ func (t *Toolbox) serve(path, argv0, hostHome string, tm *terminals) (*net.UnixL
 		if d := filepath.Clean(r.Cwd); strings.HasPrefix(d, sandbox.Workspaces+"/") {
 			cwd = d
 		}
-		id, exited, err := tm.spawnWith(append([]string{argv0}, r.Args...), append(tm.environ(r.Term), extra...), cwd, [3]*os.File{files[0], files[1], files[2]})
+		argv, env, grace := append([]string{argv0}, r.Args...), append(tm.environ(r.Term), extra...), 2*time.Second
+		switch {
+		case t.ownEngine():
+			argv = append([]string{sandbox.InitPath, "_engine", "exec", "--"}, r.Args...)
+			grace = 3 * containers.KillAfter // it ends the command in gVisor itself, which takes some calls of runsc
+		case t.Engine != nil:
+			argv = append([]string{argv0}, containers.HostArgs(r.Args, cwd, t.Engine.Dirs)...)
+			for _, at := range t.Engine.links() {
+				cwd = containers.HostPath(cwd, map[string]string{at: t.Engine.Dirs[at]})
+			}
+			env = append(env, "DOCKER_HOST=unix://"+dockerSocketAt, "PWD="+cwd)
+		}
+		id, exited, err := tm.spawnWith(argv, env, cwd, [3]*os.File{files[0], files[1], files[2]})
 		if err != nil {
 			return toolwire.Refused(126, "%v", err)
 		}
@@ -143,7 +274,7 @@ func (t *Toolbox) serve(path, argv0, hostHome string, tm *terminals) (*net.UnixL
 				tm.cl.SignalGroup(id, int(syscall.SIGHUP))
 				select {
 				case <-exited:
-				case <-time.After(2 * time.Second):
+				case <-time.After(grace):
 					tm.cl.SignalGroup(id, int(syscall.SIGKILL))
 				}
 				return toolwire.Result{}

@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"fmt"
+	"slices"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -33,11 +34,18 @@ var denyTable = []struct {
 // absentSyscalls (per architecture, in seccomp_<arch>.go) are the names that do not exist there (32-bit only or
 // removed); any other name that does not resolve is an error, so a misspelt entry cannot silently weaken the filter.
 
-// seccompDenies resolves denyTable for the native architecture.
-func seccompDenies() ([]harden.Deny, error) {
+// engineNeeds are the calls that gVisor makes to start, in user namespaces of its own (docker-tool design, decision 3).
+var engineNeeds = []string{"mount", "umount2", "pivot_root", "mount_setattr"}
+
+// seccompDenies resolves denyTable for the native architecture. engine is the variant for the sandbox of the container
+// engine.
+func seccompDenies(engine bool) ([]harden.Deny, error) {
 	var out []harden.Deny
 	for _, g := range denyTable {
 		for _, n := range g.names {
+			if engine && slices.Contains(engineNeeds, n) {
+				continue
+			}
 			nr, ok := syscallNumbers[n]
 			if !ok {
 				if absentSyscalls[n] {
@@ -50,12 +58,18 @@ func seccompDenies() ([]harden.Deny, error) {
 	}
 	// sockets to the hypervisor: the network namespace does not cover them, and on WSL2 the other end is Windows
 	out = append(out, harden.Deny{Nr: syscall.SYS_SOCKET, Errno: syscall.EPERM, Arg: unix.AF_VSOCK})
+	if engine {
+		// The kernel allows one listener for a process and its parents, and WSL2 can have it (microsoft/WSL#9548); gVisor
+		// would not start. EINVAL tells it that there are none, and it uses its older, slower way.
+		// ponytail: also where the listener is free; a check for that would make builds there faster
+		out = append(out, harden.Deny{Nr: unix.SYS_SECCOMP, Errno: syscall.EINVAL, Flag: unix.SECCOMP_FILTER_FLAG_NEW_LISTENER})
+	}
 	return out, nil
 }
 
-// SeccompProgram is the filter handed to bwrap, and the number of calls it denies.
-func SeccompProgram() ([]byte, int, error) {
-	d, err := seccompDenies()
+// SeccompProgram is the filter handed to bwrap, and the number of calls it denies. engine is for Spec.Engine.
+func SeccompProgram(engine bool) ([]byte, int, error) {
+	d, err := seccompDenies(engine)
 	if err != nil {
 		return nil, 0, err
 	}

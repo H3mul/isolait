@@ -34,6 +34,8 @@ is read: never sub-directories, never directories added later with `isolait moun
 | `clipboard` | bool | `true` | Programs in the session may put text on your clipboard, shortly after you pressed a key or used the mouse there; they can never read it. A workspace config can only say `false` |
 | `snapshots` | string | `auto` | The copy of a git project that each start makes (see the README, [A way back](../README.md#a-way-back)): `auto` saves projects with less git data than `snapshots_auto_limit`, `on` always, `off` never. Global config and policy file only |
 | `snapshots_auto_limit` | string | `"2G"` | Up to how much git data `snapshots = "auto"` saves a project; ignored, untracked and Git LFS files do not count (global config only) |
+| `docker_sandbox` | string | `per-session` | Whose container engine the agent's `docker` uses: `per-session` gives each session one of its own in gVisor, `off` uses the Docker of this machine, **which gives the agent root on it** ([secret-tools.md](secret-tools.md#containers)). Global config and policy file only |
+| `docker_storage` | string | `"20G"` | How much an engine of its own may store, at least `1G`. Never more than half of the free disk; nothing is reserved. Global config and policy file only |
 | `allow_userns` | bool | `false` | Allow nested user namespaces inside the sandbox (weakens isolation) |
 | `limits.pids` | int | `4096` | Most processes and threads in the whole session (16 to 4194304) |
 | `limits.memory` | string | unset | Memory cap for the whole session: a size such as `"8G"` or a percentage such as `"50%"` |
@@ -52,7 +54,7 @@ is read: never sub-directories, never directories added later with `isolait moun
 | `tool_rules.idle` | string | none | A tool asks again after this time without use, such as `"15m"` (global config only) |
 | `tool_rules.max` | string | none: a yes holds until the session ends | A tool asks again after this time at the latest, such as `"8h"` (global config only) |
 | `tool_rules.answer` | string | `"60s"` | How long a command waits for your answer, more than `answer_delay` (global config only) |
-| `secret_tool` | table: tool name to its definition | `gh`, `kubectl` and `ssh` are known | Adds a tool that needs a credential, or changes a known one (global config, or a file for each tool in `tools/` beside it; keys in [secret-tools.md](secret-tools.md)) |
+| `secret_tool` | table: tool name to its definition | `gh`, `kubectl`, `ssh` and `docker` are known | Adds a tool that needs a credential, or changes a known one (global config, or a file for each tool in `tools/` beside it; keys in [secret-tools.md](secret-tools.md)) |
 | `egress_provider` | table: provider name to `description` and `hosts` | none | Adds a provider, or extends a shipped one with more hosts (global config only; hosts follow the `egress_allow` grammar, no user-content platforms) |
 
 Example with every key:
@@ -75,6 +77,8 @@ agent_status = true
 clipboard = true
 snapshots = "auto"
 snapshots_auto_limit = "2G"
+docker_sandbox = "per-session"
+docker_storage = "20G"
 allow_userns = false
 allow_sensitive_link = []
 hints = true
@@ -106,8 +110,8 @@ answer = "60s"
 `isolait reload-config [SID]` reads the files again for a running session; after the leader key and `:` it is `reload-config`. The agent works on.
 
 - **Applied at once:** `leader`, `answer_delay`, `clipboard`, `agent_status` and `agent_requests`.
-- **Named, and held from the next start:** every other key whose value differs from the start of the session. `hints`, `tool_rules` and
-  `secret_tool` are read whenever they are used and are not named.
+- **Named, and held from the next start:** every other key whose value differs from the start of the session. `hints`, `tool_rules`,
+  `secret_tool` and `docker_storage` are read whenever they are used and are not named.
 - **Never changed:** what the session can reach. Ports, mounts, hosts and tools have their own commands (`isolait allow`, `isolait mount`).
 
 The session keeps its profile. A file with an error changes nothing. Nothing in a sandbox can reload, and isolait never does it by itself.
@@ -141,7 +145,7 @@ The start line names the file when one applies.
 | `env`, `tools`, `limits.*`, `egress` up to `internet`, public `egress_allow`, `egress_deny`, `egress_providers`, `guard_files` | yes | yes | yes | yes |
 | the choice of a profile (`profile`) | yes | yes | no | yes |
 | `egress = "lan"`, private `egress_allow`, `inherit_path`, `egress_tool_providers`, `agent_notes`, `tool_access`, `agent_requests`, `agent_status` and `clipboard` (`.isolait/config` may only turn a tool `off` and the other three to `false`) | no | yes | yes | yes |
-| `allow_userns`, `inherit_env`, `guard_open`, `snapshots`, `ports`, `mounts` | no | yes | no | yes |
+| `allow_userns`, `inherit_env`, `guard_open`, `snapshots`, `ports`, `mounts`, `docker_sandbox`, `docker_storage` | no | yes | no | yes |
 | `leader`, `answer_delay`, `hints`, `allow_sensitive_link`, `egress_allow_wildcards_ok`, `egress_provider`, `snapshots_auto_limit`, `tool_rules`, `secret_tool` | no | no | no | yes |
 
 A key in a file that does not accept it is an error naming the file and the key.

@@ -16,6 +16,7 @@ import (
 	"github.com/H3mul/isolait/internal/agentenv"
 	"github.com/H3mul/isolait/internal/attach"
 	"github.com/H3mul/isolait/internal/config"
+	"github.com/H3mul/isolait/internal/containers"
 	"github.com/H3mul/isolait/internal/ctl"
 	"github.com/H3mul/isolait/internal/held"
 	"github.com/H3mul/isolait/internal/mounts"
@@ -76,6 +77,7 @@ func (s *sessionState) status() Status {
 		Roots: s.bins.Roots, Ports: []int{}, EnvNames: s.envNames, Warnings: append(append([]string{}, s.bins.Warnings...), s.seedWarn...), Links: s.links}
 	st.Network, st.Tools, st.Requests = s.net(), keeper.Tools, keeper.Requests
 	st.RequestsWanted, st.NoClipboard, st.NoTitles, st.AnswerDelay = s.spec.Requests, s.spec.NoClipboard, s.spec.NoTitles, s.spec.AnswerDelay
+	st.DockerSandbox = s.spec.DockerSandbox
 	st.Guard = s.guard()
 	st.Egress = s.egress
 	if s.refusals != nil {
@@ -231,7 +233,7 @@ func Run(spec Spec) error {
 	if err := os.Mkdir(standIns, 0o700); err != nil {
 		return err
 	}
-	bs := sandbox.Spec{StandIns: standIns, ResolvConf: resolv, EnvDir: envDir, PastedDir: pasted, NotesDir: notes, HostHome: spec.HostHome, AgentHome: home, Stage: stage, AllowUserns: spec.AllowUserns,
+	bs := sandbox.Spec{Engine: spec.Toolbox.ownEngine(), StandIns: standIns, ResolvConf: resolv, EnvDir: envDir, PastedDir: pasted, NotesDir: notes, HostHome: spec.HostHome, AgentHome: home, Stage: stage, AllowUserns: spec.AllowUserns,
 		Env: env, UID: spec.UID, GID: spec.GID, InitExe: spec.InitExe, InitArgs: spec.InitArgs, Bwrap: spec.Bwrap}
 	p, err := sandbox.BuildPlan(bs)
 	if err != nil {
@@ -242,6 +244,16 @@ func Run(spec Spec) error {
 	}
 	if spec.Toolbox != nil {
 		if err := spec.Toolbox.addTo(p); err != nil {
+			return err
+		}
+	}
+	var store *containers.Store
+	if spec.Toolbox.ownEngine() {
+		if store, err = containers.NewStore(filepath.Join(spec.StateDir, "engines"), spec.Toolbox.Engine.Limit); err != nil {
+			return err
+		}
+		defer store.Remove() // for an error; the normal path does it before the session counts as gone
+		if err := p.Add(plan.Entry{Kind: plan.Bind, Src: store.Dir, Dst: containers.StoreAt}); err != nil {
 			return err
 		}
 	}
@@ -354,15 +366,24 @@ func Run(spec Spec) error {
 			}
 		})
 	}
+	alive := func() error { return nil }
+	if store != nil {
+		if alive, err = spec.Toolbox.startEngine(dir, store.LimitMB, tm, func() { once.Do(func() { close(stopping) }) }); err != nil {
+			box.Kill()
+			return err
+		}
+	}
 	go srv.Serve(func(r ctl.Request) (any, error) {
 		defer func() {
-			if !slices.Contains([]string{"ping", "status", "wait-startup", "agent-policy", "ask-open", "look-mount"}, r.Op) {
+			if !slices.Contains([]string{"ping", "alive", "status", "wait-startup", "agent-policy", "ask-open", "look-mount"}, r.Op) {
 				changed()
 			}
 		}()
 		switch r.Op {
 		case "ping":
 			return "pong", nil
+		case "alive": // for the keeper: whether the toolbox can take a command; the first time it waits for the engine
+			return "yes", alive()
 		case "status":
 			return st.status(), nil
 		case "tool-base": // for the keeper: how to make a tool's sandbox like this one
@@ -486,7 +507,10 @@ func Run(spec Spec) error {
 	stopAbout()
 	hm.close()
 	syscall.Unmount(stage, syscall.MNT_DETACH) // lazy: takes the workspace and mask mounts below it along
-	hm.releaseHold()                           // before the session counts as gone: the next one can take the layers
+	if store != nil {
+		store.Remove()
+	}
+	hm.releaseHold() // before the session counts as gone: the next one can take the layers
 	return session.Remove(spec.RuntimeBase, spec.ID)
 }
 

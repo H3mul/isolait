@@ -17,7 +17,7 @@ var globalOnly = []string{"secret_tool", "tool_rules", "answer_delay", "leader",
 
 // userOnly are the keys that weaken isolation for one project, or decide about the user's way back: the global config and the user's policy file for that
 // project may set them, a profile and a committed config never.
-var userOnly = []string{"allow_userns", "inherit_env", "guard_open", "snapshots", "ports", "mounts"}
+var userOnly = []string{"allow_userns", "inherit_env", "guard_open", "snapshots", "ports", "mounts", "docker_sandbox", "docker_storage"}
 
 // refuseGlobalOnly fails when top, a decoded file, sets a global-only key.
 func refuseGlobalOnly(src string, top map[string]any) error {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -17,6 +18,7 @@ import (
 	"github.com/H3mul/isolait/internal/agentenv"
 	"github.com/H3mul/isolait/internal/attach"
 	"github.com/H3mul/isolait/internal/config"
+	"github.com/H3mul/isolait/internal/containers"
 	"github.com/H3mul/isolait/internal/daemon"
 	"github.com/H3mul/isolait/internal/keeper"
 	"github.com/H3mul/isolait/internal/sandbox"
@@ -68,6 +70,7 @@ func toolChangeCmd(d deps, allow bool) *cobra.Command {
 		if err != nil {
 			return err
 		}
+		res.Config.DockerSandbox = cmp.Or(st.DockerSandbox, config.DockerPerSession)
 		now := ""
 		if i := slices.IndexFunc(st.Tools, func(x daemon.ToolStatus) bool { return x.Name == args[0] }); i >= 0 {
 			now = st.Tools[i].How // stays when nothing else is said
@@ -176,6 +179,9 @@ func toolWish(res config.Result, name string, settings []string, how string) (ke
 		}
 	}
 	w.Tool, w.Known = tools[name]
+	if w.Tool.Engine != "" && w.How == config.ToolDirect { // tool_rules.default: it cannot be
+		w.How = config.ToolAsk
+	}
 	w.Lines = res.ToolLines(name)
 	return w, nil
 }
@@ -248,6 +254,9 @@ func setTool(base, id string, t config.SecretTool, how string, d time.Duration) 
 	case config.ToolDirect:
 		lines = append(lines, fmt.Sprintf("the agent has %s and your credential for it: it can read and keep the credential, and its uses are not logged", t.Name))
 	}
+	if t.Engine == config.DockerOff {
+		return append(lines, "warning: "+config.RootWarning), nil
+	}
 	if len(t.Hosts)+len(t.Allow) == 0 {
 		lines = append(lines, fmt.Sprintf("warning: %s can reach no host; name its servers in egress_allow of [secret_tool.%s] in the global config", t.Name, t.Name))
 	}
@@ -280,6 +289,9 @@ func startTools(base, id string, tools map[string]config.SecretTool, access map[
 		}
 		if how == config.ToolDirect {
 			how += ", the agent has your credential for it"
+		}
+		if tools[name].Engine == config.DockerOff {
+			how += ", " + config.RootWarning
 		}
 		say(fmt.Sprintf("tool %s: %s", name, how))
 	}
@@ -362,6 +374,7 @@ func keeperCmd(d deps) *cobra.Command {
 					if err != nil {
 						return keeper.ToolWish{}, err
 					}
+					res.Config.DockerSandbox = cmp.Or(st.DockerSandbox, config.DockerPerSession)
 					w, err := toolWish(res, name, settings, how)
 					if err == nil {
 						w.Saved = savedDiff(p, st.Workdir, func(s *config.Saved, others config.Grants) { saveTool(s, others, name, w.How) })
@@ -437,5 +450,34 @@ func knownTools(load func() (config.Result, error)) func() (names, off []string)
 		}
 		at, names, off = time.Now(), slices.Sorted(maps.Keys(tools)), res.ToolsOff()
 		return names, slices.Clone(off)
+	}
+}
+
+// engineCmd runs in the sandbox of `docker` and, for main, in gVisor (see package containers).
+func engineCmd() *cobra.Command {
+	return &cobra.Command{
+		Use: "_engine", Short: "Run the container engine of docker (internal)", Hidden: true, DisableFlagParsing: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			switch {
+			case len(args) == 2 && args[0] == "run":
+				mb, err := strconv.ParseUint(args[1], 10, 64)
+				if err != nil {
+					return err
+				}
+				return containers.Run(mb)
+			case len(args) == 1 && args[0] == "ready":
+				return containers.Ready()
+			case len(args) == 1 && args[0] == "main":
+				return containers.Main()
+			case len(args) >= 2 && args[0] == "exec" && args[1] == "--":
+				wd, _ := os.Getwd()
+				code, err := containers.Exec(wd, args[2:])
+				if err == nil && code != 0 {
+					return &ExitError{Code: code}
+				}
+				return err
+			}
+			return errors.New("no such part of the engine")
+		},
 	}
 }

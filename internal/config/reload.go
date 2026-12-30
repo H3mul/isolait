@@ -9,7 +9,7 @@ import (
 // used. Every other key holds from the next start: see AtStart.
 var (
 	AtReload = []string{"leader", "answer_delay", "clipboard", "agent_status", "agent_requests"}
-	WhenUsed = []string{"hints", "secret_tool", "tool_rules"}
+	WhenUsed = []string{"hints", "secret_tool", "tool_rules", "docker_storage"}
 )
 
 // AtStart has the value of every key that only a start applies, as the files have it, without the flags.
@@ -38,7 +38,7 @@ func (r Result) AtStart() map[string]string {
 		"profile": profile, "tools": c.Tools, "env": c.Env, "inherit_env": c.InheritEnv, "inherit_path": c.InheritPath, "allow_userns": c.AllowUserns,
 		"limits.pids": c.Limits.Pids, "limits.memory": c.Limits.Memory, "limits.cpu": c.Limits.CPU, "limits.required": c.Limits.Required,
 		"allow_sensitive_link": c.AllowSensitiveLink, "guard_files": c.GuardFiles, "guard_open": c.GuardOpen, "ports": c.Ports, "mounts": c.Mounts,
-		"snapshots": c.Snapshots, "snapshots_auto_limit": c.SnapshotsAutoLimit, "agent_notes": c.AgentNotes,
+		"snapshots": c.Snapshots, "snapshots_auto_limit": c.SnapshotsAutoLimit, "agent_notes": c.AgentNotes, "docker_sandbox": c.DockerSandbox,
 		"egress": c.Egress.Level, "egress_allow": c.Egress.Allow, "egress_deny": c.Egress.Deny, "egress_allow_wildcards_ok": c.Egress.WildcardsOK,
 		"egress_providers": providers, "egress_tool_providers": byTool, "egress_provider": own, "tool_access": tools,
 	} {

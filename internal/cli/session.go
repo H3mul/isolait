@@ -185,12 +185,15 @@ func statusCmd(d deps) *cobra.Command {
 					state = "in the agent's sandbox, with your credential"
 				}
 				fmt.Fprintf(w, "tool        %s: %s, %s\n", t.Name, t.How, state)
+				if t.Note != "" {
+					fmt.Fprintf(w, "  warning   %s\n", printable(t.Note))
+				}
 				if t.Last != "" {
 					fmt.Fprintf(w, "  failed    %s\n", printable(t.Last))
 				}
 			}
 			fmt.Fprintf(w, "limits      %s\n", limitsLine(st.Limits))
-			_, denied, _ := sandbox.SeccompProgram() // the same build starts every session, so the count is the session's
+			_, denied, _ := sandbox.SeccompProgram(false) // the same build starts every session, so the count is the session's
 			fmt.Fprintf(w, "seccomp     on (%d syscalls denied)\n", denied)
 			if len(st.Masked) > 0 {
 				fmt.Fprintf(w, "masked      %s\n", strings.Join(st.Masked, ", "))
@@ -425,7 +428,7 @@ func runStart(cmd *cobra.Command, d deps, o startOptions) error {
 	spec := daemon.Spec{Detached: !attached, Term: os.Getenv("TERM"),
 		ID: id, RuntimeBase: base, GlobalDir: p.GlobalDir, StateDir: p.StateDir, Profile: res.Profile, ProfileSource: res.ProfileSource, Ephemeral: ephemeral, Workdir: wd, Name: mounts.NameFor(wd), RO: ro,
 		Agent: args, HostEnv: os.Environ(), EnvNames: res.Config.Env, InheritEnv: res.Config.InheritEnv, AllowSensitiveLink: res.Config.AllowSensitiveLink,
-		InheritPath: res.Config.InheritPath, Tools: res.Config.Tools, AllowUserns: res.Config.AllowUserns,
+		InheritPath: res.Config.InheritPath, Tools: res.Config.Tools, AllowUserns: res.Config.AllowUserns, DockerSandbox: res.Config.DockerSandbox,
 		HostHome: home, HostPath: os.Getenv("PATH"), User: u.Username, UID: os.Getuid(), GID: os.Getgid(), InitExe: exe, Bwrap: bwrap,
 		Limits: daemon.Limits{Pids: res.Config.Limits.Pids, Memory: res.Config.Limits.Memory, CPU: res.Config.Limits.CPU, Required: res.Config.Limits.Required},
 	}

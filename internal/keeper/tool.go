@@ -65,6 +65,10 @@ func mountGroups(host string, rw bool) (*attach.Group, []string) {
 
 // useLines say what a treatment lets the agent do. what is the tool's name or its program.
 func useLines(t config.SecretTool, how, what string) []string {
+	if t.Engine == config.DockerOff {
+		t.Engine = ""
+		return append(useLines(t, how, what), config.RootWarning)
+	}
 	switch how {
 	case config.ToolDirect:
 		return []string{"the agent gets " + what + " and your login for it, and can keep the login"}
@@ -314,6 +318,9 @@ func Try(t config.SecretTool, home string, own []string) error {
 		if err != nil || !fi.Mode().IsRegular() {
 			return fmt.Errorf("~/%s is not a file", f)
 		}
+	}
+	if _, err := engineOf(t, nil); err != nil {
+		return err
 	}
 	_, err := sshAgent(t)
 	return err

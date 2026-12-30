@@ -3,7 +3,7 @@ GO ?= go
 
 # The real-kernel tests start sessions that copy the caller's environment, so they run in a clean one: a set EDITOR
 # opened an editor and hung the run, COLORTERM changed the output. Only variables that are set are passed.
-CLEAN_VARS = HOME PATH USER XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS GOFLAGS GOPROXY GOCACHE GOMODCACHE GOTOOLCHAIN
+CLEAN_VARS = HOME PATH USER XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS GOFLAGS GOPROXY GOCACHE GOMODCACHE GOTOOLCHAIN ISOLAIT_NEEDS_ENGINE
 CLEAN = env -i LANG=C.UTF-8 $(foreach v,$(CLEAN_VARS),$${$(v):+$(v)="$$$(v)"})
 
 .PHONY: all build check test security canary mutations isolation e2e audit-fetch audit-update audit

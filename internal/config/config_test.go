@@ -27,7 +27,7 @@ func TestResolvePrecedenceAndLists(t *testing.T) {
 		Hints:       true,
 		AnswerDelay: 5 * time.Second,
 		AgentNotes:  true, AgentRequests: true, AgentStatus: true, Clipboard: true,
-		Snapshots: "auto", SnapshotsAutoLimit: "2G",
+		Snapshots: "auto", SnapshotsAutoLimit: "2G", DockerSandbox: "per-session", DockerStorage: "20G",
 		Egress: EgressConfig{Level: "tool"},
 	}
 	if !reflect.DeepEqual(got, want) {
