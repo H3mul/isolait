@@ -215,3 +215,38 @@ func TestMountOfOneFile(t *testing.T) {
 		}
 	}
 }
+
+// An upgrade on the host replaces files that a running sandbox has mounted (/etc/passwd, isolait itself). The sandbox keeps
+// the old ones, and mounting goes on working.
+func TestMountAfterAHostFileWasReplaced(t *testing.T) {
+	var exe string
+	put := func(p string) {
+		t.Helper()
+		b, err := os.ReadFile("/proc/self/exe")
+		if err == nil {
+			err = os.WriteFile(p, b, 0o755)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	e, spec, run := hotSession(t, func(s *Spec) {
+		exe = filepath.Join(t.TempDir(), "isolait")
+		put(exe)
+		s.InitExe = exe
+	})
+	put(exe + ".new")
+	if err := os.Rename(exe+".new", exe); err != nil {
+		t.Fatal(err)
+	}
+	if out := run(`echo "gone=$(grep -c '//deleted /isolait/init ' /proc/self/mountinfo)"`); line(out, "gone") != "1" {
+		t.Fatalf("the test did not replace a mounted file: %s", out)
+	}
+	d := extraDir(t, e, "late", nil)
+	if _, err := AddMount(e.base, spec.ID, d, "", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveMount(e.base, spec.ID, "late", false); err != nil {
+		t.Fatal(err)
+	}
+}

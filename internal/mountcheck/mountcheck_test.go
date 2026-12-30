@@ -70,6 +70,24 @@ func TestHealthySandboxMatchesItsPlan(t *testing.T) {
 	}
 }
 
+// A package manager replaces files by renaming a new one over them; the sandbox keeps the old one, which the kernel
+// marks as deleted.
+func TestReplacedHostFile(t *testing.T) {
+	replaced := func(root string) string {
+		return strings.Replace(sandboxTable, "8:48 /etc/passwd /etc/passwd", "8:48 "+root+" /etc/passwd", 1)
+	}
+	if got := problems(t, replaced("/etc/passwd//deleted"), basePlan(t)); got != "" {
+		t.Fatalf("a replaced host file is reported:\n%s", got)
+	}
+	if got := problems(t, replaced("/etc/shadow//deleted"), basePlan(t)); !strings.Contains(got, "want the source /etc/passwd") {
+		t.Fatalf("another deleted file is accepted: %q", got)
+	}
+	home := strings.Replace(sandboxTable, "/t/agenthome", "/t/agenthome//deleted", 1)
+	if got := problems(t, home, basePlan(t)); !strings.Contains(got, "want the source") {
+		t.Fatalf("a deleted source of a writable mount is accepted: %q", got)
+	}
+}
+
 func TestMismatchesAreReported(t *testing.T) {
 	tests := []struct {
 		name   string
