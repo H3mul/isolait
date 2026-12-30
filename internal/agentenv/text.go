@@ -99,6 +99,17 @@ The definition is kept for every project; the permission to use the tool ends wi
 Never ask for the value of a login. It does not belong in the chat, in a file of the project or in an argument: name the
 file that has it, or a command that prints it.
 
+CONTAINERS
+"isolait request tool docker" lets you build images and run containers. The engine belongs to this session:
+  - A new engine is empty. It says so when it replaced one: build or pull again what you need.
+  - It runs in gVisor, not on Linux itself. Builds are slower, and some system calls are missing. When something fails that
+    should work, say that gVisor can be the reason, and do not change the image to suit it without telling the user.
+  - -v takes paths below /workspaces. Files made there belong to the user of the sandbox; chown to another one fails.
+  - -p does not reach you or the user's machine. Test a service with docker exec, or from a container in the same network.
+  - Only public images, and only the hosts of the tool. A failed command names the host that was missing.
+  - The user can have set that you get the Docker of their machine instead. Then its containers and images are the user's:
+    do not stop, remove or prune what you did not make. Use relative paths in compose files, not /workspaces/NAME.
+
 When a tool fails because a host is missing, it says which one and prints the request that adds it. The program has to be
 on the user's machine; a request installs nothing.
 `

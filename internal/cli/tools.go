@@ -175,15 +175,22 @@ func toolWish(res config.Result, name string, settings []string, how string) (ke
 		}
 		if len(dr.Diff) > 0 || tools[name].Name == "" {
 			w.Draft, w.Tool, w.Lines = &dr, dr.Tool, dr.Lines
+			w.How = notDirect(w)
 			return w, nil
 		}
 	}
 	w.Tool, w.Known = tools[name]
-	if w.Tool.Engine != "" && w.How == config.ToolDirect { // tool_rules.default: it cannot be
-		w.How = config.ToolAsk
-	}
+	w.How = notDirect(w)
 	w.Lines = res.ToolLines(name)
 	return w, nil
+}
+
+// notDirect is how a tool is allowed when tool_rules.default says direct and it cannot be.
+func notDirect(w keeper.ToolWish) string {
+	if w.Tool.Engine != "" && w.How == config.ToolDirect {
+		return config.ToolAsk
+	}
+	return w.How
 }
 
 // keepOff notes in a session that asks for tools that the user does not want one.

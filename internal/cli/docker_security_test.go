@@ -41,7 +41,7 @@ func dockerTestbed(t *testing.T, config string) (e *e2e, sid string, in func(scr
 	os.WriteFile(filepath.Join(e.proj, "busybox"), b, 0o755)
 	os.WriteFile(filepath.Join(e.proj, "in"), []byte("from-host\n"), 0o644)
 	os.WriteFile(filepath.Join(e.proj, "Dockerfile"), []byte("FROM scratch\nCOPY busybox /bin/busybox\nRUN [\"/bin/busybox\", \"--install\", \"-s\", \"/bin\"]\n"+
-		"RUN mkdir -p /tmp /data && echo 'app:x:1234:1234::/:/bin/sh' >> /etc/passwd && chown 1234 /data\nUSER 1234\nCOPY --chown=1234 in /data/in\nRUN test -O /data/in\n"), 0o644)
+		"RUN mkdir -p /tmp /data && echo 'app:x:1234:1234::/:/bin/sh' >> /etc/passwd && echo 'app:x:1234:' >> /etc/group && chown 1234 /data\nUSER 1234\nCOPY --chown=1234 in /data/in\nRUN test -O /data/in\n"), 0o644)
 	os.WriteFile(filepath.Join(e.proj, "Dockerfile.refused"), []byte("FROM bb\nRUN wget -T 5 http://refused.example/\n"), 0o644)
 	os.WriteFile(filepath.Join(e.proj, "Dockerfile.long"), []byte("FROM bb\nRUN echo begun; sleep 300\n"), 0o644)
 	return e, sid, func(script string) (string, int) {
@@ -70,7 +70,7 @@ func TestDockerHasAnEngineOfItsOwn(t *testing.T) {
 		lacks(t, err)
 	}
 	e, sid, in := dockerTestbed(t, "")
-	stores := func() []string { l, _ := filepath.Glob(e.at("state/isolait/engines/e-*")); return l }
+	stores := func() []string { l, _ := filepath.Glob(e.at("state/isolait/engines/e-*[0-9]")); return l }
 	ok := func(what, script, want string) string {
 		t.Helper()
 		out, code := in(script)
@@ -93,6 +93,13 @@ func TestDockerHasAnEngineOfItsOwn(t *testing.T) {
 	t.Logf("the first command took %v", time.Since(began))
 	if len(stores()) != 1 {
 		t.Errorf("stores: %v", stores())
+	}
+
+	system, _ := exec.Command("runc", "--version").Output()
+	out, _ := in("docker version | grep -A 1 runc")
+	t.Logf("runc of the engine: %s; of the system: %s", out, system)
+	if os.Getenv("ISOLAIT_NEEDS_ENGINE") != "" && (!strings.Contains(out, "1.6.0") || !strings.Contains(string(system), "1.6.1")) {
+		t.Errorf("CI has a runc that does not work in this gVisor, and the older one is not used instead")
 	}
 
 	ok("build with users", "docker build -q -t bb .", "sha256:")
@@ -165,12 +172,19 @@ func TestDockerHasAnEngineOfItsOwn(t *testing.T) {
 
 	// a container in the background outlives an interrupted build, whose steps end
 	ok("background", "docker run -d --name bg bb sleep 1000 && docker exec bg echo inside", "inside")
-	p := e.onPTY("--sid", sid, "exec", "--", "sh", "-c", "docker build --no-cache --progress=plain -f Dockerfile.long .; echo status $?")
+	p := e.onPTY("--sid", sid, "exec", "--", "sh", "-c", "docker build --no-cache --progress=plain -f Dockerfile.long .")
 	p.waitFor("begun")
 	p.type_("\x03")
-	p.waitFor("status ")
+	began = time.Now()
+	if code := p.exitCode(); code == 0 {
+		t.Error("an interrupted build ended well")
+	}
+	t.Logf("the build ended %v after Ctrl-C", time.Since(began))
 	time.Sleep(3 * time.Second)
 	out = ok("after Ctrl-C", "docker top bg; docker run --rm --pid host bb ps", "sleep 1000")
+	if strings.Count(out, "sleep 1000") < 2 { // from top, and from ps
+		t.Errorf("ps does not show the processes of the engine: %s", out)
+	}
 	if strings.Contains(out, "sleep 300") {
 		t.Errorf("the interrupted build goes on: %s", out)
 	}

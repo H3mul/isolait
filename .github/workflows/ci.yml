@@ -47,10 +47,14 @@ jobs:
           curl -fsSL --retry 3 -o runc https://github.com/opencontainers/runc/releases/download/v1.6.0/runc.amd64
           echo "84da88622bbfa6dcccf52262ef52e81847ff5831190be71fdc7db1358bd199a4  runc" | sha256sum -c
           sudo install -D -m 755 runc /usr/local/lib/isolait/runc
+          # the system's is one that does not work in this gVisor, so that the tests need the choice between the two
+          curl -fsSL --retry 3 -o runc-new https://github.com/opencontainers/runc/releases/download/v1.6.1/runc.amd64
+          echo "6365b6142b042ad76e8bee7e9d2e55713f6ff67e7a764590257fc70b1a63fac8  runc-new" | sha256sum -c
+          sudo install -m 755 runc-new /usr/bin/runc
           git clone -q --depth 1 --branch 2026_12_04.a39d958 https://passt.top/passt passt
-          git -C passt rev-parse HEAD
+          test "$(git -C passt rev-parse HEAD)" = a39d958da8eb1ca6b582648f328408623f0a04e4
           make -s -C passt VERSION=2026_12_04.a39d958 passt
-          sudo rm -f /usr/bin/passt && sudo install -m 755 passt/passt /usr/bin/passt
+          sudo install -m 755 passt/passt /usr/local/bin/passt # Ubuntu's AppArmor profile stops the one in /usr/bin
           passt --version | head -n 1; docker --version; runc --version | head -n 1
           echo ISOLAIT_NEEDS_ENGINE=1 >> "$GITHUB_ENV"
       - run: make security

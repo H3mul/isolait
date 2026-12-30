@@ -294,7 +294,8 @@ func Exec(cwd string, args []string) (int, error) {
 	}
 }
 
-// send gives a signal to the process in gVisor whose number is in pidFile, once it is there.
+// send gives a signal to the process in gVisor whose number is in pidFile, once it is there, and to its whole group, as a
+// terminal does: with one, docker counts on that, and does not tell its helper that builds.
 func send(pidFile string, s syscall.Signal) {
 	var pid string
 	for range 20 {
@@ -308,5 +309,5 @@ func send(pidFile string, s syscall.Signal) {
 	if err != nil || pid == "" {
 		return
 	}
-	exec.Command(rs[0], append(rs[1:], "kill", "-pid", pid, id, fmt.Sprint(int(s)))...).Run()
+	exec.Command(rs[0], append(rs[1:], "kill", "-pgid", pid, id, fmt.Sprint(int(s)))...).Run()
 }

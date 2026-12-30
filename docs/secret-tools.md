@@ -109,7 +109,7 @@ refuse = ["auth", "config"]
 | `refuse` | words the tool refuses: a subcommand such as `auth`, or an option such as `--kubeconfig`. In your own list a word counts wherever it stands, so `auth` also stops `issue list --label auth` |
 | `idle`, `max`, `answer` | other times for this tool than in `tool_rules` |
 
-A key that you set for `gh`, `kubectl` or `ssh` replaces the shipped value; the others stay. Shipped are:
+A key that you set for `gh`, `kubectl`, `ssh` or `docker` replaces the shipped value; the others stay. Shipped are:
 
 - `gh`: the token from `gh auth token`; hosts of GitHub; refuses `auth`, `alias`, `extension` and `config`.
 - `kubectl`: a copy of `~/.kube/config`; refuses `config`, `proxy` and `--kubeconfig`. It reaches nothing until you name your
@@ -118,8 +118,57 @@ A key that you set for `gh`, `kubectl` or `ssh` replaces the shipped value; the 
 - `ssh`: your SSH agent and `~/.ssh/known_hosts`; reaches `github.com`. `git` uses it, so `git push` over ssh works. Your
   `~/.ssh/config` is not copied.
 
+- `docker`: no login, and a container engine of its own; see [Containers](#containers).
+
 The program must be installed on your machine. The tool's sandbox gets the terminal type and the language of your terminal, and no other
 variables of the agent.
+
+## Containers
+
+`isolait allow tool docker` lets the agent build images and run containers. `docker` needs no credential of yours; what you do not want to
+give away is your Docker, which is root on your machine for whoever may use it. So the tool gets an engine of its own: `dockerd` in
+[gVisor](https://gvisor.dev), a program that stands between the containers and your kernel. It sees the session's project directories, with
+the same read-only parts and held folders, and nothing else of your machine or your Docker.
+
+**What has to be installed**, all of it below `/usr`. The engine starts none of it as root:
+
+- Docker (`docker`, `dockerd`, `containerd`, `runc`), `iptables-legacy`, and `passt` of 2024-07-26 or newer. The Docker service need not run.
+  On Ubuntu the AppArmor profile of its package stops `/usr/bin/passt` in a sandbox; one in `/usr/local/bin` works and is found first.
+- gVisor: `runsc` with the folder `gvisor-bin` beside it, for example both in `/usr/local/bin`
+  ([how](https://gvisor.dev/docs/user_guide/install/)). Tested with release 20261230.0.
+- **For now, also an older `runc`.** The present ones (1.6.1, 1.5.4, 1.4.5 and later) cannot mount folders in gVisor. When yours is one of
+  them, the engine does not start, and `isolait status` prints the command that installs 1.6.0 as `/usr/local/lib/isolait/runc`. Only this
+  tool uses it. isolait tests what your gVisor can do, so your own `runc` is used as soon as a fixed gVisor is installed.
+
+**What to expect:**
+
+- The engine starts with the first command, in a few seconds, and ends with the tool: when the session ends, when you turn `docker` off or its
+  `idle` or `max` time is over, and when a directory is mounted into the session or taken out. **Images, containers, volumes and build cache are
+  gone then.** The next command starts a new engine and says so. Each session has its own; nothing is shared.
+- It may store up to 20 GB, or half of the free disk if that is less (`docker_storage` in [config.md](config.md)). Nothing is reserved. A build
+  that needs more fails.
+- Pulls, builds and containers reach Docker Hub, the registries of npm, PyPI, crates and Go, GitHub, and the package servers of Debian, Ubuntu
+  and Alpine. When a command fails at another host, it says which. To add one: `isolait allow tool docker 'egress_allow = ["ghcr.io"]'`. A key
+  that you name replaces the shipped list, so take over what you need of it.
+- `-p` opens a port inside the engine only, not on your machine or in the agent's sandbox. Test a service with `docker exec`, or from a second
+  container in the same network.
+- `docker run -it` and Ctrl-C work as usual. Ctrl-C ends a build, and containers in the background go on.
+- `-v` takes paths of the project directories. Files that a container makes there belong to you; `chown` to somebody else fails there.
+- gVisor is not Linux. Builds with many small files take about five times as long; `io_uring`, most `nftables` rules and limits for one
+  container do not work. An image that works here should work elsewhere; one that fails here can still be good.
+- Logins are refused, also in a definition: every container could read them. So only public images can be pulled.
+
+### Using the Docker of this machine
+
+`docker_sandbox = "off"`, in the global config or for one project in `isolait workspace edit`, gives the tool your own Docker instead: all
+images are there, builds have full speed, and gVisor is not needed.
+
+**With it the agent has root on your machine.** A container can mount any path, also what isolait holds back or guards, and no network rule
+holds for it. isolait says so whenever `docker` is allowed. A project, a definition of a tool and a request cannot set it. A change holds from
+the next session.
+
+Your Docker knows your paths, not `/workspaces/NAME`. isolait translates the source of `-v`, `--volume` and `--mount`, and relative paths
+work. An absolute `/workspaces/...` in another place, such as a compose file, does not.
 
 ## Log
 
@@ -136,6 +185,8 @@ status. The credential is taken out. Arguments can still hold private things, so
   repository, read a cluster's secrets, carry data out.
 - **Use a credential with narrow rights.** For `gh`: a fine-grained token for the repositories you work on, without
   administration, kept in a store and named in `secret_env`. For `kubectl`: a service account limited to one namespace.
+- **An image is code of strangers**, and isolait does not check it. In a container it can change the project directories that are writable, and
+  carry what it reads there to the hosts of the tool. A gap in gVisor leads into the tool's sandbox, which has no login.
 - Ctrl-Z stops the waiting command in the agent's sandbox, not the tool itself.
 - The tool does not see the agent's `/tmp` or what the agent wrote into folders that are held in the sandbox. Pass such data
   over standard input, or put it into the project.

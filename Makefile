@@ -29,7 +29,7 @@ test:
 
 # fast tier plus real-kernel tests of the sandbox (user namespaces, bwrap, mounts, cgroups)
 security:
-	$(CLEAN) $(GO) test -race -tags security ./...
+	$(CLEAN) $(GO) test -race -tags security -timeout 20m ./...
 
 # only the host-assumption canaries: run these after a kernel, bwrap or systemd upgrade
 canary:

@@ -37,8 +37,9 @@ safe = true
 
 [provider.docker-hub]
 description = "Docker Hub: pulls of public images"
-# the layers come from a store of Docker that has moved before; all three names were in use in 2026
-hosts = ["registry-1.docker.io", "auth.docker.io", "production.cloudflare.docker.com", "docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com"] # UNVERIFIED
+# the layers come from stores that Docker changes: cloudfront was seen on 2026-12-30 (cli.TestDockerHasAnEngineOfItsOwn), the
+# last two before
+hosts = ["registry-1.docker.io", "auth.docker.io", "production.cloudfront.docker.com", "production.cloudflare.docker.com", "docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com"] # UNVERIFIED
 safe = false
 
 [provider.npm]

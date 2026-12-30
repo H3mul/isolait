@@ -105,6 +105,11 @@ line exists, its mutation in the same change.
 | audit F2 | Foreign host mounts below system directories (WSL driver store, GPU overlays, fuse) are hidden by an empty read-only directory; real partitions are kept; the mount check accepts the mask and still catches a missing one | D3 | `sandbox.TestForeignSubmounts`, `sandbox.TestForeignSubmountsAreMasked`, `plan.TestRoTmpfsRendersAReadOnlyRemount` | M114 (no masks), M115 (fuse not recognised) | fast, security |
 | audit | Kernel log and kernel addresses are not readable from inside (`dmesg` refused, no `/dev/kmsg`, `/proc/kallsyms` shows zeros) and common developer tools (git, node, python3, go, strace when installed) run under the filter | D1, task 3.1 | `sandbox.TestKernelLogAndAddressesAreNotReadable`, `sandbox.TestDeveloperToolsRunUnderTheFilter` | M110 | security |
 | audit | The probes the audit tools run, on every security-tier pass: no capabilities (effective, bounding, ambient), `NoNewPrivs`, a seccomp filter installed, no `/run`, `/mnt`, `/init`, `/dev/kvm` or docker socket, no socket outside `/usr`, user namespaces and `mount` refused, only the session's processes visible | security-audit-tests 2.1 | `sandbox.TestAuditProbes` | M110 (no filter), M101, M102 | security |
+| docker-tool 2.1 | Only the sandbox of the container engine lacks `--disable-userns` and four entries of the filter, and it answers a request for a seccomp listener with `EINVAL`; no definition and no request leads to it | Decision 3 | `sandbox.TestEngineFilter`, `harden.TestDenyFlag`, `daemon.TestOwnEngine`, `config.TestDockerSandbox` | M400 to M403 | fast |
+| docker-tool | `docker` has an engine of its own in gVisor: it starts with the first command, a privileged container with `-v /:/host` sees nothing of the host, no service of the host and no other host is reached, guarded files and held folders hold, an interrupted build ends and a container goes on, a dead engine is replaced, nothing stays after `deny` | Decisions 1, 2, 4, 7 | `cli.TestDockerHasAnEngineOfItsOwn` | `cli` runs it only where gVisor is installed; CI fails without it | security |
+| docker-tool 2.4 | A store that is full fails the command and not the engine; stores that a crash left are removed, those of living engines are not | Decision 6 | `cli.TestDockerStoreIsBounded`, `containers.TestStore` | M408 | security, fast |
+| docker-tool 2.5 | Linux enters what is mounted over the root of a lookup; the engine takes the `runc` that fits | Decision 9 | `containers.TestLinuxEntersMounts`, `TestPickRunc` | n/a | security, fast |
+| docker-tool 2.6 | `docker_sandbox = "off"` comes only from the user, is announced each time, and gives the agent's own sandbox no socket | Decision 10 | `config.TestKeyPlacement`, `keeper.TestHostEngineWarns`, `cli.TestDockerOfTheHost` | M404, M407 | fast, security |
 
 ## Host-assumption canaries
 
@@ -365,6 +370,17 @@ Each mutation is applied by `scripts/mutations.py` to a scratch copy; the named 
 | M397 | The session gets an image whose path it put on the clipboard itself | `cli.TestPasteOfWhatTheSessionCopied` |
 | M398 | The same with a blank or a line end that the terminal drops | `cli.TestPasteOfWhatTheSessionCopied` |
 | M399 | The sandbox can write to the folder with the pasted images | `cli.TestPasteAnImage` |
+| M400 | Every sandbox lacks the four mount calls in its list | `sandbox.TestEngineFilter` |
+| M401 | The engine's filter lets gVisor ask for a listener | `sandbox.TestEngineFilter` |
+| M402 | The rule about a flag looks at the wrong argument | `harden.TestDenyFlag` |
+| M403 | The sandbox of every tool has the weaker rules | `daemon.TestOwnEngine` |
+| M404 | A repository can turn the isolation of `docker` off | `config.TestDockerSandbox` |
+| M405 | A definition gives `docker` a login | `config.TestDockerSandbox` |
+| M406 | A dead engine is used again | `keeper.TestEngineThatEnds` |
+| M407 | The question about `docker` does not say that it is root | `keeper.TestHostEngineWarns` |
+| M408 | The store of a living engine is removed | `containers.TestStore` |
+| M409 | A command whose caller is gone runs on in the engine | `containers.TestExec` |
+| M410 | A set-user-ID program of a project counts in the engine | `containers.TestBinds` |
 
 Not mutated on purpose: the `os.Getpid() == 1` guard before `kill(-1)` in the init shim (outside a PID namespace
 it would signal every process the user owns; `initshim.TestShutdownLeavesUnrelatedProcessesAlone` guards it). Not

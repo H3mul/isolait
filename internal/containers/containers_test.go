@@ -48,7 +48,7 @@ esac
 	write("runsc", `while [ "$1" ]; do case $1 in
 --*) [ "$1" = --root ] || [ "$1" = --passt-binary ] && shift; shift;;
 exec) shift; break;;
-kill) shift; [ "$1" = -pid ] || exit 9; echo "$2 $4" >> "$FAKE/kills"; kill -"$4" "$2"; exit;;
+kill) shift; [ "$1" = -pgid ] || exit 9; echo "$2 $4" >> "$FAKE/kills"; kill -"$4" -- -"$2"; exit;;
 *) exit 8;;
 esac; done
 while [ "$1" ]; do case $1 in
@@ -57,7 +57,7 @@ while [ "$1" ]; do case $1 in
 engine) shift; break;;
 esac; done
 env --default-signal=INT setsid "$@" <&0 &
-echo $! > "$pid.x"; mv "$pid.x" "$pid"
+[ -z "$pid" ] || { echo $! > "$pid.x"; mv "$pid.x" "$pid"; }
 wait $!
 `)
 	t.Setenv("PATH", d+":"+os.Getenv("PATH"))
@@ -304,5 +304,21 @@ func TestHostSocket(t *testing.T) {
 		if s, err := HostSocket(); err == nil {
 			t.Errorf("%s: %s", h, s)
 		}
+	}
+}
+
+// docker-tool 2.2: the engine sees /usr read-only, and nothing of the host as set-user-ID.
+func TestBinds(t *testing.T) {
+	bs, err := binds(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range bs {
+		if !strings.Contains(strings.Join(b.Options, " "), "nosuid") {
+			t.Errorf("%+v", b)
+		}
+	}
+	if len(bs) == 0 || bs[0].Source != "/usr" {
+		t.Errorf("%+v", bs)
 	}
 }
