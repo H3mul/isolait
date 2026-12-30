@@ -3,10 +3,12 @@
 import ctypes
 import json
 import os
+import shutil
 import signal
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 
 # denyTable of internal/sandbox/seccomp.go, with the numbers of x86_64. The filter is for finding out what runsc needs;
@@ -93,7 +95,7 @@ def config(uid, gid, store, binds, argv, cgroup=True):
         "ociVersion": "1.0.2",
         "process": {
             "user": {"uid": 0, "gid": 0}, "args": argv, "cwd": "/",
-            "env": ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root"],
+            "env": ["PATH=/shim:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root"],
             "capabilities": {k: caps for k in ("bounding", "effective", "permitted")},
         },
         "root": {"path": "rootfs"}, "hostname": "engine", "mounts": mounts, "annotations": notes,
@@ -106,23 +108,54 @@ def config(uid, gid, store, binds, argv, cgroup=True):
     }
 
 
+def relay(gv, argv):
+    """`runsc exec`, with the signals that this process gets. Without a terminal runsc does not pass them on: it ends, and
+    the command goes on inside (runsc/cmd/exec.go). gv is runsc with its flags, argv what comes after `exec`."""
+    folder = tempfile.mkdtemp()
+    pid = os.path.join(folder, "pid")
+    p = subprocess.Popen(gv + ["exec", "-internal-pid-file", pid] + argv, start_new_session=True)
+
+    def forward(sig, _):
+        # a command whose caller is gone is asked to end; `kill` takes the number inside gVisor
+        name = "INT" if sig == signal.SIGINT else "TERM"
+        try:
+            with open(pid) as f:
+                subprocess.run(gv + ["kill", "-pid", f.read().strip(), "engine", name], check=False)
+        except OSError as e:
+            print(f"no signal sent: {e}", file=sys.stderr)
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, forward)
+    code = p.wait()
+    shutil.rmtree(folder, ignore_errors=True)
+    return code if code >= 0 else 128 - code
+
+
 def interrupt(marker, argv):
-    """Runs argv in a process group of its own, sends Ctrl-C when marker is printed; 0 when it then ends in time."""
+    """Runs argv in a process group of its own and sends Ctrl-C when marker is printed; 0 when all of it ends in 30 s."""
     p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True,
                          preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
-    signal.signal(signal.SIGALRM, lambda *_: os.killpg(p.pid, signal.SIGKILL))
+
+    def late(*_):
+        raise TimeoutError
+    signal.signal(signal.SIGALRM, late)
     signal.alarm(90)
-    seen = False
-    for line in p.stdout:
-        print(line, end="", flush=True)
-        if marker in line and not seen:
-            seen = True
-            time.sleep(2)
-            os.killpg(p.pid, signal.SIGINT)
-            signal.alarm(20)
-    code = p.wait()
-    print(f"marker seen: {seen}, exit {code}")
-    return 0 if seen and code != -signal.SIGKILL else 1
+    seen = 0.0
+    try:
+        for line in p.stdout:  # ends when nobody can write any more, so a command that goes on inside is noticed
+            print(line, end="", flush=True)
+            if marker in line and not seen:
+                time.sleep(2)
+                seen = time.time()
+                os.killpg(p.pid, signal.SIGINT)
+                signal.alarm(30)
+        code = p.wait()
+    except TimeoutError:
+        print("it did not end in time" if seen else "the marker did not come")
+        os.killpg(p.pid, signal.SIGKILL)
+        return 1
+    signal.alarm(0)
+    print(f"ended {time.time() - seen:.1f} s after Ctrl-C with {code}" if seen else "the marker did not come")
+    return 0 if seen and code != 0 else 1
 
 
 def main(a):
@@ -147,6 +180,9 @@ def main(a):
     elif a[0] == "config":  # uid gid store|memory|"" bind:ro,bind:rw -- argv
         cut = a.index("--")
         json.dump(config(int(a[1]), int(a[2]), a[3], a[4:cut], a[cut + 1:], "nocgroup" not in os.environ.get("SPIKE_LOOSE", "")), sys.stdout, indent=1)
+    elif a[0] == "relay":  # runsc FLAGS... exec ARGS...
+        cut = a.index("exec")
+        return relay(a[1:cut], a[cut + 1:])
     elif a[0] == "interrupt":
         return interrupt(a[1], a[2:])
     return 0

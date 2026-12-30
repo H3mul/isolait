@@ -49,6 +49,18 @@ if [ ! -x "$gvisor/runsc" ]; then
   { tar --zstd -xf "$w/gvisor.tar.zstd" -C "$w/gvisor" && mv "$w/gvisor" "$gvisor"; } || skip "gVisor could not be unpacked"
 fi
 
+# the newest runc finds a new mount by looking up ".." in a restricted root, which gVisor answers differently: these do not
+runtimes=$cache/runtimes
+mkdir -p "$runtimes"
+fetch() { # fetch NAME SHA256 URL
+  [ -x "$runtimes/$1" ] && return
+  curl -fsSL --retry 2 -o "$w/$1" "$3" || skip "$1 could not be downloaded"
+  echo "$2  $w/$1" | sha256sum -c --quiet || { echo "FAIL: the checksum of $1 is wrong"; exit 1; }
+  chmod +x "$w/$1" && mv "$w/$1" "$runtimes/$1"
+}
+fetch crun-1.32 5774caf8c8829ddd80581b8cb43b49ead741bc07d647c80b857d66674764bae7 https://github.com/containers/crun/releases/download/1.32/crun-1.32-linux-amd64
+fetch runc-1.6.0 84da88622bbfa6dcccf52262ef52e81847ff5831190be71fdc7db1358bd199a4 https://github.com/opencontainers/runc/releases/download/v1.6.0/runc.amd64
+
 # --- the outer sandbox, as internal/sandbox makes that of a tool, but with user namespaces
 marker=host-marker-$$
 touch "$w/$marker"
@@ -69,7 +81,7 @@ outer() { # outer DIR FILTER COMMAND...: DIR has out, store, project and readonl
   for d in /etc/ssl /etc/ca-certificates /etc/pki /etc/alternatives /etc/ld.so.cache; do [ -e $d ] && a+=(--ro-bind "$d" "$d"); done
   a+=(--dev /dev --proc /proc --tmpfs /tmp)
   [[ " ${loose:-} " = *" noprocmask "* ]] || a+=(--ro-bind /dev/null /proc/keys --ro-bind /dev/null /proc/key-users)
-  a+=(--ro-bind "$w/resolv.conf" /etc/resolv.conf --ro-bind "$here" /spike --ro-bind "$gvisor" /spike-gvisor
+  a+=(--ro-bind "$w/resolv.conf" /etc/resolv.conf --ro-bind "$here" /spike --ro-bind "$gvisor" /spike-gvisor --ro-bind "$runtimes" /spike-runtimes
     --bind "$dir/out" /out --bind "$dir/store" /store
     --bind "$dir/project" /workspaces/project --ro-bind "$dir/readonly" /workspaces/readonly
     --setenv SPIKE_LOOSE "${loose:-}" --setenv PATH /usr/bin:/usr/sbin --setenv HOME /tmp --setenv SPIKE_MARKER "$marker" --setenv SPIKE_PORT "$port")
@@ -96,7 +108,6 @@ probe() { # probe NET NAME CALL...
 }
 mapfile -t calls < <(python3 "$here/helper.py" names)
 jobs_max=$(($(nproc) / 2)); [ $jobs_max -gt 6 ] && jobs_max=6; [ $jobs_max -lt 1 ] && jobs_max=1
-running=()
 echo "gVisor in the outer sandbox:"
 echo "  kernel $(uname -r), $(bwrap --version), $(pasta --version | head -n 1)"
 [ -z "${SPIKE_NO_LISTENER:-}" ] || echo "  the one seccomp listener is taken, by WSL or a sandbox around this: gVisor is told that there are none, and uses its slower way"
@@ -110,7 +121,8 @@ else
 fi
 declare -A looser=()
 ways=(noprocmask rootless nodirectfs nocgroup noraw ondisk)
-for net in host sandbox; do
+# shellcheck disable=SC2043  # `host` works too, but then a plain `docker run` has no network
+for net in sandbox; do
   loose=
   probe $net baseline
   if [ ! -e "$w/ok-$net-baseline" ]; then
@@ -134,6 +146,15 @@ for net in host sandbox; do
     echo "  it starts with any one of: ${helps[*]:-none, only with all of ${ways[*]}}. Going on with: ${looser[$net]}"
   fi
   loose=${looser[$net]:-}
+  # what the first run found; only when that is not enough, each call is tried
+  known="pivot_root umount2 mount mount_setattr"
+  rest=()
+  for c in "${calls[@]}"; do [[ " $known " = *" $c "* ]] || rest+=("$c"); done
+  probe $net rest "${rest[@]}"
+  if [ -e "$w/ok-$net-rest" ]; then
+    echo "  PASS: with --network=$net and isolait's filter without: $known"
+    continue
+  fi
   probes=()
   for c in "${calls[@]}"; do
     probe $net "$c" "$c" &
@@ -146,37 +167,37 @@ for net in host sandbox; do
   probe $net rest "${rest[@]}"
   echo "  PASS: with --network=$net; calls that it needs: ${need[*]:-none}"
   if [ -e "$w/ok-$net-rest" ]; then echo "  PASS: with all others denied"; else echo "  FAIL: with all others denied at once"; cp "$w/none.bpf" "$w/$net-rest.bpf"; fi
-  running+=("$net")
 done
-[ ${#running[@]} -gt 0 ] || { echo "RESULT: FAIL, gVisor does not run in there"; exit 1; }
+[ -e "$w/sandbox-rest.bpf" ] || { echo "RESULT: FAIL, gVisor does not run in there"; exit 1; }
 
-# --- one engine for each way of the network, side by side
+# --- one engine for each container runtime, side by side
+running=(crun-1.32 runc-1.6.0)
 export -f outer
-export w here gvisor marker port
+export w here gvisor runtimes marker port
 scope=()
 if systemd-run --user --scope --quiet --unit="$unit-try" true 2> /dev/null; then scope=(yes); else echo "SKIP: memory and processes, because there is no user manager of systemd"; fi
 engine() { # the first combination that starts goes on to the checks
-  local net=$1 filter store at f try=0
-  export loose=${looser[$net]:-}
+  local kind=$1 filter store at f try=0
+  export loose=${looser[sandbox]:-}
   for filter in rest none; do
     for store in disk memory; do
-      try=$((try + 1)) at=$w/$net
+      try=$((try + 1)) at=$w/$kind
       rm -rf "$at" && folder "$at"
       f=$w/none.bpf
-      [ $filter = rest ] && f=$w/$net-rest.bpf
+      [ $filter = rest ] && f=$w/sandbox-rest.bpf
       echo "filter $filter, store $store, looser than planned: ${loose:-nothing}" > "$at/out/how"
       if [ ${#scope[@]} -gt 0 ]; then
         # shellcheck disable=SC2016
-        systemd-run --user --scope --quiet --unit="$unit-$net-$try" -p TasksMax=4096 bash -c \
+        systemd-run --user --scope --quiet --unit="$unit-$kind-$try" -p TasksMax=4096 bash -c \
           'cut -d: -f3 /proc/self/cgroup > "$1/out/cgroup"; outer "$@"' _ \
-          "$at" "$f" /spike/inside.sh engine "$net" $store > "$w/$net-$try.log" 2>&1
+          "$at" "$f" /spike/inside.sh engine sandbox $store "$kind" > "$w/$kind-$try.log" 2>&1
       else
-        outer "$at" "$f" /spike/inside.sh engine "$net" $store > "$w/$net-$try.log" 2>&1
+        outer "$at" "$f" /spike/inside.sh engine sandbox $store "$kind" > "$w/$kind-$try.log" 2>&1
       fi
       [ -e "$at/out/booted" ] && return
     done
   done
-  touch "$w/$net/out/gone"
+  touch "$w/$kind/out/gone"
 }
 
 memory() { # what the programs hold; the file cache of a store on the disk is counted apart, the kernel can drop it
@@ -186,41 +207,41 @@ memory() { # what the programs hold; the file cache of a store on the disk is co
   awk '$1 == "anon" || $1 == "shmem" { a += $2 } $1 == "file" { f = $2 } $1 == "shmem" { s = $2 }
     END { printf "%d MB, and %d MB of file cache", a / 1048576, (f - s) / 1048576 }' "$cg/memory.stat"
 }
-tell() { local net; for net in "${up[@]}"; do touch "$w/$net/out/$1"; done; }
+tell() { local kind; for kind in "${up[@]}"; do touch "$w/$kind/out/$1"; done; }
 until_all() { # until each engine has written a file, or has ended
-  local net
-  for net in "${up[@]}"; do until [ -e "$w/$net/out/$1" ] || ! kill -0 "${pid[$net]}" 2> /dev/null; do sleep 0.2; done; done
+  local kind
+  for kind in "${up[@]}"; do until [ -e "$w/$kind/out/$1" ] || ! kill -0 "${pid[$kind]}" 2> /dev/null; do sleep 0.2; done; done
 }
 
 declare -A pid=()
-for net in "${running[@]}"; do engine "$net" & pid[$net]=$!; done
+for kind in "${running[@]}"; do engine "$kind" & pid[$kind]=$!; done
 up=()
-for net in "${running[@]}"; do
-  until [ -e "$w/$net/out/booted" ] || ! kill -0 "${pid[$net]}" 2> /dev/null; do sleep 0.2; done
-  if [ -e "$w/$net/out/booted" ]; then up+=("$net"); fi
+for kind in "${running[@]}"; do
+  until [ -e "$w/$kind/out/booted" ] || ! kill -0 "${pid[$kind]}" 2> /dev/null; do sleep 0.2; done
+  if [ -e "$w/$kind/out/booted" ]; then up+=("$kind"); fi
 done
 idle=()
-for net in "${up[@]}"; do idle+=("$(memory "$w/$net")"); done
+for kind in "${up[@]}"; do idle+=("$(memory "$w/$kind")"); done
 tell go-tests
 [ ${#up[@]} -gt 0 ] && echo "the checks run (a few minutes: they download images)"
 until_all tested
-for net in "${up[@]}"; do # one after the other, as they are timed
-  touch "$w/$net/out/go-timed"
-  until [ -e "$w/$net/out/timed" ] || ! kill -0 "${pid[$net]}" 2> /dev/null; do sleep 0.2; done
+for kind in "${up[@]}"; do # one after the other, as they are timed
+  touch "$w/$kind/out/go-timed"
+  until [ -e "$w/$kind/out/timed" ] || ! kill -0 "${pid[$kind]}" 2> /dev/null; do sleep 0.2; done
 done
 
 # --- what came out
 good=
 i=0
-for net in "${running[@]}"; do
+for kind in "${running[@]}"; do
   echo
-  at=$w/$net
+  at=$w/$kind
   if [ ! -e "$at/out/booted" ]; then
-    echo "=== --network=$net: FAIL, the engine does not start. The last tries:"
-    for l in "$w/$net"-[1-4].log; do echo "  -- $l" | sed "s#$w/##"; tail -n 14 "$l" | sed 's/^/  /'; done
+    echo "=== $kind: FAIL, the engine does not start. The last tries:"
+    for l in "$w/$kind"-[1-4].log; do echo "  -- $l" | sed "s#$w/##"; tail -n 14 "$l" | sed 's/^/  /'; done
     continue
   fi
-  echo "=== --network=$net, $(cat "$at/out/how")"
+  echo "=== $kind, $(cat "$at/out/how")"
   ok=yes
   for c in $required; do
     line=$(grep -E "^(PASS|FAIL) $c " "$at/out/results" 2> /dev/null)
@@ -228,7 +249,7 @@ for net in "${running[@]}"; do
     if [[ $line != PASS* ]]; then ok=; tail -n 15 "$at/out/log/$c" 2> /dev/null | sed 's/^/      /'; fi
   done
   echo "  only to know:"
-  for c in plain_run names mirror; do
+  for c in build_mounts plain_run names mirror; do
     line=$(grep -E "^(PASS|FAIL) $c " "$at/out/results" 2> /dev/null)
     echo "  ${line:-FAIL $c (did not run)}"
     [[ $line == PASS* ]] || tail -n 5 "$at/out/log/$c" 2> /dev/null | sed 's/^/      /'
@@ -240,12 +261,12 @@ for net in "${running[@]}"; do
     echo "  most processes and threads at once: $(cat "/sys/fs/cgroup$(cat "$at/out/cgroup")/pids.peak" 2> /dev/null || echo unknown) of 4096"
   fi
   i=$((i + 1))
-  [ -n "$ok" ] && good+=" $net"
+  [ -n "$ok" ] && good+=" $kind"
 done
 tell go-stop
 for _ in {1..50}; do # until the engines have ended, so that nothing disturbs what is timed next
   left=
-  for net in "${up[@]}"; do kill -0 "${pid[$net]}" 2> /dev/null && left=yes; done
+  for kind in "${up[@]}"; do kill -0 "${pid[$kind]}" 2> /dev/null && left=yes; done
   [ -z "$left" ] && break
   sleep 0.2
 done
@@ -265,4 +286,4 @@ if [ "${1:-}" = --host-docker ]; then
 fi
 
 echo
-if [ -n "$good" ]; then echo "RESULT: PASS with --network:$good"; else echo "RESULT: FAIL"; exit 1; fi
+if [ -n "$good" ]; then echo "RESULT: PASS with$good"; else echo "RESULT: FAIL"; exit 1; fi

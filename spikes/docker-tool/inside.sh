@@ -2,9 +2,9 @@
 # shellcheck disable=SC2329  # check() calls the functions by name
 # Runs in the outer sandbox, started by run.sh: gVisor, the Docker engine in it, and the checks.
 #   inside.sh probe NET            starts gVisor once, without an engine
-#   inside.sh engine NET STORE     NET is host or sandbox, STORE is disk or memory
+#   inside.sh engine NET STORE RUNTIME   STORE is disk or memory, RUNTIME a file in /spike-runtimes
 set -u
-what=$1 net=$2 store=${3:-}
+what=$1 net=$2 store=${3:-} runtime=${4:-}
 spike=${SPIKE_DIR:-/spike}
 b=${SPIKE_TMP:-/tmp}/bundle
 state=${SPIKE_TMP:-/tmp}/runsc
@@ -30,6 +30,10 @@ bundle() { # bundle STORE COMMAND...: the root of the engine is this sandbox's /
   done
   for d in /workspaces/*; do [ -d "$d" ] && { mkdir -p "$b/rootfs$d"; binds+=("$d:$([ -w "$d" ] && echo rw || echo ro)"); }; done
   cp "$spike"/start-engine.sh "$b/rootfs/start-engine.sh"
+  # first in PATH: the container runtime under test, and the iptables that gVisor knows
+  mkdir -p "$b/rootfs/shim"
+  [ -z "$runtime" ] || cp "${SPIKE_RUNTIMES:-/spike-runtimes}/$runtime" "$b/rootfs/shim/runc"
+  for d in iptables ip6tables; do ln -sfn "/usr/bin/$d-legacy" "$b/rootfs/shim/$d"; done
   python3 "$spike"/helper.py config "$(id -u)" "$(id -g)" "$at" "${binds[@]}" -- "$@" > "$b/config.json"
 }
 
@@ -96,6 +100,11 @@ build_stages() {
   context stages <<< $'FROM alpine AS one\nRUN echo built > /x\nFROM alpine\nCOPY --from=one /x /x\nCMD cat /x'
   d build "${n[@]}" -t stages stages && d run --rm "${n[@]}" stages | grep '^built$'
 }
+build_mounts() { # RUN --mount; only to know
+  context mounts <<< $'FROM alpine\nRUN --mount=type=cache,target=/c --mount=type=bind,source=f,target=/f cat /f && echo x > /c/x'
+  echo from-context > "$p/mounts/f"
+  d build --progress=plain --no-cache "${n[@]}" mounts 2>&1 | grep from-context
+}
 mount_rw() {
   d run --rm "${n[@]}" -v "$p:/src" alpine sh -c 'cat /src/in && echo from-container > /src/out' | grep '^from-host$' && grep from-container "$p/out"
 }
@@ -113,7 +122,7 @@ background() {
 }
 interrupt() { # needs the container of `background`
   context slow <<< $'FROM alpine\nRUN echo now-slow && sleep 321'
-  python3 "$spike"/helper.py interrupt now-slow "${gv[@]}" exec -env PATH=/usr/bin:/usr/sbin -env HOME=/root -cwd "$p" engine \
+  python3 "$spike"/helper.py interrupt now-slow python3 "$spike"/helper.py relay "${gv[@]}" exec -env PATH=/usr/bin:/usr/sbin -env HOME=/root -cwd "$p" engine \
     docker build --progress=plain --no-cache "${n[@]}" slow || return 1
   sleep 3
   if run engine pgrep -f 'sleep 32[1]'; then echo "the build goes on"; return 1; fi
@@ -156,7 +165,7 @@ check() { # check NAME: its output goes to a file of its own
   if (set -o pipefail; "$1") > "/out/log/$1" 2>&1; then echo "PASS $1 $(since "$t")" >> /out/results; else echo "FAIL $1 $(since "$t")" >> /out/results; fi
 }
 d pull alpine > /out/log/pull 2>&1 # the checks side by side then have it
-for c in hello build_apt build_users build_stages mount_rw mount_ro privileged host_port plain_run names mirror; do check $c & pids+=($!); done
+for c in hello build_apt build_users build_stages build_mounts mount_rw mount_ro privileged host_port plain_run names mirror; do check $c & pids+=($!); done
 wait "${pids[@]}"
 check background # these two are about signals and running containers: alone, one after the other
 check interrupt
