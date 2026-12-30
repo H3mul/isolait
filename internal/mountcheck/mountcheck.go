@@ -290,7 +290,13 @@ func checkSource(e plan.Entry, m Mount, host []Mount, bad func(string, ...any)) 
 		bad("cannot locate source %s of %s in the host mount table", e.Src, e.Dst)
 		return
 	}
-	if m.Dev != dev || m.Root != root {
+	// The kernel adds //deleted when the host replaced the file after it was bound, as a package upgrade does with
+	// /etc/passwd. No real path has a double slash, so it is still the planned source, in its old version.
+	got := m.Root
+	if e.Kind == plan.RoBind {
+		got = strings.TrimSuffix(got, "//deleted")
+	}
+	if m.Dev != dev || got != root {
 		bad("%s is dev %s root %s, want the source %s (dev %s root %s)", e.Dst, m.Dev, m.Root, e.Src, dev, root)
 	}
 }
