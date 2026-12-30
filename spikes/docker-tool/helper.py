@@ -42,7 +42,7 @@ CAPS = """AUDIT_WRITE CHOWN DAC_OVERRIDE FOWNER FSETID KILL MKNOD NET_BIND_SERVI
 SETUID SYS_ADMIN SYS_CHROOT SYS_PTRACE""".split()
 
 
-def config(uid, gid, store, binds, argv):
+def config(uid, gid, store, binds, argv, cgroup=True):
     """The OCI config of the sandbox: one user ID, as an unprivileged process can map no more."""
     caps = ["CAP_" + c for c in CAPS]
     std = ["nosuid", "noexec", "nodev"]
@@ -56,6 +56,8 @@ def config(uid, gid, store, binds, argv):
         {"destination": "/run", "type": "tmpfs", "source": "run", "options": ["mode=755"]},
         {"destination": "/tmp", "type": "tmpfs", "source": "tmp", "options": ["mode=1777"]},
     ]
+    if not cgroup:
+        mounts = [m for m in mounts if m["type"] != "cgroup"]
     notes = {}
     if store == "memory":
         mounts.append({"destination": "/var/lib/docker", "type": "tmpfs", "source": "docker", "options": ["size=4g"]})
@@ -66,7 +68,7 @@ def config(uid, gid, store, binds, argv):
         notes = {p + "source": store, p + "type": "tmpfs", p + "share": "container", p + "options": "rw,size=8g"}
     for b in binds:
         path, mode = b.rsplit(":", 1)
-        mounts.append({"destination": path, "type": "bind", "source": path, "options": ["rbind", mode]})
+        mounts.append({"destination": path, "type": "bind", "source": path, "options": ["rbind", mode, "nosuid"]})  # the owners of the host are not mapped
     return {
         "ociVersion": "1.0.2",
         "process": {
@@ -76,7 +78,8 @@ def config(uid, gid, store, binds, argv):
         },
         "root": {"path": "rootfs"}, "hostname": "engine", "mounts": mounts, "annotations": notes,
         "linux": {
-            "namespaces": [{"type": t} for t in ("pid", "ipc", "uts", "mount", "user", "network")],
+            # no "network": with --network=host, runsc would make a new, empty one instead of using the present one
+            "namespaces": [{"type": t} for t in ("pid", "ipc", "uts", "mount", "user")],
             "uidMappings": [{"containerID": 0, "hostID": uid, "size": 1}],
             "gidMappings": [{"containerID": 0, "hostID": gid, "size": 1}],
         },
@@ -109,7 +112,7 @@ def main(a):
         sys.stdout.buffer.write(program(a[1:]))
     elif a[0] == "config":  # uid gid store|memory|"" bind:ro,bind:rw -- argv
         cut = a.index("--")
-        json.dump(config(int(a[1]), int(a[2]), a[3], a[4:cut], a[cut + 1:]), sys.stdout, indent=1)
+        json.dump(config(int(a[1]), int(a[2]), a[3], a[4:cut], a[cut + 1:], "nocgroup" not in os.environ.get("SPIKE_LOOSE", "")), sys.stdout, indent=1)
     elif a[0] == "interrupt":
         return interrupt(a[1], a[2:])
     return 0

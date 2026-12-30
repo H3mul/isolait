@@ -11,7 +11,7 @@ It takes several minutes and downloads about 66 MB once, and a few images for ea
 
 **What it does:**
 
-1. Finds out which calls of isolait's seccomp filter gVisor needs, by denying each one alone.
+1. Finds out which calls of isolait's seccomp filter gVisor needs, by denying each one alone. When gVisor does not start as planned, it prints why, tries one looser setting after the other, and goes on with the first that helps.
 2. Starts one engine for each way of the network (`host`: the network of the outer sandbox; `sandbox`: with `passt`), with the smallest filter and the images on the disk first.
 3. Runs the checks in each, and then measures: start, builds, memory, processes, storage.
 

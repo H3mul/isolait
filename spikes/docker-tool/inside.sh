@@ -5,32 +5,48 @@
 #   inside.sh engine NET STORE     NET is host or sandbox, STORE is disk or memory
 set -u
 what=$1 net=$2 store=${3:-}
-b=/tmp/bundle
-gv=(/spike-gvisor/runsc --root /tmp/runsc --ignore-cgroups "--network=$net" --overlay2=root:memory --net-raw --allow-packet-socket-write)
+spike=${SPIKE_DIR:-/spike}
+b=${SPIKE_TMP:-/tmp}/bundle
+state=${SPIKE_TMP:-/tmp}/runsc
+[[ " ${SPIKE_LOOSE:-} " = *" ondisk "* ]] && state=/store/runsc
+gv=("${SPIKE_GVISOR:-/spike-gvisor}/runsc" --root "$state" --ignore-cgroups "--network=$net" --overlay2=root:memory --allow-suid)
+[[ " ${SPIKE_LOOSE:-} " = *" noraw "* ]] || gv+=(--net-raw --allow-packet-socket-write)
+[[ " ${SPIKE_LOOSE:-} " = *" rootless "* ]] && gv+=(--rootless)
+[[ " ${SPIKE_LOOSE:-} " = *" nodirectfs "* ]] && gv+=(--directfs=false)
 
 bundle() { # bundle STORE COMMAND...: the root of the engine is this sandbox's /usr and a small /etc
   local at=$1 d binds=(/usr:ro)
   shift
-  mkdir -p $b/rootfs/{proc,dev,sys,run,tmp,root,usr,var/lib/docker,etc,workspaces}
+  mkdir -p "$b"/rootfs/{proc,dev,sys,run,tmp,root,usr,var/lib/docker,etc,workspaces}
   for d in bin sbin lib lib64; do [ -L "/$d" ] && ln -sfn "$(readlink "/$d")" "$b/rootfs/$d"; done
-  ln -sfn /run $b/rootfs/var/run
-  printf 'root:x:0:0:root:/root:/bin/sh\n' > $b/rootfs/etc/passwd
-  printf 'root:x:0:\ndocker:x:999:\n' > $b/rootfs/etc/group
-  printf '127.0.0.1 localhost engine\n' > $b/rootfs/etc/hosts
-  cp /etc/resolv.conf $b/rootfs/etc/resolv.conf
-  [ -e /etc/ld.so.cache ] && cp /etc/ld.so.cache $b/rootfs/etc/
+  ln -sfn /run "$b/rootfs/var/run"
+  printf 'root:x:0:0:root:/root:/bin/sh\n' > "$b/rootfs/etc/passwd"
+  printf 'root:x:0:\ndocker:x:999:\n' > "$b/rootfs/etc/group"
+  printf '127.0.0.1 localhost engine\n' > "$b/rootfs/etc/hosts"
+  cp /etc/resolv.conf "$b/rootfs/etc/resolv.conf"
+  [ -e /etc/ld.so.cache ] && cp /etc/ld.so.cache "$b/rootfs/etc/"
   for d in /etc/ssl /etc/ca-certificates /etc/pki /etc/alternatives; do
     [ -d "$d" ] && { mkdir -p "$b/rootfs$d"; binds+=("$d:ro"); }
   done
   for d in /workspaces/*; do [ -d "$d" ] && { mkdir -p "$b/rootfs$d"; binds+=("$d:$([ -w "$d" ] && echo rw || echo ro)"); }; done
-  cp /spike/start-engine.sh $b/rootfs/start-engine.sh
-  python3 /spike/helper.py config "$(id -u)" "$(id -g)" "$at" "${binds[@]}" -- "$@" > $b/config.json
+  cp "$spike"/start-engine.sh "$b/rootfs/start-engine.sh"
+  python3 "$spike"/helper.py config "$(id -u)" "$(id -g)" "$at" "${binds[@]}" -- "$@" > "$b/config.json"
 }
 
 if [ "$what" = probe ]; then
   bundle "" /bin/sh -c 'mount -t tmpfs t /tmp && echo gvisor-runs'
-  timeout 20 "${gv[@]}" run -bundle $b probe 2>&1 | grep gvisor-runs
-  exit
+  timeout 20 "${gv[@]}" --debug "--debug-log=$b/debug/" run -bundle "$b" probe < /dev/null > "$b/said" 2>&1
+  code=$?
+  grep -qx gvisor-runs "$b/said" && exit
+  echo "runsc ended with $code (124: not within 20 s) and said:"
+  tail -n 6 "$b/said" | cut -c1-400
+  for f in "$b"/debug/*; do
+    [ -s "$f" ] || continue
+    echo "- log of ${f##*.[0-9][0-9][0-9][0-9][0-9][0-9].}:"
+    grep -E '^[WEF][0-9]|FATAL|panic|denied|not permitted' "$f" | grep -vE 'config.go|PERF:|SECURITY:' | tail -n 5 | cut -c1-400
+    grep -vE "config.go" "$f" | tail -n 1 | cut -c1-300
+  done
+  exit 1
 fi
 
 run() { timeout -k 5 "${limit:-300}" "${gv[@]}" exec -env PATH=/usr/bin:/usr/sbin -env HOME=/root "$@"; }
@@ -45,7 +61,7 @@ at=memory
 [ "$store" = disk ] && at=/store
 bundle "$at" /start-engine.sh "$net"
 began=$(now)
-setsid "${gv[@]}" run -bundle $b engine > /out/log/engine 2>&1 < /dev/null &
+setsid "${gv[@]}" run -bundle "$b" engine > /out/log/engine 2>&1 < /dev/null &
 main=$!
 until limit=10 d version > /out/log/version 2>&1; do
   if ! kill -0 $main 2> /dev/null || awk -v s="$(since "$began")" 'BEGIN { exit !(s > 60) }'; then
@@ -97,7 +113,7 @@ background() {
 }
 interrupt() { # needs the container of `background`
   context slow <<< $'FROM alpine\nRUN echo now-slow && sleep 321'
-  python3 /spike/helper.py interrupt now-slow "${gv[@]}" exec -env PATH=/usr/bin:/usr/sbin -env HOME=/root -cwd "$p" engine \
+  python3 "$spike"/helper.py interrupt now-slow "${gv[@]}" exec -env PATH=/usr/bin:/usr/sbin -env HOME=/root -cwd "$p" engine \
     docker build --progress=plain --no-cache "${n[@]}" slow || return 1
   sleep 3
   if run engine pgrep -f 'sleep 32[1]'; then echo "the build goes on"; return 1; fi

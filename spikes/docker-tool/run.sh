@@ -67,11 +67,12 @@ outer() { # outer DIR FILTER COMMAND...: DIR has out, store, project and readonl
     --die-with-parent --new-session --cap-drop ALL --clearenv --ro-bind /usr /usr)
   for d in /bin /sbin /lib /lib64; do [ -L $d ] && a+=(--symlink "$(readlink "$d")" "$d"); done
   for d in /etc/ssl /etc/ca-certificates /etc/pki /etc/alternatives /etc/ld.so.cache; do [ -e $d ] && a+=(--ro-bind "$d" "$d"); done
-  a+=(--dev /dev --proc /proc --ro-bind /dev/null /proc/keys --ro-bind /dev/null /proc/key-users --tmpfs /tmp
-    --ro-bind "$w/resolv.conf" /etc/resolv.conf --ro-bind "$here" /spike --ro-bind "$gvisor" /spike-gvisor
+  a+=(--dev /dev --proc /proc --tmpfs /tmp)
+  [[ " ${loose:-} " = *" noprocmask "* ]] || a+=(--ro-bind /dev/null /proc/keys --ro-bind /dev/null /proc/key-users)
+  a+=(--ro-bind "$w/resolv.conf" /etc/resolv.conf --ro-bind "$here" /spike --ro-bind "$gvisor" /spike-gvisor
     --bind "$dir/out" /out --bind "$dir/store" /store
     --bind "$dir/project" /workspaces/project --ro-bind "$dir/readonly" /workspaces/readonly
-    --setenv PATH /usr/bin:/usr/sbin --setenv HOME /tmp --setenv SPIKE_MARKER "$marker" --setenv SPIKE_PORT "$port")
+    --setenv SPIKE_LOOSE "${loose:-}" --setenv PATH /usr/bin:/usr/sbin --setenv HOME /tmp --setenv SPIKE_MARKER "$marker" --setenv SPIKE_PORT "$port")
   # pasta stands for netd: a network of its own, from which the loopback of the host cannot be reached
   # shellcheck disable=SC2016
   pasta --quiet -4 --config-net --no-map-gw --dns-forward 10.0.2.3 -t none -u none -T none -U none -- \
@@ -93,13 +94,41 @@ mapfile -t calls < <(python3 "$here/helper.py" names)
 jobs_max=$(($(nproc) / 2)); [ $jobs_max -gt 6 ] && jobs_max=6; [ $jobs_max -lt 1 ] && jobs_max=1
 running=()
 echo "gVisor in the outer sandbox:"
+echo "  kernel $(uname -r), $(bwrap --version), $(pasta --version | head -n 1)"
+# the control: gVisor on the host itself, with no sandbox around it
+mkdir "$w/bare"
+if SPIKE_DIR=$here SPIKE_GVISOR=$gvisor SPIKE_TMP=$w/bare "$here/inside.sh" probe none > "$w/bare.log" 2>&1; then
+  echo "  it starts on this host without the outer sandbox"
+else
+  echo "  it does not even start without the outer sandbox:"
+  sed 's/^/    /' "$w/bare.log"
+fi
+declare -A looser=()
+ways=(noprocmask rootless nodirectfs nocgroup noraw ondisk)
 for net in host sandbox; do
+  loose=
   probe $net baseline
   if [ ! -e "$w/ok-$net-baseline" ]; then
-    echo "  FAIL: with --network=$net it does not start"
-    tail -n 12 "$w/p-$net-baseline.log" | sed 's/^/    /'
-    continue
+    echo "  with --network=$net it does not start as planned:"
+    sed 's/^/    /' "$w/p-$net-baseline.log"
+    probes=()
+    for v in "${ways[@]}"; do loose=$v probe $net "$v" & probes+=($!); done
+    wait "${probes[@]}"
+    loose="${ways[*]}" probe $net all-looser
+    helps=()
+    for v in "${ways[@]}"; do [ -e "$w/ok-$net-$v" ] && helps+=("$v"); done
+    if [ ${#helps[@]} -gt 0 ]; then
+      looser[$net]=${helps[0]}
+    elif [ -e "$w/ok-$net-all-looser" ]; then
+      looser[$net]="${ways[*]}"
+    else
+      echo "  FAIL: with --network=$net nothing of this helps: ${ways[*]}. With all of it:"
+      sed 's/^/    /' "$w/p-$net-all-looser.log"
+      continue
+    fi
+    echo "  it starts with any one of: ${helps[*]:-none, only with all of ${ways[*]}}. Going on with: ${looser[$net]}"
   fi
+  loose=${looser[$net]:-}
   probes=()
   for c in "${calls[@]}"; do
     probe $net "$c" "$c" &
@@ -123,13 +152,14 @@ scope=()
 if systemd-run --user --scope --quiet --unit="$unit-try" true 2> /dev/null; then scope=(yes); else echo "SKIP: memory and processes, because there is no user manager of systemd"; fi
 engine() { # the first combination that starts goes on to the checks
   local net=$1 filter store at f try=0
+  export loose=${looser[$net]:-}
   for filter in rest none; do
     for store in disk memory; do
       try=$((try + 1)) at=$w/$net
       rm -rf "$at" && folder "$at"
       f=$w/none.bpf
       [ $filter = rest ] && f=$w/$net-rest.bpf
-      echo "filter $filter, store $store" > "$at/out/how"
+      echo "filter $filter, store $store, looser than planned: ${loose:-nothing}" > "$at/out/how"
       if [ ${#scope[@]} -gt 0 ]; then
         # shellcheck disable=SC2016
         systemd-run --user --scope --quiet --unit="$unit-$net-$try" -p TasksMax=4096 bash -c \
