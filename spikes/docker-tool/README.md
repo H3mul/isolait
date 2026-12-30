@@ -17,6 +17,8 @@ It takes several minutes and downloads about 66 MB once, and a few images for ea
 
 `RESULT: PASS` means that all the required checks passed for at least one way of the network. "only to know" does not count.
 
+**On WSL:** in some network modes, such as `mirrored`, WSL holds the one seccomp listener that a process can have, and gVisor stops with `device or resource busy`. The script sees that and lets the filter of the outer sandbox answer that there are no listeners. gVisor then uses the way that it has for older kernels, which is slower.
+
 **What stands for something else:** `pasta` stands for `netd`, so the list of allowed hosts is not tested, only that the loopback of the host is out of reach.
 
 Remove it: `rm -r ~/.cache/isolait-spike-docker`. The folder `spikes/docker-tool` goes away when the tool is built.

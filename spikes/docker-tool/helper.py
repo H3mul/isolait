@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """What the spike cannot do well in bash: a seccomp filter, an OCI config and an interrupted command."""
+import ctypes
 import json
 import os
 import signal
@@ -23,11 +24,16 @@ DENIED = {
     "uselib": 134, "ustat": 136, "modify_ldt": 154, "nfsservctl": 180, "get_kernel_syms": 177, "query_module": 178,
     "sysfs": 139, "_sysctl": 156,
 }
-EPERM, ENOSYS = 1, 38
+EPERM, EBUSY, EFAULT, EINVAL, ENOSYS = 1, 16, 14, 22, 38
+SECCOMP, NEW_LISTENER = 317, 8
 
 
-def program(names):
-    """A filter that denies the named calls and allows all others."""
+def program(names, no_listener=False):
+    """A filter that denies the named calls and allows all others.
+
+    A process can have one seccomp listener, inherited from its parents. WSL takes it for all processes in some of its
+    network modes (microsoft/WSL#9548). gVisor asks whether the kernel has listeners, not whether one is free, and then
+    fails with EBUSY. With no_listener the filter says EINVAL, as a kernel without them, and gVisor uses its other way."""
     def ins(code, jt, jf, k):
         return struct.pack("HBBI", code, jt, jf, k)
     load, equal, ret = 0x20, 0x15, 0x06
@@ -35,7 +41,21 @@ def program(names):
     out = [ins(load, 0, 0, 4), ins(equal, 1, 0, 0xC000003E), ins(ret, 0, 0, kill), ins(load, 0, 0, 0)]
     for n in names:
         out += [ins(equal, 0, 1, DENIED[n]), ins(ret, 0, 0, errno | (ENOSYS if n.startswith("io_uring") else EPERM))]
+    if no_listener:
+        out += [ins(equal, 0, 3, SECCOMP), ins(load, 0, 0, 24), ins(0x45, 0, 1, NEW_LISTENER), ins(ret, 0, 0, errno | EINVAL)]
     return b"".join(out + [ins(ret, 0, 0, allow)])
+
+
+class Prog(ctypes.Structure):
+    _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.c_char_p)]
+
+
+def install(prog, flags=0):
+    """Puts a filter on this process; 0 or the error number. Without a filter it only asks, as gVisor does."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.prctl(38, 1, 0, 0, 0)  # PR_SET_NO_NEW_PRIVS
+    p = ctypes.byref(Prog(len(prog) // 8, prog)) if prog else None
+    return ctypes.get_errno() if libc.syscall(SECCOMP, 1, flags, p) < 0 else 0
 
 
 CAPS = """AUDIT_WRITE CHOWN DAC_OVERRIDE FOWNER FSETID KILL MKNOD NET_BIND_SERVICE NET_ADMIN NET_RAW SETFCAP SETGID SETPCAP
@@ -109,7 +129,21 @@ def main(a):
     if a[0] == "names":
         print("\n".join(DENIED))
     elif a[0] == "filter":
-        sys.stdout.buffer.write(program(a[1:]))
+        sys.stdout.buffer.write(program(a[1:], "SPIKE_NO_LISTENER" in os.environ))
+    elif a[0] == "listener":  # taken, or free; in a process that ends right after
+        print("taken" if install(program([]), NEW_LISTENER) == EBUSY else "free")
+    elif a[0] == "under":  # FILTER COMMAND...
+        with open(a[1], "rb") as f:
+            error = install(f.read())
+        if error:
+            sys.exit(f"the filter could not be installed: {os.strerror(error)}")
+        os.execvp(a[2], a[2:])
+    elif a[0] == "selftest":  # the filter answers what gVisor takes for "not supported"
+        before = install(None, NEW_LISTENER)
+        assert install(program(["reboot"], True)) == 0
+        assert before == EFAULT and install(None, NEW_LISTENER) == EINVAL, "wrong answer about listeners"
+        assert install(program([])) == 0, "a filter without a listener has to work still"
+        print("ok")
     elif a[0] == "config":  # uid gid store|memory|"" bind:ro,bind:rw -- argv
         cut = a.index("--")
         json.dump(config(int(a[1]), int(a[2]), a[3], a[4:cut], a[cut + 1:], "nocgroup" not in os.environ.get("SPIKE_LOOSE", "")), sys.stdout, indent=1)

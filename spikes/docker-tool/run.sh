@@ -82,6 +82,10 @@ echo "nameserver 10.0.2.3" > "$w/resolv.conf"
 folder() { mkdir -p "$1"/{out,store,project,readonly} && echo from-host > "$1/project/in" && echo from-host > "$1/readonly/in"; }
 
 # --- which calls of isolait's filter runsc needs: each is denied alone, a few at a time
+if [ "$(python3 "$here/helper.py" listener)" = taken ]; then
+  export SPIKE_NO_LISTENER=yes
+  python3 "$here/helper.py" selftest > /dev/null || { echo "FAIL: the filter does not do what it should"; exit 1; }
+fi
 python3 "$here/helper.py" filter > "$w/none.bpf"
 probe() { # probe NET NAME CALL...
   local net=$1 name=$2
@@ -95,9 +99,10 @@ jobs_max=$(($(nproc) / 2)); [ $jobs_max -gt 6 ] && jobs_max=6; [ $jobs_max -lt 1
 running=()
 echo "gVisor in the outer sandbox:"
 echo "  kernel $(uname -r), $(bwrap --version), $(pasta --version | head -n 1)"
+[ -z "${SPIKE_NO_LISTENER:-}" ] || echo "  the one seccomp listener is taken, by WSL or a sandbox around this: gVisor is told that there are none, and uses its slower way"
 # the control: gVisor on the host itself, with no sandbox around it
 mkdir "$w/bare"
-if SPIKE_DIR=$here SPIKE_GVISOR=$gvisor SPIKE_TMP=$w/bare "$here/inside.sh" probe none > "$w/bare.log" 2>&1; then
+if SPIKE_DIR=$here SPIKE_GVISOR=$gvisor SPIKE_TMP=$w/bare python3 "$here/helper.py" under "$w/none.bpf" "$here/inside.sh" probe none > "$w/bare.log" 2>&1; then
   echo "  it starts on this host without the outer sandbox"
 else
   echo "  it does not even start without the outer sandbox:"
@@ -114,13 +119,13 @@ for net in host sandbox; do
     probes=()
     for v in "${ways[@]}"; do loose=$v probe $net "$v" & probes+=($!); done
     wait "${probes[@]}"
-    loose="${ways[*]}" probe $net all-looser
+    loose="noprocmask nodirectfs nocgroup noraw ondisk" probe $net all-looser # `rootless` needs another config
     helps=()
     for v in "${ways[@]}"; do [ -e "$w/ok-$net-$v" ] && helps+=("$v"); done
     if [ ${#helps[@]} -gt 0 ]; then
       looser[$net]=${helps[0]}
     elif [ -e "$w/ok-$net-all-looser" ]; then
-      looser[$net]="${ways[*]}"
+      looser[$net]="noprocmask nodirectfs nocgroup noraw ondisk"
     else
       echo "  FAIL: with --network=$net nothing of this helps: ${ways[*]}. With all of it:"
       sed 's/^/    /' "$w/p-$net-all-looser.log"
