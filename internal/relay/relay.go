@@ -48,6 +48,15 @@ type Options struct {
 	Clipboard bool
 	// Titles lets the agent set the title of the TTY, which gets its own back at the end.
 	Titles bool
+	// Name shows the name of the program in the foreground as that of this process, and an empty one brings the own name
+	// back. Only while Titles holds. Nil: nothing is shown.
+	Name func(name string)
+	// Paste returns what the agent gets for a paste that can be a path. Nil: the paste as it is.
+	Paste func(text []byte) []byte
+	// Copied hears of what a program in the sandbox puts on the clipboard, before it gets there.
+	Copied func(text []byte)
+	// FollowUp has a question for the user that a command of the prompt left behind.
+	FollowUp <-chan *FollowUp
 	// AskGuard is how long a question ignores the keyboard (default attach.AskGuard).
 	AskGuard time.Duration
 }
@@ -101,10 +110,17 @@ func Run(o Options) (Result, error) {
 	}
 	s.screen = newScreen(s.cols, s.rows)
 	defer func() { s.mu.Lock(); s.screen.close(); s.mu.Unlock() }()
-	if o.Clipboard {
-		s.san.Clipboard = func() bool { return s.over.kind == closed && time.Since(s.touched) <= clipAfter }
-	}
+	s.clip, s.titles = o.Clipboard, o.Titles
+	s.san.Clipboard = func() bool { return s.clip && s.over.kind == closed && time.Since(s.touched) <= clipAfter }
+	s.san.Copied = o.Copied
 	s.san.Titles = o.Titles && o.TTY != nil
+	defer func() { // no name that is still on its way comes later
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.titles = false
+		s.nameLocked()
+		s.o.Name = nil
+	}()
 	restore := s.enterTerminal()
 	defer restore()
 
@@ -151,6 +167,11 @@ type state struct {
 	drewOver   bool             // the terminal has printed something of isolait since the agent's last character
 	touched    time.Time        // when the agent last got a key, the mouse or a paste
 	asked      *attach.Question // the question that has no answer yet
+	follow     *FollowUp        // a question of isolait itself, which comes after it
+	note       string           // what came of that one, to be shown
+	clip       bool             // the clipboard may be set
+	titles     bool             // the agent's title is wanted; san.Titles follows when nothing is open
+	name       string           // the program in the foreground
 
 	mu     sync.Mutex // guards filter, san, size, over, screen, asked, result, err and timer
 	outMu  sync.Mutex // serialises writes to the terminal
@@ -195,14 +216,15 @@ func (s *state) enterTerminal() func() {
 	// mistaken for typed keys; the input filter strips the markers unless the agent asked for them.
 	on := "\x1b[?2004h"
 	if s.o.Titles {
-		on += "\x1b[22;2t" // the terminal keeps its title, if it can
+		on += titleKeep
 	}
 	s.writeOut([]byte(on))
 	return func() {
 		s.mu.Lock()
-		s.asked = nil
+		s.asked, s.follow, s.note = nil, nil, ""
 		s.closeLocked() // leave the overlay if the session ended while it was open
-		alt, keys, title := s.san.Modes().AltScreen, s.san.Modes().Keys, s.san.Modes().Title
+		alt, keys := s.san.Modes().AltScreen, s.san.Modes().Keys
+		title := s.titleBackLocked()
 		s.mu.Unlock()
 		seq := "\x1b[?2004l"        // our own paste mode
 		if !alt && keys.Has(true) { // a terminal keeps them for the next program with a full screen
@@ -215,13 +237,7 @@ func (s *state) enterTerminal() func() {
 		seq += keys.Off(false)
 		// leave the terminal usable whatever the agent left on: mouse reporting, keypad modes, hidden cursor, colours
 		seq += term.MouseReset + "\x1b[?1l\x1b>\x1b[?25h\x1b[0m"
-		if s.o.Titles {
-			if title != "" { // for a terminal that did not keep its own
-				seq += term.SetTitle("")
-			}
-			seq += "\x1b[23;2t"
-		}
-		s.writeOut([]byte(seq))
+		s.writeOut([]byte(seq + title))
 		pty.Restore(fd, old)
 	}
 }
@@ -250,12 +266,71 @@ func (s *state) readOutput() {
 			if json.Unmarshal(f.Payload, &q) == nil {
 				s.ask(q)
 			}
+		case attach.Settings:
+			var m attach.SettingsMsg
+			if json.Unmarshal(f.Payload, &m) == nil {
+				s.mu.Lock()
+				s.settingsLocked(m)
+				s.mu.Unlock()
+			}
+		case attach.Name:
+			s.mu.Lock()
+			s.name = string(f.Payload)
+			s.nameLocked()
+			s.mu.Unlock()
 		case attach.Exit:
 			var e attach.ExitInfo
 			json.Unmarshal(f.Payload, &e)
 			s.finish(Result{Exit: &e}, nil)
 			return
 		}
+	}
+}
+
+const titleKeep = "\x1b[22;2t" // the terminal keeps its title, if it can
+
+// titleBackLocked gives the terminal its own title back, if the agent's could reach it.
+func (s *state) titleBackLocked() string {
+	switch {
+	case !s.san.Titles:
+		return ""
+	case s.san.Modes().Title != "": // for a terminal that did not keep its own
+		return term.SetTitle("") + "\x1b[23;2t"
+	}
+	return "\x1b[23;2t"
+}
+
+// settingsLocked takes the settings of a reloaded config.
+func (s *state) settingsLocked(m attach.SettingsMsg) {
+	if leader, err := term.ParseLeader(m.Leader); err == nil {
+		s.filter.SetLeader(leader)
+	}
+	s.clip, s.titles = m.Clipboard, m.Titles
+	s.titlesLocked()
+	s.nameLocked()
+}
+
+// titlesLocked lets the agent's titles through from now on, or no longer. While an overlay is open it waits: the output that is
+// held can have a title.
+func (s *state) titlesLocked() {
+	if s.o.TTY == nil || s.over.kind != closed || s.titles == s.san.Titles {
+		return
+	}
+	if !s.titles {
+		s.writeOut([]byte(s.titleBackLocked()))
+	} else if s.writeOut([]byte(titleKeep)); s.san.Modes().Title != "" {
+		s.writeOut([]byte(term.SetTitle(s.san.Modes().Title)))
+	}
+	s.san.Titles = s.titles
+}
+
+func (s *state) nameLocked() {
+	switch {
+	case s.o.Name == nil:
+	case s.titles:
+		s.o.Name(s.name)
+	default:
+		s.o.Name("")
 	}
 }
 
@@ -312,6 +387,11 @@ func (s *state) apply(evs []term.Event, now time.Time) bool {
 	for _, e := range evs {
 		switch e.Kind {
 		case term.EvData:
+			s.conn.Send(attach.Frame{Type: attach.Data, Payload: e.Data})
+		case term.EvPaste:
+			if s.o.Paste != nil {
+				e.Data = s.o.Paste(e.Data)
+			}
 			s.conn.Send(attach.Frame{Type: attach.Data, Payload: e.Data})
 		case term.EvDetach:
 			s.finish(Result{Detached: true}, nil, attach.Frame{Type: attach.Detach})

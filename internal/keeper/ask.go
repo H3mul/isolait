@@ -50,7 +50,7 @@ func (m *machine) ask(ctx context.Context, q attach.Question) answer {
 // this is the check on this side.
 func (k *Keeper) shown(ctx context.Context, q attach.Question) answer {
 	start := k.h.now()
-	q.Guard = cmp.Or(k.delay, attach.AskGuard)
+	q.Guard = cmp.Or(time.Duration(k.delay.Load()), attach.AskGuard)
 	a := k.h.ask(ctx, q)
 	if a == yes && k.h.now().Sub(start) < q.Guard {
 		<-ctx.Done()

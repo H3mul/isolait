@@ -9,6 +9,7 @@ import (
 	"github.com/H3mul/isolait/internal/attach"
 	"github.com/H3mul/isolait/internal/config"
 	"github.com/H3mul/isolait/internal/daemon"
+	"github.com/H3mul/isolait/internal/procname"
 	"github.com/H3mul/isolait/internal/pty"
 	"github.com/H3mul/isolait/internal/relay"
 	"github.com/H3mul/isolait/internal/session"
@@ -66,7 +67,10 @@ func attachTo(cmd *cobra.Command, d deps, base, id string, hello attach.HelloMsg
 	if p, err := d.paths(); err == nil && before.ID != "" {
 		record, _ = changesFile(p, before.Workdir, id)
 	}
-	res, err := relay.Run(relay.Options{Conn: conn, Hello: hello, Leader: leader, In: in, Out: out, TTY: out, Prompt: remembering(record, promptRunner(d, id)), Suggest: suggester(d, id), History: func() []string { return promptHistory(record) }, Clipboard: !before.NoClipboard, Titles: !before.NoTitles})
+	d.follow = make(chan *relay.FollowUp, 1)
+	defer procname.Set("")
+	img := imagesOf(base, id)
+	res, err := relay.Run(relay.Options{Name: procname.Set, Paste: img.paste, Copied: img.note, FollowUp: d.follow, Conn: conn, Hello: hello, Leader: leader, In: in, Out: out, TTY: out, Prompt: remembering(record, promptRunner(d, id)), Suggest: suggester(d, id), History: func() []string { return promptHistory(record) }, Clipboard: !before.NoClipboard, Titles: !before.NoTitles})
 	if err != nil {
 		return err
 	}

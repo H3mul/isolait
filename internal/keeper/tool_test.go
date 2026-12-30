@@ -211,7 +211,7 @@ func TestAMissingHostIsNamed(t *testing.T) {
 	if r := use(k, "gh", "x"); r.Code != 7 || !strings.Contains(r.Text, `isolait allow tool gh 'egress_allow = ['"'"'a.example'"'"', '"'"'b.example'"'"']'`) && !strings.Contains(r.Text, `a.example`) || strings.Contains(r.Text, "ignore") {
 		t.Errorf("%+v", r)
 	}
-	k.requests.on = true
+	k.asks.Store(true)
 	want(t, use(k, "gh", "x"), 7, "isolait request tool gh ")
 	f.missing = nil
 	if r := use(k, "gh", "x"); r.Text != "" {

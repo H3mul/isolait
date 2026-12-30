@@ -349,6 +349,22 @@ Each mutation is applied by `scripts/mutations.py` to a scratch copy; the named 
 | M381 | `agent_status = false` is ignored | `cli.TestTitleOfTheAgent` |
 | M382 | A repository turns `agent_status` on | `config.TestKeyPlacement` |
 | M383 | A title hides text or turns its direction | `term.TestTitle` |
+| M384 | A reload turns something on that a project's config, which is not trusted any more, had turned off | `cli.TestReloadAsksForTrust` |
+| M385 | A yes trusts other bytes than the question showed | `cli.TestTrustQuestion` |
+| M386 | The question about a project's config carries control characters or hidden marks | `cli.TestTrustQuestion` |
+| M387 | A no to a project's config is forgotten | `trust.TestRefuse` |
+| M388 | A reload applies settings before the question is answered | `cli.TestReloadAsksForTrust` |
+| M389 | The process that asks keeps the old `answer_delay` after a reload | `keeper.TestReloadedDelay` |
+| M390 | `clipboard = false` does not reach an attached terminal | `relay.TestSettingsWhileAttached` |
+| M391 | The agent's title stays in the terminal after `agent_status = false` | `relay.TestSettingsWhileAttached` |
+| M392 | The name of a program in the sandbox reaches the process list unchecked | `daemon.TestProgName` |
+| M393 | The name of the program is shown although `agent_status = false` | `relay.TestSettingsWhileAttached` |
+| M394 | A pasted path brings a file that is no image | `cli.TestPasteBringsOnlyImages` |
+| M395 | A pasted path follows a link | `cli.TestPasteBringsOnlyImages` |
+| M396 | A typed path counts as a pasted one | `term.TestAPasteThatCanBeAPath` |
+| M397 | The session gets an image whose path it put on the clipboard itself | `cli.TestPasteOfWhatTheSessionCopied` |
+| M398 | The same with a blank or a line end that the terminal drops | `cli.TestPasteOfWhatTheSessionCopied` |
+| M399 | The sandbox can write to the folder with the pasted images | `cli.TestPasteAnImage` |
 
 Not mutated on purpose: the `os.Getpid() == 1` guard before `kill(-1)` in the init shim (outside a PID namespace
 it would signal every process the user owns; `initshim.TestShutdownLeavesUnrelatedProcessesAlone` guards it). Not
@@ -470,6 +486,9 @@ directories), with the tool mounted read-only. Last run: 2026-11-18, WSL2 kernel
 | redeclare-grants 3.1 | The agent can ask to write only to what it may ask for, and a yes holds only for the mount and the folder that the question showed | agent-requests spec | `keeper.TestPathOnTheMachine`, `cli.TestMountAgainCommands` | M371 to M373 | fast, security |
 | answer-delay 1.1, 1.2 | A question ignores keys for as long as the user's own config says, and at least one second; the host counts no earlier yes | agent-requests spec | `config.TestAnswerDelay`, `config.TestKeyPlacement`, `keeper.TestDelayOfAnswer`, `cli.TestMountAgainCommands` | M374, M375 | fast, security |
 | agent-status 1.1 to 1.4 | A window title of the agent is plain text of a limited length, can hide nothing and is never typed back into the session; the user's setting holds for each attach, and a repository cannot turn it on | session-attach spec: window title of the agent | `term.TestTitle`, `term.TestRandomStreamsNeverLeakForbiddenSequences`, `daemon.TestDetachKeepsAgentRunningAndReattachRestoresModes`, `config.TestKeyPlacement`, `cli.TestTitleOfTheAgent` | M24, M379 to M383 | fast, security |
+| reload-config 1.1 to 3.4 | A reload changes five settings and no access; a broken file changes nothing; a project's config that is not trusted turns nothing on; a yes counts for exactly the bytes that were shown; the sandbox can neither cause a reload nor answer | configuration spec: reloading the config of a running session, a changed project config asks for trust | `cli.TestReloadInASession`, `cli.TestReloadAsksForTrust`, `cli.TestStartAsksForTrust`, `cli.TestTrustQuestion`, `trust.TestRefuse`, `relay.TestSettingsWhileAttached`, `relay.TestFollowUp`, `keeper.TestReloadedDelay`, `config.TestEveryKeyHasItsTime` | M384 to M391 | fast, security |
+| agent-name 1.1, 1.2 | The name that a program in the sandbox gives itself reaches the host's process list only as letters, digits and `. _ + -`, at most 32 | session-attach spec: the attached terminal names the running program | `daemon.TestProgName`, `procname.TestSet`, `cli.TestTheTerminalNamesTheProgram` | M392, M393 | fast, security |
+| paste-images 1.1 to 1.4 | Only a paste of the user brings a file into the sandbox, and only an image: no link, pipe, typed path or path that the session put on the clipboard; the sandbox cannot write to the folder | session-attach spec: pasted images | `term.TestAPasteThatCanBeAPath`, `cli.TestPasteBringsOnlyImages`, `cli.TestPasteOfWhatTheSessionCopied`, `cli.TestPasteAnImage` | M394 to M399 | fast, security |
 | profile-setup 1.2, 1.3 | The wizard writes nothing before the user agrees, never changes the user's home or an existing profile, and removes its own half after a failure; no login, transcript, account or project data is copied, a link to a credential is not followed, and a file that seems to hold a key stays out of the declared part | Guided profile setup (home-profiles spec) | `cli.TestProfileSetupCopiesTheWholeSetupAndNothingElse`, `cli.TestProfileSetupStoppedWritesNothing`, `cli.TestProfileSetupCleansUpAfterAFailure` | M241 to M251 | fast |
 | agent-awareness 1.1 to 1.4 | The agent can read what is granted, current within a second and never half written, and can change nothing; the files name nothing of the host; refused names are data, not text to follow | Decisions 1, 2, 5, 6 | `daemon.TestAgentPolicyNamesNothingOfTheHost`, `daemon.TestAgentEnvironmentInASession` (real kernel), `agentenv.TestWriterReplacesOnChange`, `agentenv.TestRefusedNamesAreData` | name the source path (M229), a writable directory (M230), write in place (M231), no variables (M232), repeat any name (M234) |
 | agent-awareness 2.1 to 2.3 | `whoami check` says granted, not granted or cannot say, by the engine's own rules, with the command that would grant it, in a session and in the leader prompt | The table in the design | `agentenv.TestCheck`, `agentenv.TestCheckPathInTheSession`, `cli.TestWhoami` (real kernel) | |

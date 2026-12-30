@@ -25,6 +25,7 @@ import (
 	"github.com/H3mul/isolait/internal/preflight"
 	"github.com/H3mul/isolait/internal/profile"
 	"github.com/H3mul/isolait/internal/pty"
+	"github.com/H3mul/isolait/internal/relay"
 	"github.com/H3mul/isolait/internal/session"
 	"github.com/H3mul/isolait/internal/trust"
 	"github.com/spf13/cobra"
@@ -34,7 +35,8 @@ import (
 type deps struct {
 	paths   func() (config.Paths, error)
 	runtime func() (string, error)
-	prompt  bool // a command typed in the leader prompt: its output is gone with the session
+	follow  chan *relay.FollowUp // where a command typed there leaves a question that has to wait until the prompt closes
+	prompt  bool                 // a command typed in the leader prompt: its output is gone with the session
 }
 
 func realDeps() deps { return deps{paths: config.DefaultPaths, runtime: session.RuntimeBase} }
@@ -48,7 +50,7 @@ func agentOrShell(args []string) []string {
 }
 
 func sessionCmds(d deps) []*cobra.Command {
-	return []*cobra.Command{startCmd(d), resumeCmd(d), attachCmd(d), execCmd(d), listCmd(d), statusCmd(d), stopCmd(d), killServerCmd(d), mountCmd(d), unmountCmd(d), allowCmd(d), denyCmd(d), daemonCmd(), spawnCmd()}
+	return []*cobra.Command{startCmd(d), resumeCmd(d), reloadCmd(d), attachCmd(d), execCmd(d), listCmd(d), statusCmd(d), stopCmd(d), killServerCmd(d), mountCmd(d), unmountCmd(d), allowCmd(d), denyCmd(d), daemonCmd(), spawnCmd()}
 }
 
 // target resolves the session a command acts on: a positional id, else --sid, else the most recently used.
@@ -304,6 +306,18 @@ func runStart(cmd *cobra.Command, d deps, o startOptions) error {
 		printLines(stderr, oldUnsaved(p, base, wd))
 	}
 	dropOldRecords(p, base)
+	if !o.detached {
+		ask, err := newTrustAsk(p, wd, o.flags)
+		if err == nil && ask != nil {
+			err = ask.here(cmd)
+		}
+		if errors.Is(err, relay.ErrNoAnswer) {
+			return nothingStarted(cmd)
+		}
+		if err != nil {
+			return err
+		}
+	}
 	res, err := config.Load(p, wd, o.flags, trust.Open(p.StateDir))
 	if err != nil {
 		return err
@@ -441,6 +455,10 @@ func runStart(cmd *cobra.Command, d deps, o startOptions) error {
 	}
 	if o.resume != nil {
 		changedIn(o.resume.changes, back, mounts.NameFor(wd), &spec.Hold)
+	}
+	if err := writeAtStart(base, id, res); err != nil {
+		session.Remove(base, id)
+		return err
 	}
 	if err := daemon.Launch(spec, exe); err != nil {
 		session.Remove(base, id)

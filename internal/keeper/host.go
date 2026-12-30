@@ -372,7 +372,7 @@ func Main(base, id, stateDir, exe string, hooks Hooks) error {
 	}
 	defer l.Close()
 	k := newKeeper(m)
-	k.requests.on, k.delay = st.RequestsWanted, st.AnswerDelay
+	k.reload(st)
 	go toolwire.Serve(l, k.serve)
 	done := make(chan struct{})
 	var once sync.Once
@@ -398,6 +398,12 @@ func Main(base, id, stateDir, exe string, hooks Hooks) error {
 			return k.allowFor(t, r.Args[0], d, -1)
 		case r.Op == "approve" && len(r.Args) == 2: // args: the tool, yes or no
 			return "ok", k.approve(r.Args[0], r.Args[1] == "yes")
+		case r.Op == "reload":
+			st, err := daemon.Query(base, id)
+			if err == nil {
+				k.reload(st)
+			}
+			return "ok", err
 		case r.Op == "leave":
 			return k.leave(), nil
 		case r.Op == "stop":
@@ -424,6 +430,28 @@ func Main(base, id, stateDir, exe string, hooks Hooks) error {
 	}
 	k.end()
 	return nil
+}
+
+// reload takes the settings of the session, for the next request and the next question.
+func (k *Keeper) reload(st daemon.Status) {
+	k.asks.Store(st.RequestsWanted)
+	k.delay.Store(int64(st.AnswerDelay))
+}
+
+// Reload has the keeper take the settings that the session has now. One is started when the agent may ask and there is none.
+func Reload(base, id, exe string, asks bool) error {
+	path := daemon.KeeperPath(base, id)
+	_, err := ctl.Call(path, ctl.Request{Op: "reload"})
+	if err == nil {
+		return nil
+	}
+	if _, gone := ctl.Call(path, ctl.Request{Op: "ping"}); gone == nil { // it is there and does not know this
+		return err
+	}
+	if !asks {
+		return nil
+	}
+	return Start(base, id, exe)
 }
 
 // Start makes sure that the session has a keeper. It has the caller's environment, until Set brings another.

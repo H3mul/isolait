@@ -108,3 +108,8 @@ tmux.
    detach and after the end the tab has its old title, or one that makes sense (agent-status 1.6).
 12. In a wide terminal: leader, `:`, `status`, then a request of the agent, and `isolait resume`. The boxes reach both edges, long lines go on in
    the next row, and an open result follows when you resize the window (full-width-boxes 1.6).
+13. In the global config change `leader` and `answer_delay`, then leader, `:`, `reload-config`. The new leader works, the next question has the
+   new time, and the agent works on. Change the project's `.isolait/config` and do it again: the question shows the file, and a yes applies it
+   (reload-config 4.2).
+14. Orca, with `isolait start claude` and with `claude` typed in `isolait start bash`: the terminal has the icon of Claude, and at the prompt of the shell it is
+   a plain one (agent-name 1.4). Paste a screenshot: Claude Code shows `[Image #1]` and can say what is in it (paste-images 1.6).

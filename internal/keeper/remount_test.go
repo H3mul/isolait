@@ -15,7 +15,8 @@ import (
 func TestDelayOfAnswer(t *testing.T) {
 	for _, delay := range []time.Duration{0, 2 * time.Second, 20 * time.Second} {
 		k, f, _ := setup(t, config.ToolAsk)
-		k.delay, f.early = delay, true
+		f.early = true
+		k.delay.Store(int64(delay))
 		want := delay
 		if delay == 0 {
 			want = attach.AskGuard

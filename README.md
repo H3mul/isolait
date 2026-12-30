@@ -281,6 +281,16 @@ mouse action there, never read it; `clipboard = false` in the [config](docs/conf
 when it is your turn: it is done, or waits for an approval. Other programs show what they set themselves. After a detach or the end your
 terminal gets its own title back, if it can keep one. `agent_status = false` leaves your title alone.
 
+**The process has the name of the program too.** While you are attached, `isolait start claude` is listed as `claude`, so that a terminal
+which looks for known agents finds it. The name follows what runs in front: in `isolait start bash` it is `bash`, then `claude` while you run
+that. The short name stays `isolait`, and `agent_status = false` turns this off.
+
+**Pasting an image.** Some terminals save a screenshot to a file and paste its path, and a file that you drag into the window comes as its
+path too. The sandbox does not see that file, so isolait copies it to `/isolait/pasted`, which is read-only there, and pastes the path of the copy. It does so
+only when the paste is nothing but the path of a PNG, JPEG, GIF or WebP file of at most 20 MB, never for what you type or for
+a path that a program in the session put on your clipboard. The last 20 copies are kept until the session ends.
+A path that you select on the agent's screen and paste yourself does bring its image, so look at what you copy from there.
+
 This narrows what an agent can do to your terminal; it is a filter, not a terminal
 emulator, and does not claim to eliminate terminal injection. Full list: [docs/sandbox-internals.md](docs/sandbox-internals.md#terminal-safety).
 
@@ -758,6 +768,10 @@ A change applies to the next connection and the next DNS answer. A narrowing als
 policy no longer permits. Each change is logged with the session, and `isolait status` lists the current policy and the
 changes since the session started. The agent inside the sandbox cannot run these commands: the control channel is
 outside it.
+
+**The settings.** After a change of the [config](docs/config.md#changing-the-config-while-a-session-runs), `isolait reload-config` applies
+`leader`, `answer_delay`, `clipboard`, `agent_status` and `agent_requests` to the running session, and names what holds only from the next start.
+After the leader key and `:` it is `reload-config`. It changes no access.
 
 **For a time.** `--for` takes a time from `1s` to `168h` (7 days) and works on `allow egress`, `port`, `write` and `tool`, not
 together with `--save`:

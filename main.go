@@ -6,9 +6,11 @@ import (
 	"os"
 
 	"github.com/H3mul/isolait/internal/cli"
+	"github.com/H3mul/isolait/internal/procname"
 )
 
 func main() {
+	procname.Keep()
 	err := cli.Root().Execute()
 	var exit *cli.ExitError
 	switch {

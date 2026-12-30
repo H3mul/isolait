@@ -7,7 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/H3mul/isolait/internal/agentenv"
+	"github.com/H3mul/isolait/internal/attach"
 	"github.com/H3mul/isolait/internal/config"
+	"github.com/H3mul/isolait/internal/keeper"
+	"github.com/H3mul/isolait/internal/relay"
 	"github.com/H3mul/isolait/internal/trust"
 	"github.com/spf13/cobra"
 )
@@ -89,4 +93,67 @@ func trustCmd(paths func() (config.Paths, error)) *cobra.Command {
 			return err
 		},
 	}
+}
+
+// trustAsk is the question whether to trust the config of a project as it is now.
+type trustAsk struct {
+	question attach.Question
+	store    *trust.Store
+	sum      string // of the bytes that the question shows
+	path     string
+}
+
+// newTrustAsk returns nil when there is nothing to ask: no such file, or one whose content the user has said yes or no to.
+func newTrustAsk(p config.Paths, dir string, flags config.Layer) (*trustAsk, error) {
+	path, data, err := config.ReadWorkspace(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	a := &trustAsk{store: trust.Open(p.StateDir), sum: trust.Sum(data), path: path}
+	if known, err := a.store.Known(a.sum); known || err != nil {
+		return nil, err
+	}
+	l, err := config.ParseWorkspace(path, data)
+	if err != nil {
+		return nil, err
+	}
+	res, err := config.Load(p, dir, flags, a.store)
+	if err != nil {
+		return nil, err
+	}
+	var lines []string
+	for _, l := range strings.Split(strings.TrimRight(string(data), "\r\n")+"\n\n"+strings.TrimRight(securityBlock(l), "\n"), "\n") {
+		lines = append(lines, printable(strings.ReplaceAll(strings.TrimRight(l, "\r"), "\t", "    ")))
+	}
+	home, _ := os.UserHomeDir()
+	a.question = attach.Question{ID: "trust", Title: "isolait trust " + agentenv.Quote(dir), Lines: lines, Guard: res.Config.AnswerDelay,
+		Keeps: &attach.Group{Where: keeper.Tilde(filepath.Join(p.StateDir, "trust.json"), home), Lines: []string{"+ " + keeper.Tilde(path, home) + " with exactly this content"}}}
+	return a, nil
+}
+
+// settle records the answer for the bytes that the user saw.
+func (a *trustAsk) settle(yes bool) error {
+	if yes {
+		return a.store.Add(a.sum, a.path)
+	}
+	return a.store.Refuse(a.sum, a.path)
+}
+
+// here asks in the terminal of the command. Without one, or when it is too small, nobody is asked and the file stays ignored.
+func (a *trustAsk) here(cmd *cobra.Command) error {
+	in, _, err := terminalFiles(cmd)
+	if err != nil {
+		return nil
+	}
+	yes, err := relay.AskHere(in, a.question, a.question.Guard, func() bool { return true })
+	if errors.Is(err, relay.ErrTooSmall) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return a.settle(yes)
 }

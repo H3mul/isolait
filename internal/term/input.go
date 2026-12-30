@@ -14,6 +14,7 @@ const (
 	EvDetach                       // leader then d
 	EvPrompt                       // leader then :, the prompt opens
 	EvPromptInput                  // bytes typed while the prompt is open
+	EvPaste                        // a whole short paste for the agent that begins as a path does, without its markers
 )
 
 // Event is one decision of the input filter.
@@ -72,6 +73,8 @@ type InputFilter struct {
 	last                byte         // the byte before, to see where a string of the terminal starts and ends
 	reply               int          // bytes that a string of the terminal may still have
 	str, strNew, strEsc bool         //  a string of the terminal is under way, and nobody gets it
+	kept                []byte       // a paste that can be a path, until its end; see EvPaste
+	keeping             bool         // the paste under way can still be one
 	alone               bool         // the next bytes start an event of their own
 	events              []Event
 }
@@ -93,6 +96,9 @@ func (f *InputFilter) OpenPrompt() { f.inPrompt = true }
 // ClosePrompt returns to normal input after the prompt has finished.
 func (f *InputFilter) ClosePrompt() { f.inPrompt = false }
 
+// SetLeader changes the leader key.
+func (f *InputFilter) SetLeader(leader byte) { f.leader = leader }
+
 // Capture sends the keys to a question or a result, or back to the agent. The leader and d still detach. What is pasted meanwhile
 // is dropped, and so is the rest of a paste that was under way.
 func (f *InputFilter) Capture(on bool) {
@@ -104,7 +110,7 @@ func (f *InputFilter) Capture(on bool) {
 }
 
 // Pending reports whether bytes are held back waiting to see what they are.
-func (f *InputFilter) Pending() bool { return len(f.held) > 0 || f.strNew }
+func (f *InputFilter) Pending() bool { return len(f.held) > 0 || f.strNew || len(f.kept) > 0 }
 
 // Write feeds keyboard bytes and returns the resulting events, with adjacent data merged.
 func (f *InputFilter) Write(p []byte) []Event {
@@ -122,6 +128,7 @@ func (f *InputFilter) Flush() []Event {
 	if f.strNew { // nothing followed: the user pressed Alt and this key
 		f.str, f.strNew = false, false
 	}
+	f.unkeep()
 	if n := len(f.held); !f.inPaste && n < 3 && (n < 2 || !f.captured) { // a question never gets the rest of a sequence as keys
 		f.release()
 	}
@@ -226,9 +233,22 @@ func (f *InputFilter) dest(b byte) {
 	case f.inPaste && (f.swallow || f.captured):
 	case f.inPrompt || f.captured:
 		f.addData(EvPromptInput, b)
+	case f.inPaste && f.keeping && len(f.kept) < maxPath && (len(f.kept) > 0 || strings.IndexByte("/'\"\\", b) >= 0):
+		f.kept = append(f.kept, b)
 	default:
+		f.unkeep()
 		f.addData(EvData, b)
 	}
+}
+
+const maxPath = 4096 // a longer paste is no path
+
+// unkeep gives the agent what is kept of a paste, which is no path or takes too long.
+func (f *InputFilter) unkeep() {
+	if len(f.kept) > 0 {
+		f.addData(EvData, f.kept...)
+	}
+	f.kept, f.keeping = nil, false
 }
 
 const maxSeq = 64 // a longer sequence of the terminal is no key
@@ -374,6 +394,10 @@ func (f *InputFilter) escapeCancelsLeader(b byte) {
 func (f *InputFilter) marker() {
 	if f.inPaste {
 		f.inPaste = false
+		if len(f.kept) > 0 && !f.swallow {
+			f.events, f.kept, f.typed = append(f.events, Event{Kind: EvPaste, Data: f.kept}), nil, true
+		}
+		f.unkeep()
 		if f.pasteSent {
 			f.addData(EvData, pasteEnd...)
 		}
@@ -383,6 +407,7 @@ func (f *InputFilter) marker() {
 	f.afterLead = false // the leader was not followed by a command: a paste cancels it
 	f.inPaste = true
 	f.swallow = f.captured
+	f.keeping = !f.captured && !f.inPrompt
 	if f.agentPaste && !f.inPrompt && !f.captured {
 		f.pasteSent = true
 		f.addData(EvData, pasteStart...)

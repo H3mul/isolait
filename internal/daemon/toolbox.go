@@ -54,6 +54,9 @@ func KeeperPath(base, id string) string { return filepath.Join(session.Dir(base,
 // StandInDir is the host side of /isolait/stand-ins.
 func StandInDir(base, id string) string { return filepath.Join(session.Dir(base, id), "stand-ins") }
 
+// PastedDir is the host side of /isolait/pasted.
+func PastedDir(base, id string) string { return filepath.Join(session.Dir(base, id), "pasted") }
+
 // Base asks a session for what a tool's sandbox needs.
 func Base(base, id string) (ToolBase, error) {
 	resp, err := ctl.Call(session.SocketPath(base, id), ctl.Request{Op: "tool-base"})

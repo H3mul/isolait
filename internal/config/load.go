@@ -52,6 +52,7 @@ type Result struct {
 	ProfileSource string // where the selection came from: --profile, the policy file, .isolait/config, global config or default
 	PolicyFile    string // the user's policy file for the directory, or "" when there is none
 	Saved         *Saved // what the user changed in sessions with --save, or nil
+	Untrusted     string // the workspace config that is there and is not trusted, or ""
 
 	tiers   []tier        // the layers, lowest precedence first (see Result.Egress)
 	catalog *netd.Catalog // the provider table in force
@@ -109,6 +110,7 @@ func load(p Paths, workdir string, flags Layer, tr *trust.Store, saved *Saved) (
 			return Result{}, err
 		}
 		if !ok {
+			res.Untrusted = wpath
 			res.Warnings = append(res.Warnings, fmt.Sprintf("workspace config %s ignored: not trusted (review it, then run `isolait trust`)", wpath))
 			break
 		}
@@ -150,19 +152,24 @@ func load(p Paths, workdir string, flags Layer, tr *trust.Store, saved *Saved) (
 		return Result{}, err
 	}
 	res.Config = Resolve(all...)
-	if saved != nil {
-		w, c := saved.Without, &res.Config
-		ports, _ := PortNumbers(w.Ports) // checked with the file
-		c.Ports = slices.DeleteFunc(c.Ports, func(p int) bool { return slices.Contains(ports, p) })
-		c.Mounts = slices.DeleteFunc(c.Mounts, func(m Mount) bool { return slices.Contains(w.Mounts, m.Path) })
-		c.GuardOpen = slices.DeleteFunc(c.GuardOpen, func(g string) bool { return slices.Contains(w.GuardOpen, g) })
-	}
+	saved.takeAway(&res.Config)
 	var warn, more []string
 	res.globalDir = p.GlobalDir
 	res.toolFiles, res.toolBad, warn = readToolFiles(p.GlobalDir, res.answerDelay)
 	_, _, _, more, _ = res.secretTools() // an error is for those who need the tools
 	res.Warnings = append(append(res.Warnings, warn...), more...)
 	return res, nil
+}
+
+// takeAway removes what the user closed with --save.
+func (saved *Saved) takeAway(c *Config) {
+	if saved != nil {
+		w := saved.Without
+		ports, _ := PortNumbers(w.Ports) // checked with the file
+		c.Ports = slices.DeleteFunc(c.Ports, func(p int) bool { return slices.Contains(ports, p) })
+		c.Mounts = slices.DeleteFunc(c.Mounts, func(m Mount) bool { return slices.Contains(w.Mounts, m.Path) })
+		c.GuardOpen = slices.DeleteFunc(c.GuardOpen, func(g string) bool { return slices.Contains(w.GuardOpen, g) })
+	}
 }
 
 // checkWildcards refuses user-content wildcard allow entries that egress_allow_wildcards_ok (global config only) does

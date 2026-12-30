@@ -60,6 +60,8 @@ type Sanitizer struct {
 
 	// Clipboard says whether text for the clipboard may pass now; nil: never.
 	Clipboard func() bool
+	// Copied hears of each text before it goes to the clipboard; nil: nobody does.
+	Copied func(text []byte)
 	// Titles lets window titles pass.
 	Titles bool
 }
@@ -266,6 +268,9 @@ func (s *Sanitizer) finishOSC(term, term2 byte) {
 		}
 	}
 	if text := clipText(body); text != nil && s.Clipboard != nil && s.Clipboard() {
+		if s.Copied != nil {
+			s.Copied(text)
+		}
 		s.emit([]byte("\x1b]52;c;" + base64.StdEncoding.EncodeToString(text) + "\a")...) // written anew: nothing else of the agent's gets through
 	}
 	if text, isTitle := titleText(body); isTitle {

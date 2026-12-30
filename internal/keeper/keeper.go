@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -110,7 +111,8 @@ type Keeper struct {
 	setting sync.Mutex // one change of treatment at a time
 	tools   map[string]*tool
 	turn    chan struct{} // one question at a time
-	delay   time.Duration // answer_delay
+	delay   atomic.Int64  // answer_delay, a time.Duration
+	asks    atomic.Bool   // agent_requests
 	runs    int
 	ended   bool
 	over    chan struct{} // closed when the session ends
@@ -822,7 +824,7 @@ func (k *Keeper) status() daemon.KeeperStatus {
 	}
 	asks := daemon.RequestsOn
 	switch {
-	case !k.requests.on:
+	case !k.asks.Load():
 		asks = ""
 	case k.requests.noes >= maxNoes:
 		asks = fmt.Sprintf("off: you refused %d", k.requests.noes)

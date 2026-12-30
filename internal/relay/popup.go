@@ -57,6 +57,7 @@ type popup struct {
 	q     attach.Question
 	since time.Time
 	guard time.Duration
+	own   *FollowUp // it is not one of the daemon
 
 	pick   pick
 	picked time.Time // when
