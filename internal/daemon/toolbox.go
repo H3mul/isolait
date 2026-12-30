@@ -87,7 +87,8 @@ func Base(base, id string) (ToolBase, error) {
 	return b, json.Unmarshal(resp.Data, &b)
 }
 
-// Alive says whether a toolbox can take commands. For one with a container engine that starts it waits.
+// Alive says whether a toolbox can take commands. The first call starts its container engine, if it has one, and waits for it:
+// mount everything before.
 func Alive(base, id string) error {
 	_, err := ctl.CallWait(session.SocketPath(base, id), ctl.Request{Op: "alive"}, containers.ReadyWait+10*time.Second)
 	return err

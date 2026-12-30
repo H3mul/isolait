@@ -195,12 +195,51 @@ func TestDockerHasAnEngineOfItsOwn(t *testing.T) {
 		t.Errorf("a build whose caller is gone goes on: %s", out)
 	}
 
+	// another session at the same time has nothing of this one, and its end takes its store and no other
+	out, err = e.plain("start", "-d", "--no-review", "sh")
+	if err != nil {
+		t.Fatal(err, out)
+	}
+	other := sidRe.FindString(out)
+	p = e.onPTY("--sid", other, "exec", "--", "sh", "-c", "docker images -q; docker ps -a -q; docker builder prune -af")
+	code = p.exitCode()
+	<-p.done
+	if out := termCodes.ReplaceAllString(p.shown.String(), ""); code != 0 || !strings.Contains(out, "0B") || regexp.MustCompile(`(?m)^[0-9a-f]{12}`).MatchString(out) {
+		t.Errorf("another session sees: %d %s", code, out)
+	}
+	if len(stores()) != 2 {
+		t.Errorf("stores of two sessions: %v", stores())
+	}
+	if out, err := e.plain("stop", other); err != nil {
+		t.Error(out)
+	}
+	for i := 0; len(stores()) != 1; i++ {
+		if i == 60 {
+			t.Fatalf("stores after the end of a session: %v", stores())
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	ok("after the end of another session", "docker exec bg echo inside; docker images -q bb", "inside")
+
 	// an engine that dies: the next command has another, and is told
 	exec.Command("pkill", "-KILL", "-f", "runsc.*"+engineArgs).Run()
 	time.Sleep(time.Second)
 	if out := ok("after the engine died", "docker ps -a -q; docker images -q", "new container engine"); strings.Count(out, "\n") != 1 {
 		t.Errorf("something of the old engine is there: %s", out)
 	}
+
+	// a folder that is added: also another engine, which has the folder
+	lib := e.at("lib")
+	os.Mkdir(lib, 0o755)
+	os.WriteFile(filepath.Join(lib, "in"), []byte("from-lib\n"), 0o644)
+	in("docker build -q -t bb .")
+	if out, err := e.plain("mount", "--ro", lib, "--sid", sid); err != nil {
+		t.Fatal(out)
+	}
+	if out := ok("after a mount", "docker images -q", "new container engine"); strings.Count(out, "\n") != 1 {
+		t.Errorf("something of the engine before the mount is there: %s", out)
+	}
+	ok("the folder that was added", "docker build -q -t bb . && docker run --rm -v /workspaces/lib:/l bb cat /l/in", "from-lib")
 
 	// off: nothing stays
 	in("docker build -q -t bb . && docker run -d bb sleep 1000")
@@ -215,7 +254,7 @@ func TestDockerHasAnEngineOfItsOwn(t *testing.T) {
 	}
 }
 
-// container-engine: "Bounded storage". The sessions of both tests have engines of their own at the same time.
+// container-engine: "Bounded storage".
 func TestDockerStoreIsBounded(t *testing.T) {
 	if err := containers.Missing(); err != nil {
 		lacks(t, err)

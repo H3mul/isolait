@@ -368,9 +368,16 @@ func Run(spec Spec) error {
 	}
 	alive := func() error { return nil }
 	if store != nil {
-		if alive, err = spec.Toolbox.startEngine(dir, store.LimitMB, tm, func() { once.Do(func() { close(stopping) }) }); err != nil {
-			box.Kill()
-			return err
+		// not before the keeper asks, which is after its last mount: gVisor has the directories that are there when it starts
+		start := sync.OnceValues(func() (func() error, error) {
+			return spec.Toolbox.startEngine(dir, store.LimitMB, tm, func() { once.Do(func() { close(stopping) }) })
+		})
+		alive = func() error {
+			up, err := start()
+			if err != nil {
+				return err
+			}
+			return up()
 		}
 	}
 	go srv.Serve(func(r ctl.Request) (any, error) {
@@ -382,7 +389,7 @@ func Run(spec Spec) error {
 		switch r.Op {
 		case "ping":
 			return "pong", nil
-		case "alive": // for the keeper: whether the toolbox can take a command; the first time it waits for the engine
+		case "alive": // for the keeper: whether the toolbox can take a command; the first time it starts the engine
 			return "yes", alive()
 		case "status":
 			return st.status(), nil
