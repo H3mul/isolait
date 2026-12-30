@@ -7,15 +7,15 @@ For the change `docker-tool`, tasks 1.2 and 1.3. Does a Docker engine run in gVi
 
 It takes several minutes and downloads about 80 MB once, and a few images for each engine. Send back all that it prints.
 
-**What it changes:** it makes one folder, `~/.cache/isolait-spike-docker`, with gVisor and the two runtimes in it (checked against fixed checksums); everything else goes away at the end, also after Ctrl-C. It needs no root and does not touch the Docker of the host. Only `--host-docker` does: `debian:stable-slim` and some build cache stay there.
+**What it changes:** it makes one folder, `~/.cache/isolait-spike-docker`, with gVisor and `runc` in it (checked against fixed checksums); everything else goes away at the end, also after Ctrl-C. It needs no root and does not touch the Docker of the host. Only `--host-docker` does: `debian:stable-slim` and some build cache stay there.
 
 **What it does:**
 
 1. Starts gVisor with isolait's seccomp filter, without the four calls that it was found to need. If that is not enough, it denies each call alone. When gVisor does not start as planned, it prints why, tries one looser setting after the other, and goes on with the first that helps.
-2. Starts two engines side by side, one with the container runtime `crun` and one with `runc` 1.6.0, with the smallest filter and the images on the disk first. `runc` 1.6.1, 1.5.4 and 1.4.5 cannot mount a folder into a container in gVisor.
+2. Starts an engine with `runc` 1.6.0, with the smallest filter and the images on the disk first. `runc` 1.6.1, 1.5.4 and 1.4.5 cannot mount a folder into a container in gVisor, and `crun` 1.32 starts none, as gVisor has no `blkio` cgroup.
 3. Runs the checks in each, and then measures: start, builds, memory, processes, storage.
 
-`RESULT: PASS` means that all the required checks passed for at least one runtime. "only to know" does not count.
+`RESULT: PASS` means that all the required checks passed for the engine. "only to know" does not count.
 
 **On WSL:** in some network modes, such as `mirrored`, WSL holds the one seccomp listener that a process can have, and gVisor stops with `device or resource busy`. The script sees that and lets the filter of the outer sandbox answer that there are no listeners. gVisor then uses the way that it has for older kernels, which is slower.
 

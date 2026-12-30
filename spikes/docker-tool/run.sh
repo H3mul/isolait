@@ -49,7 +49,7 @@ if [ ! -x "$gvisor/runsc" ]; then
   { tar --zstd -xf "$w/gvisor.tar.zstd" -C "$w/gvisor" && mv "$w/gvisor" "$gvisor"; } || skip "gVisor could not be unpacked"
 fi
 
-# the newest runc finds a new mount by looking up ".." in a restricted root, which gVisor answers differently: these do not
+# the newest runc finds a new mount by looking up ".." in a restricted root, which gVisor answers differently: this one does not
 runtimes=$cache/runtimes
 mkdir -p "$runtimes"
 fetch() { # fetch NAME SHA256 URL
@@ -58,7 +58,6 @@ fetch() { # fetch NAME SHA256 URL
   echo "$2  $w/$1" | sha256sum -c --quiet || { echo "FAIL: the checksum of $1 is wrong"; exit 1; }
   chmod +x "$w/$1" && mv "$w/$1" "$runtimes/$1"
 }
-fetch crun-1.32 5774caf8c8829ddd80581b8cb43b49ead741bc07d647c80b857d66674764bae7 https://github.com/containers/crun/releases/download/1.32/crun-1.32-linux-amd64
 fetch runc-1.6.0 84da88622bbfa6dcccf52262ef52e81847ff5831190be71fdc7db1358bd199a4 https://github.com/opencontainers/runc/releases/download/v1.6.0/runc.amd64
 
 # --- the outer sandbox, as internal/sandbox makes that of a tool, but with user namespaces
@@ -170,8 +169,8 @@ for net in sandbox; do
 done
 [ -e "$w/sandbox-rest.bpf" ] || { echo "RESULT: FAIL, gVisor does not run in there"; exit 1; }
 
-# --- one engine for each container runtime, side by side
-running=(crun-1.32 runc-1.6.0)
+# --- one engine for each container runtime (crun does not work: it wants the cgroup blkio, which gVisor does not have)
+running=(runc-1.6.0)
 export -f outer
 export w here gvisor runtimes marker port
 scope=()

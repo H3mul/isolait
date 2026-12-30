@@ -131,7 +131,7 @@ interrupt() { # needs the container of `background`
 privileged() { # finds the project, so it does look; and nothing of the host that the outer sandbox does not have
   d run --rm --privileged --pid=host "${n[@]}" -v /:/host alpine sh -c '
     ls /host/workspaces/project/in && mount -t tmpfs t /mnt || exit 1
-    find /host -name "'"$SPIKE_MARKER"'" -not -path "/host/proc/*" 2>/dev/null | grep . && exit 1
+    find /host \( -path /host/proc -o -path /host/var/lib/docker \) -prune -o -name "'"$SPIKE_MARKER"'" -print 2>/dev/null | grep . && exit 1
     ls /dev; for x in /dev/kvm /dev/mem /dev/sd* /dev/vd* /dev/nvme* /host/dev/kvm /host/dev/sd*; do [ -e "$x" ] && { echo "there is $x"; exit 1; }; done
     cat /proc/version; dmesg 2>/dev/null | head -n 3; exit 0'
 }
@@ -165,8 +165,10 @@ check() { # check NAME: its output goes to a file of its own
   if (set -o pipefail; "$1") > "/out/log/$1" 2>&1; then echo "PASS $1 $(since "$t")" >> /out/results; else echo "FAIL $1 $(since "$t")" >> /out/results; fi
 }
 d pull alpine > /out/log/pull 2>&1 # the checks side by side then have it
-for c in hello build_apt build_users build_stages build_mounts mount_rw mount_ro privileged host_port plain_run names mirror; do check $c & pids+=($!); done
+for c in hello build_apt build_users build_stages build_mounts mount_rw mount_ro host_port plain_run names mirror; do check $c & pids+=($!); done
 wait "${pids[@]}"
+# alone: it walks through all mounts, and a layer that Docker unmounts meanwhile is then busy, as on Linux
+check privileged
 check background # these two are about signals and running containers: alone, one after the other
 check interrupt
 touch /out/tested
