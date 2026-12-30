@@ -160,6 +160,7 @@ func (k *Keeper) lock(t *tool) {
 
 // close ends a sandbox in the background. The caller holds k.mu.
 func (k *Keeper) close(b *running) {
+	delete(k.left, b)
 	if b.gone {
 		return
 	}
@@ -821,7 +822,6 @@ func (k *Keeper) command(r toolwire.Request, files []*os.File, sig <-chan os.Sig
 	}
 	k.mu.Lock()
 	if b.runs--; b.old && b.runs == 0 {
-		delete(k.left, b)
 		k.close(b)
 	}
 	k.mu.Unlock()
