@@ -76,7 +76,8 @@ var shippedTools = map[string]SecretToolLayer{
 		Refuse: []string{"auth", "alias", "extension", "config"}},
 	"kubectl": {Files: []string{"~/.kube/config"}, Refuse: []string{"config", "proxy", "--kubeconfig"}}, // its cluster is the user's to add
 	dockerTool: {EgressProviders: []string{"docker-hub", "npm", "pypi", "crates", "go-proxy", "github"},
-		EgressAllow: []string{"deb.debian.org", "security.debian.org", "archive.ubuntu.com", "security.ubuntu.com", "dl-cdn.alpinelinux.org"}},
+		EgressAllow: []string{"deb.debian.org", "security.debian.org", "archive.ubuntu.com", "security.ubuntu.com", "cdn.alpinelinux.org", "dl-cdn.alpinelinux.org",
+			"release-assets.githubusercontent.com"}},
 	"ssh": {SSHAgent: new(true), Files: []string{"~/.ssh/known_hosts"}, EgressAllow: []string{"github.com"}},
 }
 

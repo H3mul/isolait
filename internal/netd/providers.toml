@@ -37,9 +37,9 @@ safe = true
 
 [provider.docker-hub]
 description = "Docker Hub: pulls of public images"
-# the layers come from stores that Docker changes: cloudfront was seen on 2026-12-30 (cli.TestDockerHasAnEngineOfItsOwn), the
-# last two before
-hosts = ["registry-1.docker.io", "auth.docker.io", "production.cloudfront.docker.com", "production.cloudflare.docker.com", "docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com"] # UNVERIFIED
+# the layers come from stores that Docker changes: cloudfront and the bucket at amazonaws.com were seen in CI on 2026-12-30, the
+# last two before. The bucket has its full name: a wildcard would let to everybody's
+hosts = ["registry-1.docker.io", "auth.docker.io", "production.cloudfront.docker.com", "docker-images-prod.s3.dualstack.us-east-1.amazonaws.com", "production.cloudflare.docker.com", "docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com"] # UNVERIFIED
 safe = false
 
 [provider.npm]

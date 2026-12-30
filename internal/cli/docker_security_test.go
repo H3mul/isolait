@@ -189,6 +189,12 @@ func TestDockerHasAnEngineOfItsOwn(t *testing.T) {
 		t.Errorf("the interrupted build goes on: %s", out)
 	}
 
+	// so does a build whose caller is killed
+	in("docker build --no-cache --progress=plain -f Dockerfile.long . > log 2>&1 & p=$!; until grep -q 'begun$' log; do sleep 0.1; done; kill -KILL $p; sleep 8")
+	if out := ok("after a lost connection", "docker top bg; docker run --rm --pid host bb ps", "sleep 1000"); strings.Contains(out, "sleep 300") {
+		t.Errorf("a build whose caller is gone goes on: %s", out)
+	}
+
 	// an engine that dies: the next command has another, and is told
 	exec.Command("pkill", "-KILL", "-f", "runsc.*"+engineArgs).Run()
 	time.Sleep(time.Second)
