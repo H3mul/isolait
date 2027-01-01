@@ -57,7 +57,7 @@ func Start(s Spec, p *plan.Plan, argv []string, extra []*os.File, stdin io.Reade
 		flags = append(flags, "--block-fd", strconv.Itoa(3+len(files)-1))
 	}
 	// the deny list is always applied; a failure to build or pass it is a start error, never a silent skip
-	prog, n, err := SeccompProgram()
+	prog, n, err := SeccompProgram(s.Engine)
 	if err != nil {
 		return nil, err
 	}

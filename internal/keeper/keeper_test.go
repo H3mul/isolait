@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -83,6 +84,7 @@ type fakeBox struct {
 	env    []string
 	closed chan struct{}
 	block  chan struct{} // when set, commands run until it closes
+	dead   atomic.Bool
 }
 
 func (b *fakeBox) run(_ toolwire.Request, _ []*os.File, _ <-chan os.Signal, stop <-chan struct{}) (toolwire.Result, error) {
@@ -95,7 +97,8 @@ func (b *fakeBox) run(_ toolwire.Request, _ []*os.File, _ <-chan os.Signal, stop
 	}
 	return toolwire.Result{Code: 7}, nil
 }
-func (b *fakeBox) close() { close(b.closed) }
+func (b *fakeBox) close()      { close(b.closed) }
+func (b *fakeBox) alive() bool { return !b.dead.Load() }
 
 func (f *fake) now() time.Time { f.mu.Lock(); defer f.mu.Unlock(); return f.clock }
 func (f *fake) pass(d time.Duration) {
@@ -465,5 +468,81 @@ func TestRefusedWordsAndTheLog(t *testing.T) {
 	f2.fail = f.fail
 	if r := use(k2, "gh", "x"); r.Code != 1 || strings.Contains(r.Text, "store") || k2.status().Tools[0].Last != f.fail.Error() {
 		t.Errorf("a failed secret: %+v %+v", r, k2.status())
+	}
+}
+
+// docker-tool 2.2: one engine for commands that come together, another after it died, and the agent is told so once.
+func TestEngineThatEnds(t *testing.T) {
+	k, f, _ := setup(t, config.ToolNoAsk)
+	def := config.SecretTool{Name: "docker", Engine: config.DockerPerSession, Answer: 5 * time.Second}
+	if _, err := k.set(def, config.ToolDirect); err == nil || k.tools["docker"] != nil {
+		t.Errorf("docker was allowed directly: %v", err)
+	}
+	f.tried = errors.New("runsc is missing")
+	if _, err := k.set(def, config.ToolNoAsk); err == nil || !strings.Contains(err.Error(), "runsc") || k.tools["docker"] != nil {
+		t.Errorf("allowed without its programs: %v", err)
+	}
+	f.tried = nil
+	if _, err := k.set(def, config.ToolNoAsk); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.opened) != 0 {
+		t.Error("an engine without a command")
+	}
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() {
+			if r := use(k, "docker", "ps"); r.Code != 7 || r.Text != "" {
+				t.Errorf("first commands: %+v", r)
+			}
+		})
+	}
+	wg.Wait()
+	if len(f.opened) != 1 {
+		t.Fatalf("%d engines for ten first commands", len(f.opened))
+	}
+	f.opened[0].dead.Store(true)
+	for range 10 {
+		wg.Go(func() { use(k, "docker", "ps") })
+	}
+	wg.Wait()
+	gone(t, f.opened[0], "its engine ended")
+	if len(f.opened) != 2 {
+		t.Fatalf("%d engines after one died", len(f.opened))
+	}
+	f.opened[1].dead.Store(true)
+	if r := use(k, "docker", "ps"); r.Code != 7 || !strings.Contains(r.Text, "new container engine") {
+		t.Errorf("not told about the new engine: %+v", r)
+	}
+	if r := use(k, "docker", "ps"); r.Text != "" || len(f.opened) != 3 {
+		t.Errorf("told again: %+v, %d engines", r, len(f.opened))
+	}
+	k.set(def, config.ToolOff) // also after the tool was off
+	k.set(def, config.ToolNoAsk)
+	if r := use(k, "docker", "ps"); !strings.Contains(r.Text, "new container engine") {
+		t.Errorf("after off: %+v", r)
+	}
+	if len(k.left) != 0 {
+		t.Errorf("%d sandboxes are still counted", len(k.left))
+	}
+}
+
+// docker-tool 2.6: the user is told each time that the engine of the host is root.
+func TestHostEngineWarns(t *testing.T) {
+	k, f, _ := setup(t, config.ToolNoAsk)
+	k.set(config.SecretTool{Name: "docker", Engine: config.DockerOff, Answer: 5 * time.Second}, config.ToolAsk)
+	f.replies <- yes
+	if r := use(k, "docker", "ps"); r.Code != 7 || !strings.Contains(f.hows[0], "root on this machine") {
+		t.Errorf("%+v, asked %q", r, f.hows)
+	}
+	for _, s := range k.status().Tools {
+		if (s.Name == "docker") != strings.Contains(s.Note, "root on this machine") {
+			t.Errorf("status: %+v", s)
+		}
+	}
+	for _, how := range []string{config.ToolAsk, config.ToolAlways, config.ToolNoAsk} {
+		if l := strings.Join(useLines(config.SecretTool{Name: "docker", Engine: config.DockerOff}, how, "docker"), "\n"); !strings.Contains(l, "root on this machine") {
+			t.Errorf("%s: %s", how, l)
+		}
 	}
 }

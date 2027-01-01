@@ -47,6 +47,11 @@ type Layer struct {
 	Snapshots          *string `toml:"snapshots"`
 	SnapshotsAutoLimit *string `toml:"snapshots_auto_limit"`
 
+	// whose Docker the agent's `docker` uses: per-session or off, and how much an engine of its own may store (global and
+	// policy file only)
+	DockerSandbox *string `toml:"docker_sandbox"`
+	DockerStorage *string `toml:"docker_storage"`
+
 	AnswerDelay *string `toml:"answer_delay"` // how long a question ignores keys and clicks (global only)
 
 	AgentStatus   *bool `toml:"agent_status"`   // false: the agent does not set the window title (a workspace config can only say false)
@@ -117,8 +122,19 @@ type Config struct {
 	AgentRequests         bool   // the agent may ask the user for a port, a host name or a held folder
 	AgentNotes            bool   // tell Claude Code and OpenCode how the sandbox answers
 	SnapshotsAutoLimit    string // a size: auto saves only projects with less git data
+	DockerSandbox         string // DockerPerSession or DockerOff
+	DockerStorage         string // a size
 	Egress                EgressConfig
 }
+
+// Values of docker_sandbox.
+const (
+	DockerPerSession = "per-session" // each session has an engine of its own, in gVisor
+	DockerOff        = "off"         // the engine of the host: root on it for the agent
+)
+
+// RootWarning is what the user is told of DockerOff each time.
+const RootWarning = "with docker the agent has root on this machine (docker_sandbox = \"off\"): a container can use any file, and no network rule holds"
 
 // EgressConfig is the effective egress policy as written: the level's name and the entries, validated by netd when
 // the session starts.
@@ -144,7 +160,7 @@ type ProviderUse struct {
 // Defaults returns the built-in configuration. Memory and CPU stay unset: a default cap would kill
 // legitimate builds, so it is the user's decision.
 func Defaults() Config {
-	return Config{Leader: `ctrl-\`, Limits: Limits{Pids: 4096}, Hints: true, AnswerDelay: defaultAnswerDelay, AgentRequests: true, AgentStatus: true, Clipboard: true, AgentNotes: true, Snapshots: "auto", SnapshotsAutoLimit: "2G", Egress: EgressConfig{Level: string(netd.DefaultLevel)}}
+	return Config{Leader: `ctrl-\`, Limits: Limits{Pids: 4096}, Hints: true, AnswerDelay: defaultAnswerDelay, AgentRequests: true, AgentStatus: true, Clipboard: true, AgentNotes: true, Snapshots: "auto", SnapshotsAutoLimit: "2G", DockerSandbox: DockerPerSession, DockerStorage: "20G", Egress: EgressConfig{Level: string(netd.DefaultLevel)}}
 }
 
 // Resolve applies layers in order (lowest precedence first) on top of the defaults: a set scalar replaces
@@ -187,6 +203,12 @@ func Resolve(layers ...Layer) Config {
 		}
 		if l.SnapshotsAutoLimit != nil {
 			c.SnapshotsAutoLimit = *l.SnapshotsAutoLimit
+		}
+		if l.DockerSandbox != nil {
+			c.DockerSandbox = *l.DockerSandbox
+		}
+		if l.DockerStorage != nil {
+			c.DockerStorage = *l.DockerStorage
 		}
 		if l.Egress != nil {
 			c.Egress.Level = *l.Egress
@@ -331,6 +353,12 @@ func (l Layer) validate(src string) error {
 	}
 	if s := l.Snapshots; s != nil && *s != "auto" && *s != "on" && *s != "off" {
 		return bad("snapshots", `must be "auto", "on" or "off"`)
+	}
+	if s := l.DockerSandbox; s != nil && *s != DockerPerSession && *s != DockerOff {
+		return bad("docker_sandbox", `must be "per-session" or "off" (the Docker of this machine, which is root on it)`)
+	}
+	if s := l.DockerStorage; s != nil && (!sizeRe.MatchString(*s) || Bytes(*s) < 1<<30) {
+		return bad("docker_storage", `must be a size of at least "1G", such as "20G"`)
 	}
 	if s := l.SnapshotsAutoLimit; s != nil && !sizeRe.MatchString(*s) {
 		return bad("snapshots_auto_limit", `must be a size such as "2G"`)

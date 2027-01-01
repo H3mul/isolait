@@ -44,6 +44,7 @@ const (
 type box interface {
 	run(r toolwire.Request, files []*os.File, sig <-chan os.Signal, stop <-chan struct{}) (toolwire.Result, error)
 	refusedHosts(since time.Time) []string // what its network refused
+	alive() bool                           // a container engine can end by itself
 	close()
 }
 
@@ -99,6 +100,8 @@ type running struct {
 	base toolState
 	runs int
 	old  bool
+	gone bool   // it was closed
+	note string // for the first command
 }
 
 // toolState is what a sandbox was made like; when the session changed, a new one is made.
@@ -126,6 +129,7 @@ type Keeper struct {
 	rounds   map[string]int   // how often each tool was changed
 	ending   map[string]*tool // tools whose time is over and which could not go back yet; they are off
 	finished []agentenv.Timed // tools whose time is over, for the agent
+	engines  map[string]bool  // tools that had a container engine of their own before
 }
 
 // timeOver is the round of the end of a time: it is no change by the user, and voids no yes.
@@ -140,7 +144,7 @@ type limit struct {
 }
 
 func newKeeper(h host) *Keeper {
-	return &Keeper{h: h, left: map[*running]string{}, tools: map[string]*tool{}, turn: make(chan struct{}, 1), over: make(chan struct{}), off: map[string]bool{}, rounds: map[string]int{}, ending: map[string]*tool{}, requests: requests{refused: map[string]bool{}}}
+	return &Keeper{h: h, left: map[*running]string{}, tools: map[string]*tool{}, turn: make(chan struct{}, 1), over: make(chan struct{}), off: map[string]bool{}, rounds: map[string]int{}, ending: map[string]*tool{}, engines: map[string]bool{}, requests: requests{refused: map[string]bool{}}}
 }
 
 // lock forgets the secret and ends what runs. The caller holds k.mu.
@@ -156,6 +160,11 @@ func (k *Keeper) lock(t *tool) {
 
 // close ends a sandbox in the background. The caller holds k.mu.
 func (k *Keeper) close(b *running) {
+	delete(k.left, b)
+	if b.gone {
+		return
+	}
+	b.gone = true
 	k.closing++
 	go func() {
 		b.close()
@@ -310,6 +319,14 @@ func (k *Keeper) allowFor(def config.SecretTool, how string, d time.Duration, ro
 
 // apply does what allowFor says. The caller holds k.setting.
 func (k *Keeper) apply(def config.SecretTool, how string, d time.Duration, round int) (notes []string, err error) {
+	if def.Engine != "" && how != config.ToolOff {
+		if how == config.ToolDirect {
+			return nil, errors.New("docker cannot be direct: its engine does not run in the agent's sandbox")
+		}
+		if err := k.h.try(def); err != nil { // now, and not at the first command
+			return nil, err
+		}
+	}
 	k.mu.Lock()
 	l := limit{was: config.ToolOff, off: k.off[def.Name]}
 	if t := k.tools[def.Name]; t != nil {
@@ -645,11 +662,17 @@ func (k *Keeper) boxFor(t *tool, stop <-chan struct{}) (*running, error) {
 			k.mu.Unlock()
 			continue
 		}
-		if t.box != nil && t.box.base == like {
-			t.box.runs++
-			b := t.box
+		if b := t.box; b != nil && b.base == like {
+			b.runs++ // so that nothing closes it
 			k.mu.Unlock()
-			return b, nil
+			if b.alive() {
+				return b, nil
+			}
+			k.mu.Lock()
+			b.runs--
+			k.forget(t, b)
+			k.mu.Unlock()
+			continue
 		}
 		if wait := t.opened; wait != nil {
 			k.mu.Unlock()
@@ -684,15 +707,29 @@ func (k *Keeper) boxFor(t *tool, stop <-chan struct{}) (*running, error) {
 			return nil, errors.New("locked")
 		default:
 		}
-		if old := t.box; old != nil {
-			if old.old = true; old.runs == 0 {
-				k.close(old)
-			} else {
-				k.left[old] = t.def.Name
-			}
+		if t.box != nil {
+			k.forget(t, t.box)
 		}
 		t.env, t.box = env, &running{box: b, base: like}
+		if t.def.Engine == config.DockerPerSession {
+			if k.engines[t.def.Name] {
+				t.box.note = "this is a new container engine: the images, containers and volumes from before are gone"
+			}
+			k.engines[t.def.Name] = true
+		}
 		k.mu.Unlock()
+	}
+}
+
+// forget has the next command make a new sandbox. The one that was used closes after its last command. The caller holds k.mu.
+func (k *Keeper) forget(t *tool, b *running) {
+	if t.box == b {
+		t.box = nil
+	}
+	if b.old = true; b.runs == 0 {
+		k.close(b)
+	} else if !b.gone {
+		k.left[b] = t.def.Name
 	}
 }
 
@@ -759,6 +796,10 @@ func (k *Keeper) command(r toolwire.Request, files []*os.File, sig <-chan os.Sig
 		}
 		return finish("failed", toolwire.Refused(1, "%s could not be started; the user sees why in `isolait status`", r.Tool))
 	}
+	k.mu.Lock()
+	note := b.note
+	b.note = ""
+	k.mu.Unlock()
 	end := make(chan struct{})
 	over := make(chan struct{})
 	go func() {
@@ -776,9 +817,11 @@ func (k *Keeper) command(r toolwire.Request, files []*os.File, sig <-chan os.Sig
 	if err == nil && (res.Code != 0 || res.Signal != 0) {
 		res.Text += k.missedHosts(t.def, b.refusedHosts(began))
 	}
+	if note != "" {
+		res.Text = strings.TrimSuffix(note+". "+res.Text, ". ")
+	}
 	k.mu.Lock()
 	if b.runs--; b.old && b.runs == 0 {
-		delete(k.left, b)
 		k.close(b)
 	}
 	k.mu.Unlock()
@@ -806,6 +849,9 @@ func (k *Keeper) status() daemon.KeeperStatus {
 	for _, name := range slices.Sorted(maps.Keys(k.tools)) {
 		t := k.tools[name]
 		s := daemon.ToolStatus{Name: name, How: t.how, Last: t.problem}
+		if t.def.Engine == config.DockerOff {
+			s.Note = config.RootWarning
+		}
 		switch {
 		case t.denied && t.how == config.ToolAlways:
 			s.State = "refused by the user"

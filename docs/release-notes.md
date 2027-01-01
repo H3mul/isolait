@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Feature: containers
+
+- **`isolait allow tool docker`** lets the agent build images and run containers, with an engine of its own in gVisor. Your Docker, your images
+  and your files stay out of reach, and only the tool's hosts can be reached. gVisor and `passt` have to be installed; see
+  [secret-tools.md](secret-tools.md#containers).
+- `docker_sandbox = "off"` uses the Docker of this machine instead, which gives the agent root on it. Only you can set it.
+- A definition of your own for `docker` with `files`, `secret_env` or `ssh_agent`, and `docker` with `--direct`, are refused now.
+
 ### Feature: change settings while a session runs
 
 - **`isolait reload-config`**, also after leader, `:`, applies `leader`, `answer_delay`, `clipboard`, `agent_status` and `agent_requests` to the

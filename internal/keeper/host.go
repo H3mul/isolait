@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/H3mul/isolait/internal/config"
+	"github.com/H3mul/isolait/internal/containers"
 	"github.com/H3mul/isolait/internal/ctl"
 	"github.com/H3mul/isolait/internal/daemon"
 	"github.com/H3mul/isolait/internal/profile"
@@ -96,6 +97,27 @@ func (b toolbox) run(r toolwire.Request, files []*os.File, sig <-chan os.Signal,
 
 func (b toolbox) close() { daemon.Stop(b.base, b.id) }
 
+func (b toolbox) alive() bool { return daemon.Alive(b.base, b.id) == nil }
+
+// engineOf is the container engine for a tool, or nil.
+func engineOf(t config.SecretTool, ws []daemon.Workspace) (*daemon.Engine, error) {
+	switch t.Engine {
+	case "":
+		return nil, nil
+	case config.DockerOff:
+		s, err := containers.HostSocket()
+		if err != nil {
+			return nil, err
+		}
+		e := &daemon.Engine{Socket: s, Dirs: map[string]string{}}
+		for _, w := range ws {
+			e.Dirs[sandbox.Workspaces+"/"+w.Name] = w.Src
+		}
+		return e, nil
+	}
+	return &daemon.Engine{Limit: t.Storage}, containers.Missing()
+}
+
 func sshAgent(t config.SecretTool) (string, error) {
 	if !t.SSHAgent {
 		return "", nil
@@ -109,6 +131,10 @@ func sshAgent(t config.SecretTool) (string, error) {
 
 func (m *machine) open(t config.SecretTool, env []string, b daemon.ToolBase) (box, error) {
 	agent, err := sshAgent(t)
+	if err != nil {
+		return nil, err
+	}
+	eng, err := engineOf(t, b.Workspaces)
 	if err != nil {
 		return nil, err
 	}
@@ -131,13 +157,19 @@ func (m *machine) open(t config.SecretTool, env []string, b daemon.ToolBase) (bo
 		}
 	}
 	s.Egress = config.EgressConfig{Level: "tool", LevelFrom: "secret tool", Names: t.Hosts, Allow: t.Allow, WildcardsOK: s.Egress.WildcardsOK}
-	s.Toolbox = &daemon.Toolbox{Env: env, Files: t.Files, SSHAgent: agent, Keeper: daemon.KeeperPath(m.base, m.id)}
+	s.Toolbox = &daemon.Toolbox{Env: env, Files: t.Files, SSHAgent: agent, Keeper: daemon.KeeperPath(m.base, m.id), Engine: eng}
 	if err := daemon.Launch(s, m.exe); err != nil {
 		session.Remove(base, id)
 		return nil, err
 	}
 	for _, w := range b.Workspaces[1:] {
 		if _, err := daemon.AddMount(base, id, w.Src, w.Name, w.RO, w.Hold); err != nil {
+			daemon.Stop(base, id)
+			return nil, err
+		}
+	}
+	if eng != nil {
+		if err := daemon.Alive(base, id); err != nil {
 			daemon.Stop(base, id)
 			return nil, err
 		}

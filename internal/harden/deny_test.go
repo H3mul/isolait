@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// run interprets the program for one seccomp_data{nr, arch, first argument} and returns the errno it returns (0 = allow).
-func run(t *testing.T, prog []byte, nr, arch, arg uint32) syscall.Errno {
+// run interprets the program for one seccomp_data{nr, arch, first and second argument} and returns the errno it returns (0 = allow).
+func run(t *testing.T, prog []byte, nr, arch, arg uint32, second ...uint32) syscall.Errno {
 	t.Helper()
 	var a uint32
 	for pc := 0; pc < len(prog)/8; pc++ {
@@ -16,7 +16,7 @@ func run(t *testing.T, prog []byte, nr, arch, arg uint32) syscall.Errno {
 		k := binary.NativeEndian.Uint32(prog[pc*8+4:])
 		switch code {
 		case bpfLdAbs:
-			a = map[uint32]uint32{0: nr, 4: arch, 16: arg}[k]
+			a = map[uint32]uint32{0: nr, 4: arch, 16: arg, 24: append(second, 0)[0]}[k]
 		case bpfJeq, bpfJset:
 			ok := a == k
 			if code == bpfJset {
@@ -61,6 +61,19 @@ func TestDenyProgram(t *testing.T) {
 		}
 		if got := run(t, p, c.nr, c.arch, c.arg); got != c.want {
 			t.Errorf("%s: got errno %d, want %d", c.name, got, c.want)
+		}
+	}
+}
+
+// docker-tool 2.1: a rule about one bit of the second argument.
+func TestDenyFlag(t *testing.T) {
+	p := DenyProgram([]Deny{{Nr: 317, Errno: syscall.EINVAL, Flag: 8}, {Nr: 425, Errno: syscall.ENOSYS}})
+	for _, c := range []struct {
+		nr, first, second uint32
+		want              syscall.Errno
+	}{{317, 1, 8, syscall.EINVAL}, {317, 1, 8 | 1, syscall.EINVAL}, {317, 8, 0, 0}, {317, 1, 1, 0}, {425, 0, 8, syscall.ENOSYS}, {425, 0, 0, syscall.ENOSYS}, {1, 0, 8, 0}} {
+		if got := run(t, p, c.nr, auditArch, c.first, c.second); got != c.want {
+			t.Errorf("%+v: errno %d", c, got)
 		}
 	}
 }

@@ -130,6 +130,8 @@ func TestKeyPlacement(t *testing.T) {
 		"answer_delay":              {`"2s"`, neither},
 		"egress_tool_providers":     {`{ aider = ["openai"] }`, policyOnly},
 		"allow_userns":              {`true`, policyOnly},
+		"docker_sandbox":            {`"off"`, policyOnly},
+		"docker_storage":            {`"5G"`, policyOnly},
 		"inherit_env":               {`true`, policyOnly},
 		"leader":                    {`"ctrl-a"`, neither},
 		"hints":                     {`false`, neither},

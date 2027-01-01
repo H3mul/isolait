@@ -626,6 +626,7 @@ isolait allow tool acli 'files = ["~/.config/acli/jira_config.yaml"]' 'egress_al
 ```
 
 `gh`, `kubectl` and `ssh` (also for `git` over ssh) run in a second sandbox that has the credential, and only the output comes back.
+`docker` runs there too, with an engine of its own in gVisor instead of yours ([Containers](docs/secret-tools.md#containers)).
 You are asked at the first use, and your yes holds until the session ends. When you do not answer, the agent is told to go on with other
 work. `--ask-always` asks for each command, `--no-ask` leaves the question out; `--direct` gives the agent the tool and the credential itself. Commands are logged, except those
 with `--direct`.

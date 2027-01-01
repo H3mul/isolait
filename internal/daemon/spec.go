@@ -38,6 +38,7 @@ type Spec struct {
 	Hold               Hold                // the starting workspace's folders that keep what is written in them
 	Egress             config.EgressConfig // the session's egress policy, validated by the CLI and again by the engine
 	AllowUserns        bool
+	DockerSandbox      string        // docker_sandbox at the start; it holds for the whole session
 	Leader             string        // the leader key as configured, for the commands the agent is told
 	NoAgentNotes       bool          // agent_notes = false: no instructions for agents under /etc
 	Requests           bool          // agent_requests: the agent may ask the user for a port, a host name, a held folder, or a file or folder
@@ -91,6 +92,7 @@ type ToolStatus struct {
 	How   string `json:"how"`            // ask, ask-always, no-ask or direct
 	State string `json:"state"`          // locked, waiting, unlocked, or refused with the reason
 	Last  string `json:"last,omitempty"` // the last problem, for the user
+	Note  string `json:"note,omitempty"` // what the user should not forget about it
 }
 
 // KeeperStatus is what the keeper of a session says about itself.
@@ -131,6 +133,7 @@ type Status struct {
 	Tools          []ToolStatus     `json:"tools,omitempty"`    // the secret tools that are allowed
 	RequestsWanted bool             `json:"requests_wanted"`    // agent_requests
 	AnswerDelay    time.Duration    `json:"answer_delay"`       // how long a question ignores keys and clicks
+	DockerSandbox  string           `json:"docker_sandbox"`     // whose engine `docker` uses
 	NoTitles       bool             `json:"no_titles"`          // agent_status = false
 	NoClipboard    bool             `json:"no_clipboard"`       // clipboard = false
 	Requests       string           `json:"requests"`           // whether the agent may ask the user: on, or why not

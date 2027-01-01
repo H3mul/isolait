@@ -33,6 +33,7 @@ type Spec struct {
 	AgentHome   string   // host directory holding the persistent per-agent home
 	Stage       string   // broker-side stage directory, bound at /workspaces
 	AllowUserns bool     // opt in to nested user namespaces
+	Engine      bool     // the sandbox of the container engine: nested user namespaces, and the calls that gVisor needs to start
 	Env         []string // complete sandbox environment as K=V (see BuildEnv)
 	Chdir       string   // initial working directory inside the sandbox
 	InitExe     string   // host path of the isolait binary, bound read-only at /isolait/init as the init shim
@@ -182,7 +183,7 @@ func hardening(s Spec) []string {
 		"--uid", fmt.Sprint(s.UID), "--gid", fmt.Sprint(s.GID),
 		"--die-with-parent", "--new-session", "--as-pid-1", "--cap-drop", "ALL", "--clearenv",
 	}
-	if !s.AllowUserns {
+	if !s.AllowUserns && !s.Engine {
 		a = append(a, "--disable-userns")
 	}
 	return a

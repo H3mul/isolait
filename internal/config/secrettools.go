@@ -58,7 +58,15 @@ type SecretTool struct {
 	Idle      time.Duration // locked again after this time without use; 0: never
 	Max       time.Duration // and after this time at the latest; 0: when the session ends
 	Answer    time.Duration // how long a command waits for the user
+
+	// for docker only, and never from a definition: whose engine it uses (docker_sandbox), and how much one of its own
+	// may store. Every other tool has "".
+	Engine  string
+	Storage uint64
 }
+
+// dockerTool is the tool that needs a container engine and no secret.
+const dockerTool = "docker"
 
 const defaultAnswerDelay = attach.AskGuard
 
@@ -67,7 +75,10 @@ var shippedTools = map[string]SecretToolLayer{
 	"gh": {SecretEnv: map[string]string{"GH_TOKEN": "gh auth token"}, EgressProviders: []string{"github"}, EgressAllow: []string{"uploads.github.com"},
 		Refuse: []string{"auth", "alias", "extension", "config"}},
 	"kubectl": {Files: []string{"~/.kube/config"}, Refuse: []string{"config", "proxy", "--kubeconfig"}}, // its cluster is the user's to add
-	"ssh":     {SSHAgent: new(true), Files: []string{"~/.ssh/known_hosts"}, EgressAllow: []string{"github.com"}},
+	dockerTool: {EgressProviders: []string{"docker-hub", "npm", "pypi", "crates", "go-proxy", "github"},
+		EgressAllow: []string{"deb.debian.org", "security.debian.org", "archive.ubuntu.com", "security.ubuntu.com", "cdn.alpinelinux.org", "dl-cdn.alpinelinux.org",
+			"release-assets.githubusercontent.com"}},
+	"ssh": {SSHAgent: new(true), Files: []string{"~/.ssh/known_hosts"}, EgressAllow: []string{"github.com"}},
 }
 
 var toolRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$`)
@@ -123,6 +134,13 @@ func (l Layer) validateTools(src string) error {
 		if !ValidToolName(name) {
 			return bad(key, "is not a command name")
 		}
+		if name == dockerTool {
+			for k, set := range map[string]bool{"files": len(t.Files) > 0, "secret_env": len(t.SecretEnv) > 0, "ssh_agent": t.SSHAgent != nil && *t.SSHAgent} {
+				if set {
+					return bad(key+"."+k, "docker takes no login: every container could read it")
+				}
+			}
+		}
 		for v, c := range t.SecretEnv {
 			if !envRe.MatchString(v) || len(strings.Fields(c)) == 0 {
 				return bad(key+".secret_env", fmt.Sprintf("%q needs a variable name and a command that prints the secret", v))
@@ -151,6 +169,9 @@ func (l Layer) validateTools(src string) error {
 	for name, t := range l.ToolAccess {
 		if !validTreatment(t) {
 			return bad("tool_access."+name, `must be "ask", "ask-always", "no-ask", "direct" or "off"`)
+		}
+		if name == dockerTool && t == ToolDirect {
+			return bad("tool_access."+name, "docker cannot be direct: its engine does not run in the agent's sandbox")
 		}
 	}
 	if r := l.ToolRules; r != nil {
@@ -215,6 +236,9 @@ func (r Result) secretTools() (tools map[string]SecretTool, access map[string]st
 	for name, l := range layers {
 		t := rules
 		t.Name, t.SecretEnv, t.SSHAgent, t.Allow, t.Refuse = name, l.SecretEnv, l.SSHAgent != nil && *l.SSHAgent, l.EgressAllow, l.Refuse
+		if name == dockerTool {
+			t.Engine, t.Storage = r.Config.DockerSandbox, Bytes(r.Config.DockerStorage)
+		}
 		t.Deep = !slices.Equal(l.Refuse, shippedTools[name].Refuse)
 		for _, f := range l.Files {
 			t.Files = append(t.Files, strings.TrimPrefix(f, "~/"))

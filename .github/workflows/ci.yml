@@ -35,6 +35,28 @@ jobs:
           sudo loginctl enable-linger "$USER" || true
           sudo systemctl start "user@$(id -u).service" || true
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+      # The tests of `docker` need gVisor, a passt newer than Ubuntu's and a runc that works in gVisor. All have fixed
+      # versions, and with ISOLAIT_NEEDS_ENGINE a test that lacks one fails instead of being skipped.
+      - name: Install the programs of the container engine
+        run: |
+          sudo apt-get install -y busybox-static iptables zstd
+          cd "$(mktemp -d)"
+          curl -fsSL --retry 3 -O https://storage.googleapis.com/gvisor/releases/release/20261230.0/x86_64/gvisor.tar.zstd
+          echo "6f463958aa5e810876abd5e5d0bcf36e4dbfd3b9777e69c2680ce2d8e025ae90568612e07b5b901ad4fe1a72898c43023fc651ec1e050bde0bac2aefccaad9bf  gvisor.tar.zstd" | sha512sum -c
+          sudo tar --zstd -xf gvisor.tar.zstd -C /usr/local/bin --no-same-owner
+          curl -fsSL --retry 3 -o runc https://github.com/opencontainers/runc/releases/download/v1.6.0/runc.amd64
+          echo "84da88622bbfa6dcccf52262ef52e81847ff5831190be71fdc7db1358bd199a4  runc" | sha256sum -c
+          sudo install -D -m 755 runc /usr/local/lib/isolait/runc
+          # the system's is one that does not work in this gVisor, so that the tests need the choice between the two
+          curl -fsSL --retry 3 -o runc-new https://github.com/opencontainers/runc/releases/download/v1.6.1/runc.amd64
+          echo "6365b6142b042ad76e8bee7e9d2e55713f6ff67e7a764590257fc70b1a63fac8  runc-new" | sha256sum -c
+          sudo install -m 755 runc-new /usr/bin/runc
+          git clone -q --depth 1 --branch 2026_12_04.a39d958 https://passt.top/passt passt
+          test "$(git -C passt rev-parse HEAD)" = a39d958da8eb1ca6b582648f328408623f0a04e4
+          make -s -C passt VERSION=2026_12_04.a39d958 passt
+          sudo install -m 755 passt/passt /usr/local/bin/passt # Ubuntu's AppArmor profile stops the one in /usr/bin
+          passt --version | head -n 1; docker --version; runc --version | head -n 1
+          echo ISOLAIT_NEEDS_ENGINE=1 >> "$GITHUB_ENV"
       - run: make security
       - name: Canaries (host assumptions)
         run: make canary
